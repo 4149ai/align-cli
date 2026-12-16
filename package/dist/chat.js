@@ -131,6 +131,7 @@ export function readByProcess(home, boardId, pid) {
 export const writeByProcess = (home, boardId, pid, file) => writeJson(join(where(home).byProcess(boardId), String(pid)), file);
 /**
  * The chat's id, in this order: what the call itself carries (a hook's input, a tool call's `_meta`);
+ * a thread binding specific to this shell command if the product has one, then
  * the file the session-start hook wrote for the product's own process (`productProcess`), and no other
  * process's, so a hook or a server started through npx or a shell is still the same chat and a chat
  * started inside another's shell is never that one; ALIGN_SESSION, for tests and for a person who sets
@@ -151,6 +152,11 @@ export function chatOf({ home, boardId, product, handed = {}, env = process.env,
         if (handed.hook === undefined)
             keepCallChat({ home, boardId, product, chat: said, ppid });
         return { chat: said, from: 'call', product };
+    }
+    if (!('hook' in handed) && !('meta' in handed)) {
+        const thread = product.shellChat?.(env);
+        if (isChatId(thread))
+            return { chat: thread, from: 'env', product };
     }
     const own = productProcess(product, ppid);
     const file = own === null ? null : readByProcess(home, boardId, own);

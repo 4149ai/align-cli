@@ -32,7 +32,7 @@ export function hasEvery(text, words) {
     return words.every((word) => lower.includes(word));
 }
 /** The words of a question that `find` and "asked before" read: what it asks, what its asker went with, and its answers. */
-const questionText = (each) => [each.question.body, ...(each.question.conflict ? [each.question.conflict.first, each.question.conflict.second].flatMap(side => [side.source, side.claim]) : []), each.question.goingWith ?? '', ...each.answers.map((answer) => answer.body)].join('\n');
+const questionText = (each) => [each.question.body, each.question.details ?? '', ...(each.question.conflict ? [each.question.conflict.first, each.question.conflict.second].flatMap(side => [side.source, side.claim]) : []), each.question.goingWith ?? '', ...each.answers.flatMap((answer) => [answer.body, answer.details ?? ''])].join('\n');
 /**
  * Earlier questions that share at least two of an intent's words, most shared first, then newest:
  * up to `most`. `except` leaves some out (the chat's own, those already shown). Withdrawn ones are not.
@@ -56,7 +56,7 @@ export const KINDS = ['questions', 'notices', 'rules', 'resources', 'notes', 'pl
 /** What is searched in each thing: its words, and for a place its folders too. */
 function textOf(hit) {
     switch (hit.kind) {
-        case 'notices': return [hit.notice.body, ...(hit.notice.references ?? [])].join('\n');
+        case 'notices': return [hit.notice.body, hit.notice.details ?? '', ...(hit.notice.references ?? [])].join('\n');
         case 'questions': {
             const { question, answers, acceptances } = hit.question;
             return [questionText(hit.question), ...[question, ...answers, ...acceptances].flatMap(post => post.references ?? [])].join('\n');
@@ -67,7 +67,7 @@ function textOf(hit) {
         case 'places': return `${hit.place.name}\n${hit.place.about}\n${hit.place.paths.join('\n')}`;
         case 'work': {
             const { work } = hit;
-            return [work.intent, 'summary' in work ? work.summary : '', work.branch, work.readySha, work.prUrl].join('\n');
+            return [work.intent, 'summary' in work ? work.summary : '', 'details' in work ? work.details : '', work.branch, work.readySha, work.prUrl].join('\n');
         }
     }
 }

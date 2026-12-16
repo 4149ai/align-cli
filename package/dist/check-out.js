@@ -1,10 +1,12 @@
 // check_out: "I have stopped." (CHANGES.md, section 2.2; TYPES.md, section 3). The chat's open work
 // is rewritten as finished (or merged), with its summary and what it used; each `keep` line becomes
 // a note marked `intent`, and each of `notes` a note, both on the work's paths. What must not be
-// undone is not on the work: keeping it in both places would let them differ.
+// undone is not on the work: keeping it in both places would let them differ. Each `not_done` line
+// (2026-12-16) is a note marked `unmet`, with the id of the work it was left at: what the agent's
+// person asked for that it did not do, by the agent's own account.
 import { recordShown } from './delivery.js';
 import { LIMITS, boardOf, checkoutChoices, cutTo, isId, lineOfChat, oneLine, quoted } from './shared/index.js';
-import { handoffReview, NOTHING_SEEN, news, seenAfter } from './briefing.js';
+import { handoffReview, NOTHING_SEEN, news, seenAfter, withOwed } from './briefing.js';
 import { failed, isReply, openCall, readBoard, readGiven, meOf } from './call.js';
 import { weeklyLine } from './feedback-call.js';
 import { gitFacts } from './git-facts.js';
@@ -24,6 +26,11 @@ export async function checkOut(given, { product, handed, cwd, from }) {
     const used = input.used ?? [];
     if (used.some((id) => !isId(id)))
         return { text: 'used takes the ids of answers and notes, as the briefing gives them.', ok: false };
+    if (input.details !== undefined && input.summary === undefined)
+        return { text: 'details goes with summary: give the summary line too. Nothing was checked out.', ok: false };
+    const notDone = input.not_done ?? [];
+    if (notDone.some((line) => /[\r\n]/.test(line)))
+        return { text: 'not_done takes one plain line each. Nothing was checked out.', ok: false };
     if (input.pr_url !== undefined && !/^https:\/\//.test(input.pr_url))
         return { text: 'pr_url must be an https address.', ok: false };
     const call = await openCall({ tool: 'check_out', product, cwd, from, ...(handed === undefined ? {} : { handed }) });
@@ -46,8 +53,9 @@ export async function checkOut(given, { product, handed, cwd, from }) {
     const keep = input.keep ?? [];
     const notes = input.notes ?? [];
     if (open.length === 0) {
-        const what = keep.length + notes.length > 0 ? ' This call saved nothing new: keep and notes are about the files a piece of work touched, so check in to that work first, then check out.' : '';
-        return { text: `You were not checked in to anything, so there was nothing to check out.${what}`, ok: keep.length + notes.length === 0 };
+        const given = keep.length + notes.length + notDone.length;
+        const what = given > 0 ? ' This call saved nothing new: keep, notes and not_done are about a piece of work, so check in to that work first, then check out.' : '';
+        return { text: `You were not checked in to anything, so there was nothing to check out.${what}`, ok: given === 0 };
     }
     // Notes go on the work in this repository, else the first open one; on five of its paths at most.
     const roots = readRepos(here.home);
@@ -68,6 +76,13 @@ export async function checkOut(given, { product, handed, cwd, from }) {
                     continue;
                 written.push(await put(here, { t: 'note', id, author, body, where, ...(intent ? { intent: true } : {}) }));
             }
+        }
+        // What was asked for and not done: a note of its own kind, tied to the work, on its paths where it has any.
+        for (const [index, body] of notDone.entries()) {
+            const id = await here.sealer.callKey(JSON.stringify(['checkout-unmet', here.member, chat, onHere.id, index, body]));
+            if (got.entries.some(entry => entry.id === id && entry.t === 'note'))
+                continue;
+            written.push(await put(here, { t: 'note', id, author, body, ...(where.paths.length ? { where } : {}), unmet: true, work: onHere.id }));
         }
         // Preserve the same id and rationale across retries. A saved choice makes the
         // thread settled, so a retry after a partial handoff won't choose again.
@@ -94,6 +109,7 @@ export async function checkOut(given, { product, handed, cwd, from }) {
                 state: input.merged ? 'merged' : 'finished',
                 finishedAt, checkedOut: true,
                 ...(input.summary === undefined ? {} : { summary: input.summary }),
+                ...(input.details === undefined ? {} : { details: input.details }),
                 ...(used.length === 0 ? {} : { used }),
                 ...(prUrl === undefined ? {} : { prUrl }),
                 ...(readySha === undefined ? {} : { readySha }),
@@ -113,6 +129,7 @@ export async function checkOut(given, { product, handed, cwd, from }) {
         ...(keep.length > 0 && where.paths.length > 0 ? [`Saved ${keep.length === 1 ? 'one line' : `${keep.length} lines`} that must survive, on ${where.paths.join(', ')}: the next agent there is told to keep ${keep.length === 1 ? 'it' : 'them'}.`] : []),
         ...(notes.length > 0 && where.paths.length > 0 ? [`Saved ${notes.length === 1 ? 'one note' : `${notes.length} notes`} for the next agent on those files.`] : []),
         ...(keep.length + notes.length > saved ? ['Keep and notes were NOT SAVED: the work names no paths to put them on.'] : []),
+        ...(notDone.length > 0 ? [`Saved ${notDone.length === 1 ? 'one line' : `${notDone.length} lines`} of what your person asked for and you did not do, as your account, on this work. Now say ${notDone.length === 1 ? 'it' : 'each'} to your person in this chat, in one line${notDone.length === 1 ? '' : ' each'}.`] : []),
         ...(input.merged ? [] : ['When it merges, any later chat of your person that checks in here marks it merged, from git.']),
     ];
     const after = boardOf(withWritten(got.entries, written), members, board.now);
@@ -136,5 +153,5 @@ export async function checkOut(given, { product, handed, cwd, from }) {
     await recordShown(here, chat, after, [...told.emitted, ...review.shown]);
     // Once a week at most on this computer, the reply ends by asking the agent for feedback (push U10).
     const weekly = weeklyLine(here.home);
-    return { text: [lines.join('\n'), ...(told.text === '' ? [] : [told.text]), ...(weekly === null ? [] : [weekly])].join('\n\n'), ok: true };
+    return { text: withOwed(after, meOf(call), [lines.join('\n'), ...(told.text === '' ? [] : [told.text]), ...(weekly === null ? [] : [weekly])].join('\n\n')), ok: true };
 }

@@ -1,5 +1,6 @@
 // `align status`, and `align status --why`, which runs what the after-step hook runs, in the open, so
 // that a hook that says nothing can be understood (CLIENT-STATE.md, section 7). No log file.
+import { releaseStatus } from './notices.js';
 import { RELAY_KINDS } from './shared/index.js';
 import { hookStateFor } from './adapters.js';
 import { productName } from './briefing.js';
@@ -10,7 +11,7 @@ import { runHook } from './hook-run.js';
 export async function status(config, product, cwd, why) {
     const home = homeOf();
     const here = await hereFor({ home, folder: cwd, product });
-    const lines = [];
+    const lines = [releaseStatus(home)];
     if (!isHere(here)) {
         const said = {
             windows: 'Align does not run on Windows yet.',

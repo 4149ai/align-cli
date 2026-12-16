@@ -22,7 +22,9 @@
 //   At session start plain output reaches it (C1).
 // - The `Stop` hook runs at the end of each of the agent's turns, handed `session_id`, `cwd`,
 //   `stop_hook_active` and `last_assistant_message`; with exit 0 and nothing printed, the turn ends as it
-//   would. Hooks written into settings.json during a chat are taken up by that chat a moment later, from
+//   would. JSON `{"decision":"block","reason"}` keeps the turn going with the reason as what to do next,
+//   and `stop_hook_active` is then true at that turn's own end (its documentation, read 2026-12-16;
+//   unverified in a real chat). Hooks written into settings.json during a chat are taken up by that chat a moment later, from
 //   about its next tool call: so the chat that ran setup gets them, for the rest of setup (seen on
 //   2.1.335 with the fake model, 2026-12-14).
 //
@@ -59,16 +61,19 @@ export const claudeCode = {
         reason: field(input, 'reason'),
         cwd: field(input, 'cwd'),
         subagent: field(input, 'agent_id'),
+        kept: input?.stop_hook_active === true,
     }),
     isOwnProcess: (command) => {
         const [program, script] = programOf(command);
         return program === 'claude' || script === 'claude';
     },
     hookOutput: (event, text) => {
-        // At a turn's end Align only writes: nothing it prints could reach the agent without starting another turn.
-        if (text === '' || event === 'session-end' || event === 'turn-end')
+        if (text === '' || event === 'session-end')
             return '';
         const words = cutTo(text, MOST);
+        // At a turn's end the only words that reach the agent are a reason to go on: the turn continues with them.
+        if (event === 'turn-end')
+            return JSON.stringify({ decision: 'block', reason: words });
         return event === 'session-start' ? words : JSON.stringify({ hookSpecificOutput: { hookEventName: NAMES[event], additionalContext: words } });
     },
     hookBudgetMs: (event) => (event === 'session-end' ? 2_500 : 4_000),

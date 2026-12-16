@@ -19,6 +19,7 @@ import { hereFor, homeOf, isHere } from './context.js';
 import { chatOf, productOf } from './chat.js';
 import { clientNameIn } from './product.js';
 import { keepOnBoard } from './on-board.js';
+import { stillInstalled } from './version.js';
 import { INSTRUCTIONS, LISTED } from './tools.js';
 /** How long the server takes at most to mark its chat ended once its product closes it. */
 const END_MS = 2_500;
@@ -39,10 +40,12 @@ export function serve(cwd, version) {
         setTimeout(() => process.exit(0), END_MS).unref();
         try {
             await last;
+            if (!stillInstalled(version))
+                process.exit(0);
             const home = homeOf();
             const here = await hereFor({ home, folder: cwd, product, deadline });
             if (isHere(here)) {
-                const chat = lastChat ?? chatOf({ home, boardId: here.conn.boardId, product }).chat;
+                const chat = lastChat ?? chatOf({ home, boardId: here.conn.boardId, product, handed: { meta: null } }).chat;
                 await keepOnBoard(here, chat, { ended: true, membersHeld: true, deadline });
             }
         }
@@ -57,6 +60,11 @@ export function serve(cwd, version) {
     serveStdio(() => {
         const server = new Server({ name: 'align', version }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
         async function run(name, given, meta, envelope) {
+            if (!stillInstalled(version))
+                return {
+                    ok: false,
+                    text: 'Align changed on disk. This MCP server did not run the call. Check align --version and align status in this checkout. Use the installed CLI for this session, starting with align news, then retry the operation there. Reconnect Align MCP to refresh its tools.',
+                };
             if (named === null) {
                 const clientName = server.getClientVersion()?.name ?? clientNameIn(envelope);
                 if (clientName)

@@ -1,28 +1,18 @@
-// What this computer has said once, and the newest Align the relay names (CLIENT-STATE.md, section 5:
-// `~/.align/notices.json`). Three things are said once and no more: a line that a newer Align is out,
-// once a day; what a repository's `.align-board` needs from a person (the file is missing, it names
-// a board this computer has not joined, it looks copied from another repository), once for each
-// repository and board; and Align's Slack, offered at the end of the first introduction made whole on
-// this computer (`slack-offered`, intro.ts). Nothing in the file is a secret or a board's words: a version, a day, and keys
-// made of a repository's git folder and a board's id, which `repos` beside it holds already.
-//
-// A home that cannot be written (Codex's sandboxed shell) says the line and records nothing: it may
-// then be said again, which is better than never.
-import { readClientSettings, isLater } from './shared/index.js';
-import { MISSING, isUnwritable, readJson, writeJson } from './home.js';
+// Release hints arrive on existing board reads. Each local chat records its
+// own receipt. Repository reminders and the Slack invitation remain per home.
+import { readClientSettings, isLater, versionOf } from './shared/index.js';
+import { Busy, MISSING, isUnwritable, readJson, writeJson } from './home.js';
 import { join } from 'node:path';
-import { PACKAGE, ownVersion } from './version.js';
-/** How many once-only keys are kept: the oldest go first. */
+import { ownVersion } from './version.js';
 const MOST_SAID = 200;
 const pathOf = (home) => join(home.root, 'notices.json');
 function read(home) {
     const value = readJson(pathOf(home));
-    if (value === MISSING || typeof value !== 'object' || value === null)
-        return { latest: null, newerSaidOn: null, said: [] };
+    const { latest, minimumSupported } = readClientSettings(value);
+    const said = value !== MISSING && typeof value === 'object' && value !== null ? value.said : null;
     return {
-        latest: typeof value.latest === 'string' ? value.latest : null,
-        newerSaidOn: typeof value.newerSaidOn === 'string' ? value.newerSaidOn : null,
-        said: Array.isArray(value.said) ? value.said.filter((each) => typeof each === 'string').slice(-MOST_SAID) : [],
+        latest, minimumSupported,
+        said: Array.isArray(said) ? said.filter((each) => typeof each === 'string').slice(-MOST_SAID) : [],
     };
 }
 function write(home, notices) {
@@ -34,21 +24,59 @@ function write(home, notices) {
             throw error;
     }
 }
-/** Notes the newest version the relay's settings name, as a read handed them. Writes only when it changed. */
 export function noteLatest(home, settings) {
-    const { latest } = readClientSettings(settings);
+    const { latest, minimumSupported } = readClientSettings(settings);
     const now = read(home);
-    if (latest !== now.latest)
-        write(home, { ...now, latest });
+    if (latest !== now.latest || minimumSupported !== now.minimumSupported)
+        write(home, { ...now, latest, minimumSupported });
 }
-const today = () => new Date().toISOString().slice(0, 10);
-/** The line that a newer Align is out, once a day; null when this copy is the newest the relay names, or the line was said today. */
-export function newerLine(home, own = ownVersion()) {
-    const now = read(home);
-    if (now.latest === null || !/^\d+\.\d+\.\d+$/.test(own) || !isLater(now.latest, own) || now.newerSaidOn === today())
+function release(home) {
+    const { latest, minimumSupported } = read(home);
+    const own = ownVersion();
+    const behind = latest && versionOf(own) && isLater(latest, own);
+    const minimum = minimumSupported && isLater(minimumSupported, own) ? minimumSupported : null;
+    const warning = minimum
+        ? ` This client is below the supported minimum ${minimum}. Board results may be incomplete. Recheck with align news after updating.` : '';
+    const text = `Align ${own}.${latest ? ` Latest announced release ${latest}.` : ''}${warning}`;
+    return { offer: behind ? { latest, minimum } : null, text };
+}
+export function releaseStatus(home) {
+    const { text, offer } = release(home);
+    return text + (offer ? ' Run align update.' : ' Run align update --check to check public npm.');
+}
+/** One offer per release per chat, even if a hook and an MCP call race.
+ * A newly raised minimum can warrant another warning for the same release. */
+export async function newerLine({ here, chat, chats, file }, options = {}) {
+    const { offer, text } = release(here.home);
+    if (!offer)
         return null;
-    write(home, { ...now, newerSaidOn: today() });
-    return `A NEWER ALIGN: ${now.latest} is out, and this computer runs ${own}. Tell your person in one line, once: "npm install -g ${PACKAGE}" updates it. Carry on with your work.`;
+    // Relay instances cache settings separately. An older cache must not
+    // rewind a chat or repeat an offer that it has already received.
+    const needsOffer = (previous) => {
+        const latest = versionOf(previous?.latest);
+        if (latest !== offer.latest)
+            return !latest || isLater(offer.latest, latest);
+        const minimum = versionOf(previous?.minimum);
+        return !!offer.minimum && (!minimum || isLater(offer.minimum, minimum));
+    };
+    if (!needsOffer(file?.updateShown))
+        return null;
+    let show = true;
+    if (!options.preview) {
+        try {
+            await chats.change(chat, here.product.id, (was) => {
+                show = needsOffer(was.updateShown);
+                return show ? { ...was, updateShown: offer } : was;
+            }, options);
+        }
+        catch (error) {
+            if (error instanceof Busy)
+                return null;
+            if (!isUnwritable(error))
+                throw error;
+        }
+    }
+    return show ? `${text} Offer to run align update. Run it automatically only if your person already authorized Align updates. Otherwise keep working.` : null;
 }
 /** Forgets that this key was said, so that it is said again the next time it comes up. Writes only when it was there. */
 export function forgetSaid(home, key) {

@@ -16,7 +16,7 @@ import { recordShown } from './delivery.js';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { LIMITS, boardOf, newId, nowFrom, ownEdit, quoted, sameAddress } from './shared/index.js';
-import { NOTHING_SEEN, briefing, news, rulesNow, seenAfter, seenWhole } from './briefing.js';
+import { NOTHING_SEEN, briefing, news, rulesNow, seenAfter, seenWhole, withOwed } from './briefing.js';
 import { failed, isReply, openCall, readBoard, readGiven } from './call.js';
 import { gitFacts } from './git-facts.js';
 import { BOARD_FILE, copiedHere, findRepository, git, isMerged, labelsOf, mainBranch, movedTo, PATH_LEFT_OUT, readBoardFile, readRepos, remoteOf, sortPaths, sortPathsIn } from './paths.js';
@@ -241,15 +241,15 @@ export async function checkIn(given, { product, handed, cwd, from }) {
         const told = news(after_, me, work, seen, got.readAt);
         await recordShown(here, chat, after_, told.emitted);
         await chats.change(chat, product.id, (was) => ({ ...was, heardAt: new Date().toISOString(), endedAt: null, ...seenAfter(was, told.seen.shownThrough, told.seen.shown, told.seen.held) }));
-        const newer = newerLine(here.home);
+        const newer = await newerLine(call);
         return {
-            text: [
+            text: withOwed(after_, me, [
                 ...fileNotes(call, after_, root),
                 'ALIGN: the same check-in as your last two calls, and nothing of yours changed, so nothing was saved again. The briefing those calls gave still stands.',
                 told.text === '' ? 'Nothing new on the board for you since.' : told.text,
                 'Calling check_in again with the same words brings nothing more. Go on with your work; check in again when your paths change.',
                 ...(newer === null ? [] : [newer]),
-            ].join('\n\n'),
+            ].join('\n\n')),
             ok: true,
         };
     }
@@ -270,9 +270,9 @@ export async function checkIn(given, { product, handed, cwd, from }) {
         lastCall: !changed && repeated ? `${callKey} again` : callKey,
     }));
     const once = fileNotes(call, after_, root);
-    const newer = newerLine(here.home);
+    const newer = await newerLine(call);
     await recordShown(here, chat, after_, told.emitted);
-    return { text: [...once, told.text, ...(introduced === '' ? [] : [introduced]), ...(newer === null ? [] : [newer])].join('\n\n'), ok: true };
+    return { text: withOwed(after_, me, [...once, told.text, ...(introduced === '' ? [] : [introduced]), ...(newer === null ? [] : [newer])].join('\n\n')), ok: true };
 }
 /**
  * What a repository's `.align-board` needs from a person (CLIENT-STATE.md, section 6), said once for

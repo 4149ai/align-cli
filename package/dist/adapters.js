@@ -114,7 +114,8 @@ export function adaptersStatus(config, cwd) {
         const hookSaid = hook.state === 'unknown' ? `unknown (${hook.reason})`
             : hook.state === 'stale' ? `from an earlier version of Align, so they do nothing; "align hook on --agent ${product}" puts in this version's`
                 : hook.state === 'on' && hook.gone !== null ? `on, but it runs ${hook.gone}, which is no longer there, so it does nothing; "align hook on --agent ${product}" puts in this copy`
-                    : hook.state;
+                    : hook.state === 'on' && notTrusted(config, product) !== null ? `in its settings, but ${notTrusted(config, product)}, so ${productNamed(product).name} does not run them. Tell your person: ${TRUST_STEP}`.replace(/\.$/, '')
+                        : hook.state;
         const off = PARTS.filter((part) => turnedOff(config, product, part));
         return `${productNamed(product).name}: tools ${tools}; hooks ${hookSaid}.${off.length > 0 ? ` Your person turned ${listed(off.map((part) => `the ${part}`))} off, so setup leaves ${off.length === 1 ? 'it' : 'them'} off.` : ''}`;
     });
@@ -123,6 +124,15 @@ export function adaptersStatus(config, cwd) {
         `On or off: align tools on|off --agent ${names}, and align hook on|off --agent ${names}.`].join('\n');
 }
 /** One line for \`align status\`: whether this product's hooks are on, and whether what they run is still there. */
+/** What a person does so that Codex runs Align's hooks. */
+const TRUST_STEP = "in the Codex app, Settings > Hooks, or /hooks in its terminal, then Trust on each of Align's.";
+/** Hooks that are in a product's settings and that its person has not trusted, in words; null when all are, or its files cannot say. */
+function notTrusted(config, product) {
+    const found = productNamed(product).hooksUntrusted?.(config) ?? null;
+    if (found === null || found.untrusted === 0)
+        return null;
+    return found.untrusted === found.of ? 'your person has not trusted them' : `your person has not trusted ${found.untrusted} of the ${found.of}`;
+}
 export function hookStateFor(config, product) {
     const hook = hookState(config, product);
     if (hook.state === 'unknown')
@@ -131,5 +141,8 @@ export function hookStateFor(config, product) {
         return `${productNamed(product).name}'s hooks are off, so a chat is seen only at its first Align call. On: align hook on --agent ${product}.`;
     if (hook.state === 'stale')
         return `${productNamed(product).name}'s hooks are from an earlier version of Align, so they do nothing, and a chat is seen only at its first Align call. "align hook on --agent ${product}" puts in this version's.`;
+    const untrusted = hook.gone === null ? notTrusted(config, product) : null;
+    if (untrusted !== null)
+        return `${productNamed(product).name}'s hooks are in its settings, but ${untrusted}, so ${productNamed(product).name} does not run them: a chat is seen only at its first Align call, and is told what is new only on its own Align calls. Tell your person: ${TRUST_STEP}`;
     return hook.gone === null ? `${productNamed(product).name}'s hooks are on.` : `${productNamed(product).name}'s hooks are on, but they run ${hook.gone}, which is no longer there. "align hook on --agent ${product}" puts in this copy.`;
 }

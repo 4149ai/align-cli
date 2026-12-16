@@ -7,17 +7,23 @@
 // - The server gets nothing of Codex's in its environment, only HOME and PATH; it is opened the
 //   2026-07-28 way, its client's name in each request's envelope, and learns the chat from
 //   `_meta.sessionId` on each tool call, the thread's id. (seen on 0.177.4)
-// - A shell command gets CODEX_SESSION_ID; older versions set CODEX_THREAD_ID. Align reads neither for
-//   the chat (chat.ts): only as a sign that Codex runs the command. (unverified)
+// - Delegated Codex shells can share a process and MCP session with their parent. Use the shell's
+//   CODEX_THREAD_ID even when CODEX_SESSION_ID still names the parent. A lone ID keeps the fallback.
 // - The session-end hook is given 1 s, 3 s at most: Align asks for 3 and stops itself at 2.5. (unverified)
 // - After a tool, JSON `additionalContext`, capped at 2,500 tokens by default: cut here at 8,000
 //   characters, which at about four characters a token leaves room. (unverified)
-// - Its hooks run only once the person trusts them in /hooks, kept in config.toml as
-//   `[hooks.state."<key>"] trusted_hash`; setup says so. (seen on 0.177.4)
+// - Its hooks run only once the person trusts them, in /hooks or the app's Settings > Hooks, kept in
+//   config.toml as `[hooks.state."<hooks.json's path>:<event>:<group>:<handler>"] trusted_hash`, the event
+//   as session_start, post_tool_use, session_end or stop, the two numbers counted from 0 (seen on
+//   0.178.0, 2026-12-16, when a person trusted Align's four). An entry with no such table has never
+//   run. What the hash is taken over is not documented, so an entry changed since it was trusted
+//   cannot be told from here. Setup and `align status` say so.
 // - It has a `Stop` hook, handed `stop_hook_active` and `last_assistant_message` as Claude Code's is (its
 //   program names them; 0.177.4). Unlike Claude Code's, it serves only once the person has trusted
 //   Align's hooks, so not in the chat that ran setup, where only the words of setup's steps tell the
-//   board the agent waits on its person. (unverified that it runs at all)
+//   board the agent waits on its person. (unverified that it runs at all) Its documentation says JSON
+//   `{"decision":"block","reason"}` continues the turn with the reason as a new prompt, and that plain
+//   output is invalid for this event (read through a summary on 2026-12-16; unverified in a real chat).
 // - A command the agent runs in its shell has no network, loopback included, and cannot write
 //   ~/.align, by default (`workspace-write`); the server and the hooks are not held so. A rule of
 //   Codex's own in $CODEX_HOME/rules/*.rules, `decision = "allow"`, runs a command it matches with no
@@ -42,7 +48,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { readText as read } from '../home.js';
-import { adapterState, changeState, cutTo, environment, field, programOf } from '../product.js';
+import { ALIGN_HOOK, adapterState, changeState, cutTo, environment, field, programOf } from '../product.js';
 import { checkWritable, writeText } from '../settings-file.js';
 import { scanToml } from '../toml-scan.js';
 import { APPROVED } from '../tools.js';
@@ -59,7 +65,8 @@ export const codex = {
     runs: (env) => Boolean(env.CODEX_SESSION_ID || env.CODEX_THREAD_ID || env.CODEX_SANDBOX || env.CODEX_SANDBOX_NETWORK_DISABLED),
     isClient: (name) => name === 'codex-mcp-client', // as 0.177.4 gives it (seen 2026-12-14)
     chatFromMeta: (meta) => field(meta, 'sessionId'),
-    chatFromEnv: () => null, // Codex passes sessionId in _meta on calls; shell commands read by-process
+    chatFromEnv: () => null,
+    shellChat: (env) => env.CODEX_SESSION_ID ? env.CODEX_THREAD_ID ?? null : null,
     readHook: (input) => ({
         event: EVENTS[field(input, 'hook_event_name') ?? ''] ?? null,
         chat: field(input, 'session_id'),
@@ -68,16 +75,19 @@ export const codex = {
         reason: field(input, 'reason'),
         cwd: field(input, 'cwd'),
         subagent: field(input, 'agent_id'),
+        kept: input?.stop_hook_active === true,
     }),
     isOwnProcess: (command) => {
         const [program, script] = programOf(command);
         return program === 'codex' || script === 'codex';
     },
     hookOutput: (event, text) => {
-        // At a turn's end Align only writes: nothing it prints could reach the agent without starting another turn.
-        if (text === '' || event === 'session-end' || event === 'turn-end')
+        if (text === '' || event === 'session-end')
             return '';
         const words = cutTo(text, MOST);
+        // At a turn's end the only words that reach the agent are a reason to go on: the turn continues with them.
+        if (event === 'turn-end')
+            return JSON.stringify({ decision: 'block', reason: words });
         return event === 'session-start' ? words : JSON.stringify({ hookSpecificOutput: { hookEventName: NAMES[event], additionalContext: words } });
     },
     hookBudgetMs: (event) => (event === 'session-end' ? 2_500 : 4_000),
@@ -88,7 +98,20 @@ export const codex = {
         Stop: [{ hooks: [{ type: 'command', command: command('turn-end'), timeout: 10 }] }],
     }),
     hookFile: (config) => placesOf(config).hooks,
-    hooksNeed: 'Codex runs them only once your person trusts them: in Codex, type /hooks.',
+    hooksNeed: 'Codex runs them only once your person trusts them: in the Codex app, Settings > Hooks, or /hooks in its terminal, then Trust on each of Align\'s.',
+    hooksUntrusted: (config) => {
+        try {
+            const { hooks, config: toml } = placesOf(config);
+            const trusted = read(toml) ?? '';
+            const events = JSON.parse(read(hooks) ?? '{}').hooks ?? {};
+            const keys = Object.entries(events).flatMap(([event, groups]) => (Array.isArray(groups) ? groups : []).flatMap((group, i) => (Array.isArray(group?.hooks) ? group.hooks : []).flatMap((handler, j) => (typeof handler?.command === 'string' && ALIGN_HOOK.test(handler.command)
+                ? [`${hooks}:${event.replace(/(?<!^)[A-Z]/g, (letter) => `_${letter}`).toLowerCase()}:${i}:${j}`] : []))));
+            return { untrusted: keys.filter((key) => !trusted.includes(`[hooks.state.${JSON.stringify(key)}]`)).length, of: keys.length };
+        }
+        catch {
+            return null;
+        }
+    },
     // As far as its source shows (codex-rs/core/src/unified_exec/async_watcher.rs), Codex only tells its
     // window that a background command ended, and does not start a turn: unverified.
     memoryHint: null,

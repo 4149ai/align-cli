@@ -1,7 +1,8 @@
 // What the client keeps under ~/.align (CLIENT-STATE.md, section 5), and the two ways a file there is
 // written: replaced whole, by a file written beside it and renamed over it; and, for a file that is
 // read, changed and written, under that file's lock, for the file work only. The lock's work is a
-// plain function, not a promise, so nothing that waits on the network can run while it is held.
+// plain function. Board locks never span a network call. A separate update
+// lock spans the bounded npm installation to serialize concurrent upgrades.
 //
 //   device                     the computer's token
 //   device-relay               the origin of the relay that issued it: the token goes nowhere else (relay.ts)
@@ -164,8 +165,8 @@ function lockAt(lock) {
  * `Date.now()`), so a small negative age is young; one further ahead than a lock ever stands (a clock
  * set back) is not.
  */
-function isHeld({ text, age }) {
-    if (!(Math.abs(age) < STALE_MS))
+function isHeld({ text, age }, staleMs) {
+    if (!(Math.abs(age) < staleMs))
         return false;
     const [host, pid] = text.split(' ');
     return host !== HOST || isRunning(Number(pid));
@@ -177,7 +178,7 @@ const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
  * process took the lock in between, and it is left aside, never linked back, so the lock never has two
  * holders: the process whose lock went finds so at its next guard and gives way as `Busy`.
  */
-function tryTake(lock, mine) {
+function tryTake(lock, mine, staleMs) {
     try {
         linkSync(mine, lock); // fails if the lock is there, and is never seen half-written
         return true;
@@ -187,7 +188,7 @@ function tryTake(lock, mine) {
             throw error;
     }
     const judged = lockAt(lock);
-    if (judged === null || isHeld(judged))
+    if (judged === null || isHeld(judged, staleMs))
         return false;
     const aside = `${mine}.old`;
     try {
@@ -201,11 +202,11 @@ function tryTake(lock, mine) {
     return false;
 }
 /**
- * Runs `work` holding the lock of `path` (the file `path.lock`), and lets go after. `work` is file work
- * only: it is a plain function, so it cannot wait on the relay while the lock is held. Waits at most
+ * Runs `work` holding the lock of `path` (the file `path.lock`), and lets go after. Keep relay calls
+ * outside the lock. Waits at most
  * `waitMs`, and not past `deadline`, for another process to let go, then throws `Busy`.
  */
-export function withLock(path, work, { waitMs = 2000, deadline } = {}) {
+export function withLock(path, work, { waitMs = 2000, deadline, staleMs = STALE_MS } = {}) {
     const lock = `${path}.lock`;
     folder(dirname(lock));
     const mine = `${lock}.${newId()}`;
@@ -213,7 +214,7 @@ export function withLock(path, work, { waitMs = 2000, deadline } = {}) {
     writeFileSync(mine, holder, { mode: 0o600, flag: 'wx' });
     try {
         const until = Math.min(Date.now() + waitMs, deadline ?? Infinity);
-        for (let wait = 1; !tryTake(lock, mine); wait = Math.min(wait * 2, 25)) {
+        for (let wait = 1; !tryTake(lock, mine, staleMs); wait = Math.min(wait * 2, 25)) {
             if (Date.now() >= until)
                 throw new Busy(`${lock} is held by another process`);
             pause(Math.max(0, Math.min(wait, until - Date.now())));

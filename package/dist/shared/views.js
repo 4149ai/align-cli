@@ -40,7 +40,7 @@ export function placesIn(board, repo) {
     const card = (place) => {
         const here = board.agents.filter((agent) => drawnOn(agent, repo, place?.id ?? null));
         const atWork = here.filter((agent) => agent.state === 'at work');
-        const quiet = place === null ? [] : here.filter((agent) => agent.state === 'quiet');
+        const quiet = place === null ? [] : here.filter((agent) => agent.state === 'quiet' || agent.state === 'active');
         const waiting = place === null ? 0 : waitingIn.get(place.id) ?? 0;
         return { place, atWork, quiet, waiting, lit: atWork.length > 0 };
     };

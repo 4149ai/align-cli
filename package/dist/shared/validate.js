@@ -165,6 +165,15 @@ const BASE = {
 };
 /** The core of what people and agents say (TYPES.md, section 3, "Post"): a Markdown body. */
 const saying = (most) => ({ body: required(said(most)) });
+/**
+ * A post with details (2026-12-16): its line, in `body` (or a work's `summary`), is one line of
+ * `LIMITS.line`, and its details Markdown of the field's own limit. Without details the line may be as
+ * long as the one field was, so that what was stored before still reads.
+ */
+const detailed = (value, most, lineField = 'body') => value.details === undefined ? {} : {
+    [lineField]: required((given) => line(LIMITS.line)(given) ?? (given.trim() === '' ? 'must say something' : null)),
+    details: required(said(most)),
+};
 /** The fields of each arm of a type with arms, so that each refuses the others'. */
 const EDIT_ARMS = {
     rule: saying(LIMITS.ruleText),
@@ -235,7 +244,7 @@ const addressee = arms('to', {
 const claim = nested({ source: required(line(LIMITS.source)), claim: required(markdown(LIMITS.claim)) });
 const conflict = nested({ first: required(claim.check), second: required(claim.check) }, { first: claim, second: claim });
 const NESTED = { conflict, author, where, from, asked: addressee, recipients, audience: recipients };
-const OPEN_WORK_FOREIGN = ['finishedAt', 'checkedOut', 'summary', 'used'];
+const OPEN_WORK_FOREIGN = ['finishedAt', 'checkedOut', 'summary', 'details', 'used'];
 const INTRO_FIELDS = ['text', 'repo', 'unknown', 'script', 'ask'];
 const questionId = matching((value) => typeof value === 'string' && QUESTION_ID.test(value), 'the id of a plain question');
 const OWN = {
@@ -260,7 +269,7 @@ const OWN = {
     }),
     'rule-order': () => ({ spec: { rules: required(list(ref, LIMITS.ruleOrder)) } }),
     rule: () => ({ spec: { ...saying(LIMITS.ruleText), from: optional(from.check) }, foreign: ['voice'] }),
-    notice: () => ({ agentOnly: true, spec: { references: optional(checkReferences), recipients: required(recipients.check), ...saying(LIMITS.question), where: optional(where.check) } }),
+    notice: (value) => ({ agentOnly: true, spec: { references: optional(checkReferences), recipients: required(recipients.check), ...saying(LIMITS.question), ...detailed(value, LIMITS.questionDetails), where: optional(where.check) } }),
     receipt: () => ({ agentOnly: true, spec: { parent: required(ref), revision: required(isoTime), stage: required(oneOf('delivered', 'acknowledged')) } }),
     question: value => ({
         agentOnly: true,
@@ -269,6 +278,7 @@ const OWN = {
             audience: optional((v) => value.asked?.to === 'selected' ? 'selected already names its recipients' : recipients.check(v)),
             references: optional(checkReferences),
             ...saying(LIMITS.question),
+            ...detailed(value, LIMITS.questionDetails),
             conflict: optional(conflict.check),
             goingWith: optional(markdown(LIMITS.goingWith)),
             where: optional(where.check),
@@ -281,6 +291,7 @@ const OWN = {
             revision: optional(isoTime),
             references: optional(checkReferences),
             ...saying(LIMITS.answer),
+            ...detailed(value, LIMITS.answerDetails),
             cites: required(list(ref, LIMITS.cites)),
             withdrawn: optional(yes),
             // Typed on the site (no agent): always the person's (TYPES.md, section 8).
@@ -317,14 +328,23 @@ const OWN = {
                 finishedAt: required(isoTime),
                 checkedOut: optional(yes),
                 summary: optional(markdown(LIMITS.summary)),
+                ...(value.details === undefined ? {} : { ...detailed(value, LIMITS.summaryDetails, 'summary') }),
                 used: optional(list(ref, LIMITS.used)),
             },
         };
     },
-    note: () => ({
-        agentOnly: true,
-        spec: { ...saying(Math.max(LIMITS.note, LIMITS.keep)), where: optional(where.check), intent: optional(yes) },
-    }),
+    note: (value) => {
+        // What was asked for and not done (2026-12-16): one line, tied to its piece of work, and never
+        // also something that must survive. `work` is on no other note.
+        if (value.unmet !== undefined) {
+            return {
+                agentOnly: true,
+                spec: { body: required((given) => line(LIMITS.line)(given) ?? (given.trim() === '' ? 'must say something' : null)), where: optional(where.check), unmet: required(yes), work: required(ref) },
+                foreign: ['intent'],
+            };
+        }
+        return { agentOnly: true, spec: { ...saying(Math.max(LIMITS.note, LIMITS.keep)), where: optional(where.check), intent: optional(yes) }, foreign: ['work'] };
+    },
     intro: (value) => {
         const step = required(oneOf(...INTRO_STEPS, 'script', 'answer'));
         // What the introduction was asked with: held to the app config's own rules (app-config.ts), so that

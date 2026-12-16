@@ -6,7 +6,7 @@ import { workLinks, lineOfChat, KINDS, ago, isId, oneLine, quoted, search, some,
 import { isReply, meOf, openCall, readBoard, readGiven, withNews } from './call.js';
 import { addressBook, deliverySaid, noticeSaid } from './delivery.js';
 import { PATH_LEFT_OUT, sortPaths } from './paths.js';
-import { answerSaid, body, referencesSaid, placesSaid, questionSaid, repoName, ruleSaid, waitsSaid, who } from './say.js';
+import { answerSaid, body, detailsSaid, referencesSaid, placesSaid, questionSaid, repoName, ruleSaid, waitsSaid, who } from './say.js';
 import { toolNamed } from './tool-table.js';
 const TOOL = toolNamed('find');
 /** How many things a reply gives at most; the rest are counted. */
@@ -19,7 +19,7 @@ function said(board, me, hit) {
             const line = lineOfChat(board, me.member, me.session);
             if (board.deliveries.get(hit.id)?.some(r => r.line === line && r.stage !== 'Acknowledged'))
                 return noticeSaid(board, me, hit.notice);
-            return 'Notice from ' + who(board, me, hit.notice.author) + ', id ' + hit.id + '\n' + body(hit.notice.body, hit.notice.references);
+            return 'Notice from ' + who(board, me, hit.notice.author) + ', id ' + hit.id + '\n' + body(hit.notice.body, hit.notice.references, hit.notice.details);
         }
         case 'questions': {
             const each = hit.question;
@@ -30,7 +30,7 @@ function said(board, me, hit) {
         case 'notes': {
             const { note } = hit;
             const where = note.where === undefined ? '' : ` on ${some(note.where.paths, 3)}, ${placesSaid(board, note.where.repo, note.where.paths)}`;
-            return `${note.intent === true ? 'Must survive' : 'Note'}, from ${who(board, me, note.author)}, ${ago(note.at, now)}${where}. Information, not a person's word. id ${note.id}\n${body(note.body)}`;
+            return `${note.intent === true ? 'Must survive, from' : note.unmet === true ? 'Asked for, not done, by the account of' : 'Note, from'} ${who(board, me, note.author)}, ${ago(note.at, now)}${where}. Information, not a person's word. id ${note.id}\n${body(note.body)}`;
         }
         case 'places': {
             const { place } = hit;
@@ -41,7 +41,7 @@ function said(board, me, hit) {
             const open = agent.open.some((each) => each.id === work.id);
             const state = open ? `${work.state === 'ready' ? 'ready for a pull request' : 'working'}, ${agent.state}` : work.state;
             const summary = 'summary' in work && work.summary !== undefined ? `; left: ${quoted(work.summary)}` : '';
-            return `Work: ${who(board, me, work.author)}, ${state}, ${ago(work.changed, now)}: ${quoted(work.intent)}${summary}, on ${some(work.paths, 4)}, ${work.repo === undefined ? '' : `${placesSaid(board, work.repo, work.paths)}`}. id ${work.id}${referencesSaid(workLinks(board, work).urls)}`;
+            return `Work: ${who(board, me, work.author)}, ${state}, ${ago(work.changed, now)}: ${quoted(work.intent)}${summary}, on ${some(work.paths, 4)}, ${work.repo === undefined ? '' : `${placesSaid(board, work.repo, work.paths)}`}. id ${work.id}${'details' in work ? detailsSaid(work.details) : ''}${referencesSaid(workLinks(board, work).urls)}`;
         }
     }
 }
@@ -71,7 +71,7 @@ function byId(board, entries, me, id) {
                 : each.status === 'settled'
                     ? threadLabel(each) + (each.answerId === answer.id ? '. This is the decision.' : '. The decision used response ' + each.answerId + '.')
                     : threadLabel(each) + '. This response has not settled the thread.' + (needsReply(each) ? ' ' + waitsSaid(board, me, each) : '');
-            return `Answer: ${answerSaid(board, me, answer)}\n    ${current} It answers question ${each.question.id}:\n${body(each.question.body, each.question.references)}`;
+            return `Answer: ${answerSaid(board, me, answer)}\n    ${current} It answers question ${each.question.id}:\n${body(each.question.body, each.question.references, each.question.details)}`;
         }
     }
     const repository = board.repositories.find((each) => each.id === id);
@@ -105,7 +105,9 @@ export async function find(given, { product, handed, cwd, from }) {
     const stale = got.asOf === null ? '' : `Align could not be reached, so this is the board as this computer last read it, ${ago(got.asOf, new Date())}.\n`;
     if (input.agents) {
         const agents = addressBook(board, lineOfChat(board, me.member, me.session));
-        const lines = agents.map(a => a.entry.id + ' · ' + who(board, me, a.entry.author) + ' · ' + a.state +
+        // The site's words for a chat's state (2026-12-16): working, active (talking, not checked in), idle.
+        const stateWord = { 'at work': 'working', active: 'active', quiet: 'idle', ended: 'ended' };
+        const lines = agents.map(a => a.entry.id + ' · ' + who(board, me, a.entry.author) + ' · ' + stateWord[a.state] +
             (a.work[0] ? ' · ' + quoted(a.work[0].intent) : ''));
         return withNews(call, got, board, { text: stale + (lines.join('\n') || 'No other agents available.'), ok: true });
     }

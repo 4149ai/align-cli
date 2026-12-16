@@ -8,7 +8,7 @@ import { authorOf, nameOf } from './names.js';
 import { byCode, byName } from './order.js';
 import { placesOf, sameAddress } from './paths.js';
 import { cameFrom, whoseAnswer } from './words.js';
-/** An agent at work was heard from in the last ten minutes; one not heard from for a day has ended. */
+/** An agent at work, or active without work, was heard from in the last ten minutes; one not heard from for a day has ended. */
 export const AT_WORK_MS = 10 * 60_000;
 export const ENDED_MS = 24 * 60 * 60_000;
 /** Newest by `changed`; of two at the same instant, the one whose id sorts first (TYPES.md, section 3). */
@@ -121,8 +121,11 @@ export function agentState(entry, work, now) {
     const since = Date.parse(now) - Date.parse(entry.changed);
     if (since >= ENDED_MS)
         return 'ended';
-    const open = work.some((each) => each.state === 'working' || each.state === 'ready');
-    return open && since < AT_WORK_MS ? 'at work' : 'quiet';
+    if (since >= AT_WORK_MS)
+        return 'quiet';
+    // The hooks say "still here" at most every five minutes on any step (on-board.ts), so a chat at work
+    // in its turn is heard from well within the window, whether or not it has checked in.
+    return work.some((each) => each.state === 'working' || each.state === 'ready') ? 'at work' : 'active';
 }
 const rolesFromOf = (profile) => profile === undefined ? null : profile.author.agent === undefined ? 'person' : profile.voice ?? 'agent';
 /** The things whose first entry is what they are: its blob is written once, and an edit changes it. */

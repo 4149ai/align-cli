@@ -14,6 +14,15 @@ take the `@4149ai:registry=https://npm.pkg.github.com` line, and the token line 
 `~/.npmrc` first. Install it rather than running it with `npx`: setup writes this installed copy's
 path into your agent's settings.
 
+**Updates.** Run `align update --check` to compare your copy with public npm, or
+`align update` to install the latest stable version in the same global npm installation.
+Reconnect the Align MCP server or restart the agent session after an upgrade, then run
+`align news` to catch up. For a client without this command, run the installation line above.
+
+Each session can offer an update when a board read announces a newer release. The agent
+should ask first unless you have already authorized Align updates. Hooks never install
+software themselves. `align status` shows the last release announcement seen locally.
+
 **Setup.** The site at `https://align.4149.ai` gives a line to paste into your agent: "run
 `npm install -g @4149ai/align`, then `align init`, and do what it says. Leave BROWSER unchanged. Always paste the full private setup URL and any code in chat before waiting." `align init` links this
 computer to your account with a code your person approves on the site, makes the board, and hands

@@ -11,3 +11,13 @@ export function ownVersion() {
     const here = read('../package.json');
     return here.name === '@align/client' ? read('../../../package.json').version : here.version;
 }
+// Long-running clients can outlive an npm upgrade. A missing manifest may mean
+// installation is still in progress. Do not interpret the board with stale code.
+export function stillInstalled(version) {
+    try {
+        return ownVersion() === version;
+    }
+    catch {
+        return false;
+    }
+}

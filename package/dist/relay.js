@@ -13,7 +13,26 @@
 // token when the computer is linked): ALIGN_RELAY can be set by a repository's committed agent settings,
 // and must not send the account's token to a host of the repository's choosing. And only over https,
 // but to this computer's own addresses, as today's config.ts has it.
-import { oneLine } from './shared/index.js';
+import { oneLine, versionOf } from './shared/index.js';
+import { REGISTRY } from './npmrc.js';
+import { PACKAGE } from './version.js';
+/** Shared by align update and the private release script. No caller-supplied arguments,
+ * no relay credentials and no board or local version in the request. */
+export async function publishedClientVersion() {
+    try {
+        const response = await fetch(`${REGISTRY}/${PACKAGE.replace('/', '%2f')}/latest`, {
+            redirect: 'error', signal: AbortSignal.timeout(10_000), cache: 'no-store',
+        });
+        if (response.ok) {
+            const data = await response.json();
+            const version = versionOf(data.version);
+            if (data.name === PACKAGE && version)
+                return version;
+        }
+    }
+    catch { /* Same action for an unavailable registry and an unreadable response. */ }
+    return null;
+}
 /** The relay said no. `code` is stable, `message` is the relay's words for a person or an agent. */
 export class Refused extends Error {
     status;

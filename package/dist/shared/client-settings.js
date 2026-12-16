@@ -15,9 +15,8 @@
 // older client ignores what it does not know, and an older relay leaves a newer client on its
 // defaults.
 //
-// One setting is not a number: `latest`, the newest client's version, set by hand on the document
-// (TYPES.md, "The database"). It is checked as a version, three whole numbers, and nothing else, so
-// what it can carry is a line that says a newer Align is out (push U8).
+// Release versions only drive local guidance. A minimum is optional and
+// cannot be higher than the announced public version.
 export const CLIENT_SETTINGS = {
     /** align wait, run by an agent that has finished while its session stays open. */
     wait: {
@@ -54,6 +53,8 @@ export function readClientSettings(sent) {
             return [field, Number.isInteger(value) && value >= min && value <= max ? value : fallback];
         }))]));
     const latest = typeof sent === 'object' && sent !== null ? versionOf(sent.latest) : null;
-    return { ...settings, latest };
+    const minimum = typeof sent === 'object' && sent !== null ? versionOf(sent.minimumSupported) : null;
+    const minimumSupported = latest && minimum && !isLater(minimum, latest) ? minimum : null;
+    return { ...settings, latest, minimumSupported };
 }
 export const DEFAULT_CLIENT_SETTINGS = readClientSettings(undefined);

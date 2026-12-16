@@ -35,6 +35,7 @@ import { readBoardFile } from './paths.js';
 import { status } from './status.js';
 import { CONFIG_HELP, configSaid } from './app-config.js';
 import { EXPOSED } from './tools.js';
+import { update } from './update.js';
 import { ownVersion } from './version.js';
 const HELP = `align login          link this computer to your account
 align logout         unlink it
@@ -91,6 +92,8 @@ align feedback off   turn feedback off for your account. It is turned back on on
 align config         the app config setup last got from Align, which says what your introduction asks: when,
                      from where, its revision and hash, and each time setup asked. It asks nothing
 
+align update         install the latest public release of the global Align CLI
+align update --check compare this copy with public npm without installing
 align status         where this folder stands: the computer, the board, this chat
 align status --why   the same, and what the after-step hook does here, run now, step by step
 align tools          whether Align's tools and hooks are on, for Claude Code, Codex and Antigravity. Both are optional
@@ -106,7 +109,7 @@ align wait           when an agent has finished and its chat stays open: waits u
                      prints it, and ends. Also: --minutes <1 to 720>. It stops when what started it ends
 align mcp            the MCP server, started by an agent
 align --version      which version of align this is`;
-const COMMANDS = ['login', 'logout', 'init', 'join', 'open', 'boards', 'check-in', 'check-out', 'ask', 'answer', 'find', 'rule', 'resource', 'map', 'roles', 'intro', 'feedback', 'config', 'status', 'mcp', 'hook', 'tools', 'wait', 'news'];
+const COMMANDS = ['login', 'logout', 'init', 'join', 'open', 'boards', 'check-in', 'check-out', 'ask', 'answer', 'find', 'rule', 'resource', 'map', 'roles', 'intro', 'feedback', 'config', 'status', 'mcp', 'hook', 'tools', 'wait', 'news', 'update'];
 /** The shell commands made from the tool table, and what each runs. */
 const TOOL_COMMANDS = { 'check-in': checkIn, 'check-out': checkOut, ask, answer, find, rule, resource, map, boards, feedback };
 const isToolCommand = (command) => Object.hasOwn(TOOL_COMMANDS, command);
@@ -288,6 +291,12 @@ async function main() {
     };
     if (!COMMANDS.includes(command ?? '') || args.includes('--help'))
         return help();
+    if (command === 'update') {
+        if (args.length && (args.length !== 1 || args[0] !== '--check'))
+            throw new Problem(usageOf(command));
+        console.log(await update(homeOf(), args.length === 1));
+        return 0;
+    }
     try {
         forgetWhatRanOut(homeOf()); // nothing a setup left keeps a key on disk past its time
     }

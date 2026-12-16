@@ -1,9 +1,10 @@
 // What every tool call does before its own work (CLIENT-STATE.md, section 8): read what it was given
 // against the tool table, find where it stands and which chat it is, and read the board. A tool's
 // own file then makes its entries and says its reply.
+import { newerLine } from './notices.js';
 import { recordShown } from './delivery.js';
 import { LIMITS, RELAY_KINDS, boardOf } from './shared/index.js';
-import { NOTHING_SEEN, news, seenAfter } from './briefing.js';
+import { NOTHING_SEEN, news, seenAfter, owedLine } from './briefing.js';
 import { cleanUp } from './clean-up.js';
 import { afterRefusal, hereFor, homeOf, isHere } from './context.js';
 import { chatOf, chatsOf } from './chat.js';
@@ -26,6 +27,10 @@ export function readGiven(tool, given) {
         if (param.kind === 'text') {
             if (typeof value !== 'string' || value.trim() === '')
                 return { ok: false, error: `${param.name} must be some text.` };
+            const whole = param.whole !== undefined && given[param.whole] === true; // a person's own words, not held to one line
+            if (param.line !== undefined && !whole && (value.trim().length > param.line || /[\r\n]/.test(value.trim()))) {
+                return { ok: false, error: `${param.name} is ${value.trim().length > param.line ? `${value.trim().length} characters` : 'more than one line'}: give one plain line of at most ${param.line} characters, for a person who has not seen the code, and put the rest in details.` };
+            }
             if (param.most !== undefined && value.length > param.most)
                 return { ok: false, error: `${param.name} must be at most ${param.most} characters.` };
             out[param.name] = value.trim();
@@ -214,5 +219,5 @@ export async function withNews(call, read, board, reply, shown = []) {
     }));
     if (read.asOf === null)
         await recordShown(here, chat, board, [...shown, ...told.emitted]);
-    return { ...reply, text: [reply.text, ...(told.text === '' ? [] : [told.text])].join('\n\n') };
+    return { ...reply, text: [owedLine(board, meOf(call), shown), reply.text, told.text, await newerLine(call)].filter(Boolean).join('\n\n') };
 }

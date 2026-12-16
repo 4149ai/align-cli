@@ -41,7 +41,10 @@ export const repoName = (board, repo) => oneLine(board.repositories.find((each) 
 /** Text an agent wrote that may have several lines, under its item, each line marked. */
 const indented = (text) => marked(text).split('\n').map((line) => '    ' + line).join('\n');
 export const referencesSaid = (links) => links?.length ? '\n    References\n' + indented(links.join('\n')) : '';
-export const body = (text, links) => indented(text) + referencesSaid(links);
+/** A line's details, under the line already said: nothing where it has none. */
+export const detailsSaid = (details) => (details === undefined ? '' : '\n' + indented(details));
+/** A post: its line, then its details beneath it (2026-12-16), then its links. The line is never given alone. */
+export const body = (text, links, details) => indented(details === undefined ? text : `${text}\n\n${details}`) + referencesSaid(links);
 /** The people of the board as an agent reads them: "Dana (owner, design), Eli". */
 export const peopleSaid = (board) => some(board.people.map((person) => {
     const said = [...(person.level === 'owner' ? ['owner'] : []), ...person.roles.map(oneLine)];
@@ -130,7 +133,7 @@ export const answerSaid = (board, me, answer) => {
         const rule = board.rules.find(r => r.id === id);
         return rule ? `\n    Cites rule ${rule.number}, id ${id}.` : `\n    Cited rule unavailable, id ${id}.`;
     }).join('');
-    return `${answerLine(board, me, answer)}\n${body(answer.body, answer.references)}${citations}${did}${referencesSaid(accepted?.references)}`;
+    return `${answerLine(board, me, answer)}\n${body(answer.body, answer.references, answer.details)}${citations}${did}${referencesSaid(accepted?.references)}`;
 };
 /** "One more agent wants it answered.", "You joined it." with how many others, or nothing. */
 function wantsSaid(board, me, each) {
@@ -159,7 +162,7 @@ export function questionSaid(board, me, each, { answer = true } = {}) {
     const now = new Date(board.now);
     return [
         `${Who(board, me, question.author)} asked ${askedOf(board, me, question)}, ${ago(question.at, now)}${each.edited ? ', and changed it after an answer came' : ''}. id ${question.id}`,
-        body(question.body, question.references),
+        body(question.body, question.references, question.details),
         '    ' + threadLabel(each) + (each.status === 'discussing' && !needsReply(each) ? '. The asking agent can choose a response. A person can decide.' : ''),
         ...conflictSaid(question),
         ...(each.status === 'settled' || question.goingWith === undefined ? [] : [`    Its asker goes with, meanwhile: ${quoted(question.goingWith)}`]),

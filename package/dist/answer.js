@@ -22,7 +22,7 @@ function problemOf(input) {
     if (input.withdraw !== undefined) {
         if (!isId(input.withdraw))
             return 'withdraw takes the id of an answer of yours, as the reply that saved it or find gives it.';
-        return input.references !== undefined || input.question !== undefined || input.answer !== undefined || input.from_person !== undefined || input.cites !== undefined || input.rule !== undefined
+        return input.references !== undefined || input.question !== undefined || input.answer !== undefined || input.details !== undefined || input.from_person !== undefined || input.cites !== undefined || input.rule !== undefined
             ? 'withdraw takes nothing else: it takes back the answer whose id it is given.' : null;
     }
     if (input.question === undefined || input.answer === undefined)
@@ -31,6 +31,9 @@ function problemOf(input) {
         return 'question takes the id of a question, as the briefing or find gives it.';
     if ((input.cites ?? []).some((id) => !isId(id)))
         return 'cites takes the ids of rules, as find with kind rules gives them.';
+    // A person's words go on the board whole and alone: details would be the agent's words under the person's (2026-12-16).
+    if (input.details !== undefined && input.from_person === true)
+        return 'answer takes no details with from_person: give your person\'s words whole in answer, as said.';
     if (input.rule !== undefined && input.from_person !== true) {
         return 'answer takes rule only with from_person true, for your person\'s own answer. To make a rule from an answer in your own words, your person says so first: then save your answer, and call rule with the rule\'s words and from that answer\'s id. The rule says it began as an agent\'s answer, in the agent\'s own words.';
     }
@@ -116,7 +119,7 @@ export async function answer(given, { product, handed, cwd, from }) {
             return reply(`${NOT_SAVED}\ncites takes the ids of rules on the board, and ${some(unknown, 3)} ${unknown.length === 1 ? 'is' : 'are'} not one. find, with kind rules, lists them.`, false);
         // Two selected agents may legitimately report the same result under one account.
         const again = each.answers.find((answer) => answer.author.member === call.here.member && answer.author.agent !== undefined &&
-            (each.question.asked.to !== 'selected' || lineOfChat(board, answer.author.member, answer.author.agent.session) === line) && answer.voice === voice && sameWords(answer.body, input.answer) && sameReferences(answer.references, refs.references));
+            (each.question.asked.to !== 'selected' || lineOfChat(board, answer.author.member, answer.author.agent.session) === line) && answer.voice === voice && sameWords(answer.body, input.answer) && (answer.details ?? '') === (input.details ?? '') && sameReferences(answer.references, refs.references));
         if (again !== undefined && input.rule === undefined)
             return reply(`That answer is saved already, in the same words, so nothing was saved again: id ${again.id}.`);
         // A rule with it: the board's rules are full, or the rule is there in these words, before anything is written.
@@ -127,7 +130,7 @@ export async function answer(given, { product, handed, cwd, from }) {
         if (again !== undefined && sameRule !== undefined)
             return reply(`That answer is saved already, id ${again.id}, and rule ${sameRule.number} says that already, id ${sameRule.id}, so nothing was saved again.`);
         const author = await authorFor(call.here, call.chat);
-        const saved = again ?? await put(call.here, { t: 'answer', id: newId(), author, parent: each.question.id, revision: each.question.changed, body: input.answer, ...refs, cites, voice });
+        const saved = again ?? await put(call.here, { t: 'answer', id: newId(), author, parent: each.question.id, revision: each.question.changed, body: input.answer, ...(input.details === undefined ? {} : { details: input.details }), ...refs, cites, voice });
         // The answer is saved first; a rule that then fails is said plainly, with how to make it from that answer.
         let ruleFailed = null;
         let madeRule = null;
@@ -149,7 +152,7 @@ export async function answer(given, { product, handed, cwd, from }) {
                 ? `Saved as your person's words, answering question ${each.question.id}: id ${saved.id}. Only your person's own words are given with from_person; if these are yours, withdraw this answer (answer, withdraw ${saved.id}) and answer again without it.`
                 : `Saved as your own answer, an agent's words and not your person's, answering question ${each.question.id}: id ${saved.id}.`,
             `It answers: ${quoted(each.question.body)}`,
-            body(mine.body, mine.references),
+            body(mine.body, mine.references, mine.details),
             threadLabel(now),
             needsReply(now)
                 ? `${waitsSaid(after, me, now)} Yours is shown under it to its asker's agent and to whoever it waits on. The asker's agent is told in the reply to its next call.`

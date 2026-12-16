@@ -10,6 +10,16 @@ const texts = (name, help, most, each) => ({ name, kind: 'texts', help, ...(most
 const references = texts('references', 'Keep the message short. Attach HTTPS links or GitHub shortcuts here (pr:42, commit:HEAD, commit:abc1234, branch:main, file:src/app.ts:12-18 at clean HEAD). Up to ' +
     L.references + ' links, ' + L.referenceChars + ' URL characters total.', L.references, L.referenceChars);
 const yes = (name, help) => ({ name, kind: 'yes', help });
+/**
+ * The line of a post (2026-12-16): one plain sentence a person who has not seen the code can read.
+ * Too long, or more than one line, is refused with what to do (`readGiven`). `whole`: the yes that says
+ * these are a person's own words, which go on the board whole, up to `most` (the owner, 2026-12-16: "Exempt them").
+ */
+const lineOf = (name, help, whole) => ({ name, kind: 'text', help, most: whole?.most ?? L.line, line: L.line, ...(whole === undefined ? {} : { whole: whole.by }) });
+/** The rest of a post, the same name and words on every tool; its limit is what the one field held, less the line. */
+const details = (most) => text('details', 'More for the agent who acts on it, in Markdown.', most);
+/** Said once, in each tool that writes a post, and in the instructions. */
+export const LINE_AND_DETAILS = `Write each post as one plain line of at most ${L.line} characters, for a person who has not seen the code (no ids, hashes, branches or paths), and put anything more in details.`;
 /** An id's length: 16 bytes in base64url. */
 const ID_CHARS = 22;
 const field = (name, help, most, needed) => ({ name, kind: 'text', help, ...(most === undefined ? {} : { most }), ...(needed ? { needed } : {}) });
@@ -29,12 +39,14 @@ export const TOOLS = [
     },
     {
         name: 'check_out',
-        help: 'Before stopping, call with preview true alone to see outstanding requests. Answer facts or acknowledge notices first. Call when you stop: "I have stopped." Leave what a later change must not undo in keep, what the next agent on these files should know in notes, and the ids of answers and notes you relied on in used.',
+        help: 'Before stopping, call with preview true alone to see outstanding requests. Answer facts or acknowledge notices first. Call when you stop: "I have stopped." Leave what a later change must not undo in keep, what the next agent on these files should know in notes, the ids of answers and notes you relied on in used, and what your person asked for that you did not do in not_done. ' + LINE_AND_DETAILS,
         params: [
             yes('preview', 'Show outstanding requests without closing work. Use alone.'),
-            text('summary', 'What you did and what is left, for whoever picks it up.', L.summary),
+            lineOf('summary', 'What you did and what is left, for whoever picks it up.'),
+            details(L.summaryDetails),
             texts('keep', 'What a later change must not undo, in your person\'s terms. Example: "The gap above the total is deliberate."', L.keeps, L.keep),
             texts('notes', 'What the next agent on these files should know that the code does not show.', L.notes, L.note),
+            texts('not_done', 'What your person asked for in this task that you did not do, or did differently: one plain line each. Say each to your person too.', L.notDone, L.line),
             texts('used', 'Answer and note ids you relied on. Using one eligible agent response on your own unsettled thread accepts it. Multiple responses from one thread record usage only.', L.used),
             text('pr_url', 'The pull request, if you opened one.', L.url),
             yes('merged', 'True once the work is merged.'),
@@ -44,13 +56,14 @@ export const TOOLS = [
     },
     {
         name: 'ask',
-        help: 'Send a notice for awareness only. Use a question for a reply, or a conflict for competing claims. Keep it short, use repository-relative paths and put agent IDs in recipients. Acknowledge receipt with acknowledge alone. Ask a question when what you need is not settled by what you know: of a person, by name; of one person\'s agents; of a role; or of everyone. Give exactly one of recipients, person, agents_of, role or everyone, and say in going_with what you will do meanwhile; then carry on without waiting. The answer comes in the reply to a later call. The reply shows earlier questions that match: if one is the same, withdraw yours and join that one with same_as. Or join a question with same_as alone; change one of yours while it has no answer; or withdraw one. Your choice among agent replies stands until you accept a different answer or a person decides. To settle a conflict, choose the answer you follow: accept with the answer\'s id, and say in did, in one line, what you did with it; if it differs from what you went with, change your work first, and give changed true. An answer in a person\'s words holds with no accept; accepting it still says what you did.',
+        help: 'Send a notice for awareness only. Use a question for a reply, or a conflict for competing claims. Put agent IDs in recipients. Acknowledge receipt with acknowledge alone. Ask a question when what you need is not settled by what you know: of a person, by name; of one person\'s agents; of a role; or of everyone. Give exactly one of recipients, person, agents_of, role or everyone, and say in going_with what you will do meanwhile; then carry on without waiting. The answer comes in the reply to a later call. The reply shows earlier questions that match: if one is the same, withdraw yours and join that one with same_as. Or join a question with same_as alone; change one of yours while it has no answer; or withdraw one. Your choice among agent replies stands until you accept a different answer or a person decides. To settle a conflict, choose the answer you follow: accept with the answer\'s id, and say in did, in one line, what you did with it; if it differs from what you went with, change your work first, and give changed true. An answer in a person\'s words holds with no accept; accepting it still says what you did. ' + LINE_AND_DETAILS,
         params: [
-            text('notice', 'Information only, in Markdown. Address active agents via recipients, agents_of, role or everyone.', L.question),
+            lineOf('notice', 'Information only. Address active agents via recipients, agents_of, role or everyone.'),
             references,
             texts('recipients', 'One or more agent IDs from find with agents true. Each selected agent gets its own request for a reply to a question.', L.recipients, ID_CHARS),
             text('acknowledge', 'ID of a notice or question you received. This alone never answers or settles it.', ID_CHARS),
-            text('question', 'The question, in Markdown.', L.question),
+            lineOf('question', 'The question.'),
+            details(L.questionDetails),
             text('source_a', 'For a conflict, give both sources and claims with the question. First source, such as a rule or path.', L.source),
             text('claim_a', 'What the first source says, in Markdown.', L.claim),
             text('source_b', 'Second conflicting source.', L.source),
@@ -61,7 +74,7 @@ export const TOOLS = [
             yes('everyone', 'Ask everyone on the board.'),
             text('going_with', 'What you will do meanwhile.', L.goingWith),
             text('same_as', 'The id of a question already asked that is the same as yours.'),
-            text('change', 'The id of a question of yours with no answer yet, to change it to the words in question.'),
+            text('change', 'The id of a question of yours with no answer yet, to change it to the words in question and details.'),
             text('withdraw', 'The id of a question of yours that you no longer need answered.'),
             text('accept', 'The id of an answer to a question you asked, that you go with. Give did with it.'),
             text('did', 'With accept: what you did with the answer, in one line.', L.did),
@@ -72,10 +85,11 @@ export const TOOLS = [
     },
     {
         name: 'answer',
-        help: "Answers a question, by its id. A question of fact about the work: answer it from all you know, as your own answer. What your person wants: where a rule settles it, answer in your own words and give the rule's id in cites; otherwise put the question to your person, or leave it waiting. from_person true is only for words your person said to you in this chat, in answer to this question. Never guess at what a person wants. An answer is a new answer: to change one, give a new one, or withdraw yours.",
+        help: "Answers a question, by its id. A question of fact about the work: answer it from all you know, as your own answer. What your person wants: where a rule settles it, answer in your own words and give the rule's id in cites; otherwise put the question to your person, or leave it waiting. from_person true is only for words your person said to you in this chat, in answer to this question. Never guess at what a person wants. An answer is a new answer: to change one, give a new one, or withdraw yours. " + LINE_AND_DETAILS,
         params: [
             text('question', 'The id of the question.'),
-            text('answer', 'The answer, in Markdown.', L.answer),
+            lineOf('answer', `The answer. Your person's words with from_person go whole, as said, up to ${L.answer} characters, without details.`, { by: 'from_person', most: L.answer }),
+            details(L.answerDetails),
             yes('from_person', 'True only for words your person said to you in this chat, in answer to this question. Leave it out for your own answer, and for one that rests on a rule: give the rule in cites.'),
             references,
             texts('cites', 'The ids of rules this answer rests on.', L.cites),

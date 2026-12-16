@@ -21,8 +21,8 @@ function modeOf(input) {
     if (input.acknowledge !== undefined) {
         return Object.keys(input).length === 1 && isId(input.acknowledge) ? { mode: 'acknowledge' } : 'Give acknowledge with one post id and nothing else.';
     }
-    if (input.notice !== undefined && Object.keys(input).some(k => !['notice', 'references', 'agents_of', 'role', 'everyone', 'recipients'].includes(k))) {
-        return 'A notice takes its text, optional references and one agent audience. Ask a separate question for a reply.';
+    if (input.notice !== undefined && Object.keys(input).some(k => !['notice', 'details', 'references', 'agents_of', 'role', 'everyone', 'recipients'].includes(k))) {
+        return 'A notice takes its line, optional details and references, and one agent audience. Ask a separate question for a reply.';
     }
     const tos = [
         ...(input.recipients === undefined ? [] : [input.recipients]),
@@ -37,6 +37,8 @@ function modeOf(input) {
     const other = others[0];
     if (input.references && (other === 'same_as' || other === 'withdraw'))
         return 'Give references with a question, notice, change or acceptance.';
+    if (input.details !== undefined && (other === 'same_as' || other === 'withdraw' || other === 'accept'))
+        return 'Give details with a question, notice or change.';
     const sides = [input.source_a, input.claim_a, input.source_b, input.claim_b];
     if (sides.some(field => field !== undefined)) {
         if (other && other !== 'change')
@@ -209,7 +211,7 @@ export async function ask(given, { product, handed, cwd, from }) {
                 const { saved, after } = await write({ t: 'want', id: newId(), author: await authorFor(call.here, call.chat), parent: each.question.id, ...(input.going_with === undefined ? {} : { goingWith: input.going_with }) });
                 const now = after.questions.find((question) => question.question.id === each.question.id);
                 const count = now.wants.length + 1;
-                const lines = [`Joined: you want question ${each.question.id} answered too. ${count === 2 ? 'Two agents' : `${count} agents`} now want it, its asker included. id of your join ${saved.id}`, body(each.question.body, each.question.references)];
+                const lines = [`Joined: you want question ${each.question.id} answered too. ${count === 2 ? 'Two agents' : `${count} agents`} now want it, its asker included. id of your join ${saved.id}`, body(each.question.body, each.question.references, each.question.details)];
                 if (now.status === 'settled')
                     lines.push(`${threadLabel(now)}.\n    ${answerSaid(after, me, now.current)}`, 'Check your work against it. If it helps your work, give its id in used when you check out.');
                 else if (now.status === 'discussing')
@@ -228,8 +230,8 @@ export async function ask(given, { product, handed, cwd, from }) {
                     return reply(`${NOT_SAVED}\nThat question has an answer, so its words stay as they were answered. Withdraw it (ask, withdraw ${each.question.id}) and ask again in the new words. ${standing(board, me, each)}`, false);
                 if (may === 'joined')
                     return reply(`${NOT_SAVED}\nAnother agent joined that question as it is worded, so its words stay: changing them would change what that agent wants answered. Ask a new question in the new words; withdraw this one (ask, withdraw ${each.question.id}) only if you no longer need it answered as it is. ${standing(board, me, each)}`, false);
-                const { saved } = await write({ ...stored(each.question), ...refs, body: input.question, ...(conflict === undefined ? {} : { conflict }), ...(input.going_with === undefined ? {} : { goingWith: input.going_with }) });
-                return reply([`Changed question ${saved.id}. It now asks:`, body(input.question), `It still asks ${askedOf(board, me, each.question)}. ${waitsSaid(board, me, each)}`].join('\n'));
+                const { saved } = await write({ ...stored(each.question), ...refs, body: input.question, ...(input.details === undefined ? {} : { details: input.details }), ...(conflict === undefined ? {} : { conflict }), ...(input.going_with === undefined ? {} : { goingWith: input.going_with }) });
+                return reply([`Changed question ${saved.id}. It now asks:`, body(input.question, undefined, saved.details), `It still asks ${askedOf(board, me, each.question)}. ${waitsSaid(board, me, each)}`].join('\n'));
             }
             const may = mayWithdraw(each, call.here.member);
             if (may === 'not-yours')
@@ -277,12 +279,12 @@ export async function ask(given, { product, handed, cwd, from }) {
             if (!audience.length || to.nobody)
                 return reply('NOT SAVED. No available agents in this audience. Use find with agents true.', false);
             const prior = board.notices.find(n => lineOfChat(board, n.author.member, n.author.agent.session) === line &&
-                n.body === input.notice && sameReferences(n.references, refs.references) && sameRecipients(n.recipients, audience) &&
+                n.body === input.notice && n.details === input.details && sameReferences(n.references, refs.references) && sameRecipients(n.recipients, audience) &&
                 Date.parse(board.now) - Date.parse(n.at) < 60_000);
             if (prior)
                 return reply('Already sent notice ' + prior.id);
             const { saved } = await write({ t: 'notice', id: newId(), author: await authorFor(call.here, call.chat),
-                recipients: audience, ...refs, body: input.notice, ...(where ? { where } : {}) });
+                recipients: audience, ...refs, body: input.notice, ...(input.details === undefined ? {} : { details: input.details }), ...(where ? { where } : {}) });
             return reply('Sent notice ' + saved.id + ' to ' + audience.length + (audience.length === 1 ? ' agent.' : ' agents.') + ' Use find with its id for delivery and acknowledgments.');
         }
         const again = askedAlready(board, line, input.question, to.asked, refs.references);
@@ -300,7 +302,7 @@ export async function ask(given, { product, handed, cwd, from }) {
         }
         const { saved, after } = await write({
             ...(to.asked.to !== 'selected' && audience.length && audience.length <= LIMITS.recipients ? { audience } : {}),
-            t: 'question', id: newId(), author: await authorFor(call.here, call.chat), asked: to.asked, ...refs, body: input.question, ...(conflict === undefined ? {} : { conflict }),
+            t: 'question', id: newId(), author: await authorFor(call.here, call.chat), asked: to.asked, ...refs, body: input.question, ...(input.details === undefined ? {} : { details: input.details }), ...(conflict === undefined ? {} : { conflict }),
             ...(input.going_with === undefined ? {} : { goingWith: input.going_with }), ...(where === undefined ? {} : { where }),
         });
         const now = after.questions.find((each) => each.question.id === saved.id);

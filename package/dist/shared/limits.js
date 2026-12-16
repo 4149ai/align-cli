@@ -19,7 +19,14 @@ export const LIMITS = {
     recipients: 32,
     references: 4,
     referenceChars: 560, // combined ASCII URL length within the existing encrypted blob budget
-    question: 500,
+    question: 500, // what a question's or notice's body may hold, as stored before 2026-12-16
+    // The line of a post an agent writes since 2026-12-16 (a question, notice, answer or check-out
+    // summary): one plain sentence. Its details hold the rest, and line and details together fit what
+    // the one field held before, so a blob is no larger (`blob-sizes.test.ts`) and the relay is unchanged.
+    line: 100,
+    questionDetails: 400,
+    answerDetails: 900,
+    summaryDetails: 400,
     source: 100,
     claim: 200,
     answer: 1000,
@@ -38,6 +45,7 @@ export const LIMITS = {
     keeps: 3,
     keep: 200,
     notes: 3,
+    notDone: 3, // at check-out, what the person asked for that was not done (2026-12-16): each one line of `line`
     note: 300,
     members: 200,
     boardName: 60,

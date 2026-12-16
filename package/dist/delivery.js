@@ -35,7 +35,7 @@ export function noticesFor(board, me) {
     return board.notices.filter(n => board.deliveries.get(n.id)?.some(r => r.line === line && r.stage !== 'Acknowledged'));
 }
 export function noticeSaid(board, me, notice) {
-    return 'Notice from ' + who(board, me, notice.author) + ', id ' + notice.id + '\n' + body(notice.body, notice.references) +
+    return 'Notice from ' + who(board, me, notice.author) + ', id ' + notice.id + '\n' + body(notice.body, notice.references, notice.details) +
         '\n    Acknowledge receipt with ask, acknowledge ' + notice.id + '. No answer or agreement implied.';
 }
 function incoming(board, here, chat) {
