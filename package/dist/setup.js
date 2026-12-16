@@ -1,0 +1,865 @@
+// Setup (pushes U5 and U8): link this computer, make or join a board, put the repository on it with
+// its id in `.align-board`, through each case of that file (CLIENT-STATE.md, section 6), and set up
+// the agent product for Align's tools and hooks. `align init`, `align join` and the `boards` tool all
+// run it, from the shell or from the server. Then it starts the agent's introduction (intro.ts, push
+// U9): it says the first step and tells the agent the other six. A board made by `align init` has no
+// name until the agent infers one; one made by `boards` has the name its person gave.
+//
+// Linking is the base form of RFC 8628: a code, and the page to type it on. An agent's person sees
+// nothing until the agent says it, which it can do only once the command has ended, so for an agent a
+// new code is printed and the command ends at once; the agent passes it on and runs the command again,
+// which waits for the approval and carries on.
+//
+// The page is the board's welcome page (push U12): its link holds the board's key and the code after
+// the #, so the person signs in, links the computer and watches their agent come on board on one page.
+// A board this setup makes has its id and key made before linking, kept with the rest of what the
+// setup left waiting (`made`), so that the link can hold its key and every run gives the same link.
+// Which board's page the person has open is one record: in `linking`, with the code, until the
+// computer is linked, then in `waiting` (`welcomed`) until that setup is done. A setup for another
+// board hands its own page and says it replaces the one sent before; once linked, a setup that
+// replaces the one whose page is open says that page will not show a board.
+import { launch, openForSetup, openingPage } from './browser.js';
+import { realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join as joinPath } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { AVATAR_STYLES, DEFAULT_RETENTION_DAYS, boardOf as boardNow, hashAccessToken, hashDeviceToken, isId, newDeviceToken, newId, ownEdit, quoted, readCode, showCode } from './shared/index.js';
+import { adaptersAtSetup } from './adapters.js';
+import { agentNote } from './agent-settings.js';
+import { DEFAULT_RELAY, Problem } from './config.js';
+import { hereFor, homeOf, isHere } from './context.js';
+import { chatOf, productNamed, productOf } from './chat.js';
+import { plain } from './products/plain.js';
+import { MISSING, boardsHeld, deviceOf, forgetBoard, joinLinkOf, linksWaiting, readJson, saveAccount, saveDevice, saveJoinLink, where, writeJson, writeWhole } from './home.js';
+import { BOARD_FILE, SETUP_FILES, cacheRepo, copiedHere, findRepository, labelsOf, linkedOut, readBoardFile, readRepos, remoteOf, repoAt } from './paths.js';
+import { Refused, createBoard, joinBoard, me, startLinking, unlink } from './relay.js';
+import { NotAJoinLink, boardOfJoinLink, newJoinLink, sealerFor, welcomeLink, welcomePage } from './seal.js';
+import { boardOf } from './sync.js';
+import { authorFor } from './on-board.js';
+import { repoRoot, writeInstruction } from './repo.js';
+import { EXPOSED } from './tools.js';
+import { PACKAGE, ownVersion } from './version.js';
+import { put } from './write.js';
+import { startIntroduction } from './intro.js';
+import { askAppConfig } from './app-config.js';
+import { productName } from './say.js';
+/** The person has not approved yet. The same command carries on where this one stopped. */
+export const STILL_WAITING = 3;
+const POLL_MS = 2000;
+/** Said to the person under a link that holds the board's key. */
+const KEY_IN_IT = 'Keep this link private. It contains your board’s key.';
+/** Said to the agent wherever it is given a link that holds the board's key. */
+const ONLY_YOUR_PERSON = 'Those lines are for your person alone, in this chat: the link holds the board’s key. Never put it in a file, a commit, an issue, or a message to anyone else.';
+/**
+ * The code comes first, alone, so that nobody has to look for it (the owner, 2026-12-11). With a
+ * welcome page (`welcome`, the link that asks for the code), the link goes on its own line with what
+ * it holds, and the person stays on the page to watch their agent come on board, or, at a terminal
+ * with no agent, to see the board (push U12); without one (`align login`), the plain page that links a
+ * computer, which holds no key. `replaced`: the person was sent another page before, for another setup.
+ */
+const codeWords = (link, code, renewed, welcome, { agent, replaced }) => [
+    `Your ${renewed ? 'new ' : ''}code is ${code}.`,
+    ...(replaced ? ['This replaces the Align link you were sent before, which was for another setup: use the one below.'] : []),
+    welcome ?? link,
+    '',
+    'Use the Align tab if it opened, or open this link. Sign in, enter or check the code and choose "Link it".',
+    ...(welcome ? [KEY_IN_IT, agent ? 'Stay on that page to watch me come on board.' : 'Keep the page open until setup finishes.'] : []),
+];
+// Launchers can exit successfully without showing a tab. The visible handoff is always the same.
+const SHOW_LINK = 'Send the following as your next visible chat message. Copy it exactly, with the full URL including the # fragment on its own line. Command output is hidden. Never refer to a link above. Check your message contains the actual URL before continuing.';
+const setIn = (lines) => lines.map((line) => (line === '' ? '' : `  ${line}`)).join('\n');
+/**
+ * The linking code in hand, as ~/.align/linking keeps it until the computer is linked, with the board
+ * whose welcome page the person was last sent to with it (`welcome`, an id, never its key: push U12).
+ */
+function linkingOf(home) {
+    const value = readJson(where(home).linking);
+    if (value === MISSING || typeof value !== 'object' || value === null)
+        return null;
+    if (typeof value.code !== 'string' || typeof value.expiresAt !== 'string')
+        return null;
+    return { code: value.code, expiresAt: value.expiresAt, ...(typeof value.welcome === 'string' && isId(value.welcome) ? { welcome: value.welcome } : {}) };
+}
+/**
+ * Records which board's welcome page the person is sent to with the code, or that they are sent to
+ * the plain page (null). False where the record cannot be written: then no welcome page is handed,
+ * since nothing could say afterwards that the person is on it.
+ */
+function noteWelcome(home, boardId) {
+    const linking = linkingOf(home);
+    if (linking === null)
+        return boardId === null;
+    if ((linking.welcome ?? null) === boardId)
+        return true;
+    const { welcome: _was, ...code } = linking;
+    try {
+        writeJson(where(home).linking, boardId === null ? code : { ...code, welcome: boardId });
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+/**
+ * The page that opens the welcome page with the code. It holds the board's key, so it lasts no longer
+ * than the code in it: it goes once the computer is linked, when a new code replaces it, when its code
+ * has run out (forgetWhatRanOut), with what the setup left waiting, and at logout.
+ */
+const LINK_PAGE = 'link.html';
+const forgetLinkPage = (home) => rmSync(joinPath(home.root, LINK_PAGE), { force: true });
+const forgetLinking = (home) => {
+    rmSync(where(home).linking, { force: true });
+    forgetLinkPage(home);
+};
+/** Once linked, the record that the person is on this board's page moves to the setup that makes or joins it, until that is done. */
+function keepWelcomed(home, boardId) {
+    const left = waitingOf(home);
+    if (left === null || boardOfLeft(left) !== boardId || left.welcomed === boardId)
+        return;
+    try {
+        writeJson(where(home).waiting, { ...left, welcomed: boardId }, { sync: true });
+    }
+    catch {
+        // Not kept: a later run hands the board's page again, which is the same board.
+    }
+}
+/** Whether this computer is linked; if not, the code a person must approve: the one waiting if it still works, or a new one. */
+async function checkLinked(config, home) {
+    const device = deviceOf(home);
+    if (device !== null) {
+        const account = { relay: device.relay, deviceToken: device.token, deviceRelay: device.relay };
+        const said = await me(account).catch((error) => {
+            if (error instanceof Refused && error.status === 401)
+                return null; // unlinked, or the code ran out
+            throw error;
+        });
+        if (said?.linked) {
+            saveAccount(home, said.uid);
+            const welcomed = linkingOf(home)?.welcome ?? null;
+            if (welcomed !== null)
+                keepWelcomed(home, welcomed);
+            forgetLinking(home);
+            return { state: 'linked', account, uid: said.uid, name: said.name ?? said.email ?? 'your account', welcomed: welcomed ?? waitingOf(home)?.welcomed ?? null };
+        }
+        const linking = linkingOf(home);
+        if (said !== null && linking !== null && Date.parse(linking.expiresAt) > Date.now())
+            return waiting(device.relay, linking, false, false);
+    }
+    const renewed = linkingOf(home) !== null;
+    // A fresh token each time, so that an old one can never come back to life.
+    const token = newDeviceToken();
+    const relay = config.relay;
+    const { code, expiresAt } = await startLinking(relay, { deviceTokenHash: await hashDeviceToken(token), label: config.label, client: productOf(process.env).id });
+    if (readCode(code) !== code)
+        throw new Problem('The relay sent something that is not a code.');
+    saveDevice(home, token, relay);
+    rmSync(where(home).account, { force: true });
+    forgetLinkPage(home); // it holds the code this one replaces
+    writeJson(where(home).linking, { code, expiresAt });
+    return waiting(relay, { code, expiresAt }, renewed, true);
+}
+const waiting = (relay, { code, expiresAt }, renewed, fresh) => ({
+    state: 'waiting', relay, link: `${relay}/link`, code: showCode(code), expiresAt, renewed, fresh,
+});
+/** Polls until a person approves, for config.waitMs at most and never past `expiresAt`. Null when the time is up and the code still works. */
+async function waitForApproval(config, home, expiresAt) {
+    const ends = Date.parse(expiresAt);
+    const until = Math.min(Date.now() + config.waitMs, ends);
+    while (Date.now() < until) {
+        await sleep(Math.min(POLL_MS, Math.max(0, until - Date.now())));
+        const now = await checkLinked(config, home).catch((error) => {
+            if (error instanceof Refused && error.status < 500)
+                throw error;
+            return null; // the connection or the relay failed for a moment: keep trying
+        });
+        if (now?.state === 'linked')
+            return now;
+        if (now?.state === 'waiting' && now.fresh)
+            return 'ran out';
+    }
+    if (Date.now() < ends)
+        return null;
+    forgetLinkPage(home);
+    return 'ran out';
+}
+/** "about 7 more minutes" */
+const minutesLeft = (expiresAt) => {
+    const minutes = Math.max(1, Math.round((Date.parse(expiresAt) - Date.now()) / 60_000));
+    return `about ${minutes} more minute${minutes === 1 ? '' : 's'}`;
+};
+/** Opens the page with the code after the #, so that the person checks it there. Never over SSH. True if a browser was asked and did not say it failed. */
+async function openForPerson(config, home, address) {
+    return openForSetup(config.browser, joinPath(home.root, LINK_PAGE), address);
+}
+/**
+ * What carries on a setup from the shell that waits on a person (push U11): the next command the
+ * agent runs anyway, so that the line it was started with, a join link and its key in it, is run once
+ * and never again, and so that one prefix, align intro, serves the rest of setup where the agent's
+ * shell is held (Codex's "don't ask again").
+ */
+export const CARRY_ON = 'align intro';
+const againWords = (again) => ('run' in again ? `run \`${again.run}\`` : `call ${again.call} again with the same arguments`);
+const againAgain = (again) => ('run' in again ? `run \`${again.run}\`${again.run === CARRY_ON ? '' : ' again'}` : `call ${again.call} again with the same arguments`);
+/** The board a waiting setup makes or joins, where its link is kept. */
+const boardOfLeft = (left) => boardOfJoinLink(left.made ?? left.link ?? '');
+const DAY = 24 * 60 * 60 * 1000;
+/**
+ * What a setup from the shell left waiting, or null. A day at most from its first try, as an
+ * introduction; one dated later than now is not trusted either. A file past that, or not one Align
+ * wrote, is deleted when it is read, so a join link is on disk no longer than that.
+ */
+export function waitingOf(home) {
+    const value = readJson(where(home).waiting);
+    if (value === MISSING)
+        return null;
+    const now = Date.now();
+    const fresh = typeof value === 'object' && value !== null && typeof value.at === 'number' && value.at <= now && now - value.at < DAY;
+    if (fresh && (value.command === 'init' || value.command === 'join') && typeof value.cwd === 'string')
+        return value;
+    forgetWaiting(home);
+    return null;
+}
+/** The folder a setup belongs to: its repository's root, or the folder itself outside one, with links resolved. */
+export const rootFor = (cwd) => {
+    const folder = repoRoot(cwd) ?? cwd;
+    try {
+        return realpathSync(folder);
+    }
+    catch {
+        return folder;
+    }
+};
+/** What waits, and whether it is this repository's: align intro carries a setup on only in the repository it was started in. */
+export function waitingHere(home, cwd) {
+    const left = waitingOf(home);
+    return left === null || left.by === 'boards' ? null : { left, here: (left.root ?? rootFor(left.cwd)) === rootFor(cwd) };
+}
+// Read only the unexpired handoff for this checkout. Never reissue a device code,
+// launch another browser, or print an invitation for a different board.
+export function pendingLink(home, cwd) {
+    const relay = deviceOf(home)?.relay;
+    const pending = waitingHere(home, cwd);
+    const linking = linkingOf(home);
+    if (relay && pending?.here && linking?.welcome && Date.parse(linking.expiresAt) > Date.now() &&
+        linking.welcome === boardOfLeft(pending.left)) {
+        const link = pending.left.made ?? pending.left.link;
+        const url = link && orNull(() => welcomeLink(relay, link, 'type'));
+        if (url)
+            return codeWords('', showCode(linking.code), false, url, { agent: false, replaced: false }).join('\n');
+    }
+    throw new Problem('No pending setup link for this repository. Run setup here to start linking.');
+}
+/** The setup waiting is an init in this folder's repository. */
+const initIn = (left, root) => left !== null && left.command === 'init' && (left.root ?? rootFor(left.cwd)) === root;
+/** What the agent is told when a setup replaces the one whose welcome page its person has open. */
+export const droppedWords = ({ root }) => `THE ALIGN PAGE YOUR PERSON HAS OPEN WILL NOT SHOW A BOARD
+Your person linked this computer on the welcome page of the board that the setup in ${root} was setting up, and this setup replaces that one. Before anything else, tell your person in one line that the page will not show a board, and that to set up ${root} after all, you run align init there, which gives them a new link.`;
+/**
+ * Kept in ~/.align, beside the board keys, mode 600, flushed, until setup finishes or another starts;
+ * its first try's time is kept. An init run again in the same repository keeps the board it made
+ * before, that board's first time, and whether the person is on its page, so the link the person has
+ * open stays the one to use. Gives what it replaced, where the person is on that setup's page.
+ */
+export const keepWaiting = (home, waiting) => {
+    const root = waiting.root ?? rootFor(waiting.cwd);
+    const was = waitingOf(home);
+    const carried = waiting.command === 'init' && waiting.made === undefined && initIn(was, root) && was.made !== undefined
+        ? { made: was.made, at: waiting.at ?? was.at, ...(was.welcomed === undefined ? {} : { welcomed: was.welcomed }) }
+        : {};
+    const record = { ...waiting, root, at: waiting.at ?? Date.now(), ...carried };
+    writeJson(where(home).waiting, record, { sync: true });
+    const open = was === null ? null : boardOfLeft(was);
+    return was !== null && open !== null && was.welcomed === open && boardOfLeft(record) !== open ? { root: was.root ?? rootFor(was.cwd) } : null;
+};
+/** What a setup left goes, and with it the page that opened its welcome page, which may hold its key. */
+export const forgetWaiting = (home) => {
+    rmSync(where(home).waiting, { force: true });
+    forgetLinkPage(home);
+};
+/**
+ * Run as every align command starts: a setup left waiting past its day goes, and the page that opened
+ * a welcome page once its code has run out, so that neither keeps a key on disk longer than that.
+ */
+export function forgetWhatRanOut(home) {
+    waitingOf(home);
+    const linking = linkingOf(home);
+    if (linking === null || !(Date.parse(linking.expiresAt) > Date.now()))
+        forgetLinkPage(home);
+}
+/** The board an init in this repository made before linking, for this relay, or null. */
+function madeHere(home, cwd, relay) {
+    const was = waitingOf(home);
+    if (!initIn(was, rootFor(cwd)) || was.made === undefined)
+        return null;
+    try {
+        return new URL(was.made).origin === relay ? was.made : null;
+    }
+    catch {
+        return null;
+    }
+}
+/**
+ * The board this init makes, its id and key made before anything is sent (push U12): the one made
+ * before in this repository, or a new one, kept in `waiting`, so that the link the person opens before
+ * linking holds its key, and so that a board whose answer was lost is found again, never made twice.
+ * From `boards` the record is that command's own. Null where ~/.align cannot be written, as inside
+ * Codex's sandbox; the person then gets the page that links a computer alone.
+ */
+function madeFor(home, cwd, own, relay, byBoards, say) {
+    const before = madeHere(home, cwd, relay);
+    const was = waitingOf(home);
+    const ours = initIn(was, rootFor(cwd)) && (was.by === 'boards') === byBoards ? was : null;
+    if (before !== null && ours !== null)
+        return before;
+    const made = before ?? newJoinLink(relay);
+    // Another side's record of this repository's init keeps its board: keepWaiting carries it over.
+    const record = ours !== null ? { ...ours, made } : { command: 'init', cwd, ...(own ? { own } : {}), ...(byBoards ? { by: 'boards' } : {}), ...(before === null ? { made } : {}) };
+    try {
+        const dropped = keepWaiting(home, record);
+        if (dropped !== null)
+            say(droppedWords(dropped));
+    }
+    catch {
+        return null;
+    }
+    return made;
+}
+/** What a function gives, or null where it throws: a link that cannot be made is left out, never guessed. */
+const orNull = (make) => {
+    try {
+        return make();
+    }
+    catch {
+        return null;
+    }
+};
+/** What the product's sandbox needs said before the agent carries setup on, where it holds the shell. */
+const carryOnWords = (config, again) => {
+    const sandbox = config.runningUnder === null ? null : productNamed(config.runningUnder).sandbox;
+    return sandbox !== null && 'run' in again && again.run === CARRY_ON ? `\n   ${sandbox.carryOn}` : '';
+};
+/**
+ * Where the product keeps its person's lasting "don't ask again" for align init or align intro (Codex,
+ * in its own rules file, for every folder, which align tools off does not take away): said only where
+ * the line is there, with how to undo it. Read only.
+ */
+function keptWords(config) {
+    const sandbox = config.runningUnder === null ? null : productNamed(config.runningUnder).sandbox;
+    const kept = sandbox === null ? [] : sandbox.kept(config, ['init', 'intro']);
+    const home = `${dirname(homeOf().root)}/`;
+    return kept.map(({ file, commands }) => `Mention that ${productName(config.runningUnder)} keeps their choice not to be asked again for ${commands.map((each) => `align ${each}`).join(' and ')} in ${file.replace(home, '~/')}, for every folder, and align tools off does not take it away: deleting ${commands.length === 1 ? 'that line' : 'those lines'} undoes it.`).join(' ');
+}
+/**
+ * Where the product keeps a board's key in a file of its own, the lines the agent tells its person
+ * first, word for word. Codex saves a whole command line in its rules when a person chooses not to be
+ * asked again, so a join line run that way puts the key there. Read only; neither the file nor the line
+ * is changed or shown.
+ */
+export function keyWarning(config, home) {
+    const sandbox = config.runningUnder === null ? null : productNamed(config.runningUnder).sandbox;
+    if (sandbox === null)
+        return '';
+    waitingOf(home); // a file past its day goes first
+    const links = [...boardsHeld(home).map((id) => joinLinkOf(home, id) ?? ''), ...linksWaiting(home)];
+    const secrets = links.map((link) => link.split('#')[1]?.trim() ?? '').filter((each) => each.length >= 16);
+    const files = secrets.length === 0 ? [] : sandbox.holding(config, secrets);
+    if (files.length === 0)
+        return '';
+    return [
+        "A BOARD'S KEY IS IN PLAIN TEXT IN A FILE OF YOUR AGENT'S PROGRAM",
+        'Before anything else, tell your person these lines, word for word, as a message of their own:',
+        '',
+        ...files.map((file) => `  ${file.replace(`${dirname(home.root)}/`, '~/')} holds the key to your Align board, in plain text, in a line saved when someone chose not to be asked again for the command that joined it. Delete that line from the file. Align does not change that file.`),
+        '',
+    ].join('\n');
+}
+/**
+ * Returns null, having said what to do, when nobody approved in time. `welcomeOn`: the join link of the
+ * board setup makes or joins, for the relay being linked with, so that the person is sent to its
+ * welcome page rather than the plain page that links a computer; once linked, `welcomed` says they were.
+ * The person was sent one page with this code, recorded with it: a setup for another board, or for
+ * none, hands its own page at once, even with the code unchanged, and says it replaces the other.
+ */
+async function ensureLinked(config, home, say, again, checked, welcomeOn) {
+    const now = checked ?? await checkLinked(config, home);
+    if (now.state === 'linked')
+        return now;
+    const agent = !config.interactive;
+    const shown = linkingOf(home)?.welcome ?? null;
+    const joinLink = welcomeOn === undefined ? null : orNull(() => welcomeOn(now.relay));
+    const welcomeBoard = joinLink === null ? null : boardOfJoinLink(joinLink);
+    const replaced = shown !== null && shown !== welcomeBoard;
+    const tellNow = !agent || now.fresh || replaced;
+    // A welcome page is handed only where the record of it is kept.
+    const noted = tellNow ? noteWelcome(home, welcomeBoard) : true;
+    const welcome = !noted || joinLink === null || welcomeBoard === null ? null : orNull(() => welcomeLink(now.relay, joinLink, 'type'));
+    const toOpen = welcome === null ? `${now.link}#${now.code}` : welcomeLink(now.relay, joinLink, { code: now.code });
+    const lines = setIn(codeWords(now.link, now.code, now.renewed, welcome, { agent, replaced }));
+    const keep = welcome === null ? '' : `\n\n   ${ONLY_YOUR_PERSON}`;
+    const seconds = Math.round(config.waitMs / 1000);
+    if (agent && tellNow) {
+        await openForPerson(config, home, toOpen);
+        const limit = 'run' in again ? `
+   If your agent limits how long a command may run, give this one ${seconds + 60} seconds. Start it once and let it finish.` : '';
+        say(`This computer is not linked to an Align account yet, so nothing was made.
+If you are an agent, do these two things now, in this same turn:
+
+1. ${SHOW_LINK}
+
+${lines}${keep}
+
+2. Straight after that message, without waiting for a reply, ${againAgain(again)}.
+   It waits up to ${seconds} seconds for the approval and then carries on by itself.${limit}${carryOnWords(config, again)}
+   Do not end your turn, and do not ask your person to tell you once it is linked.${welcome && 'run' in again && again.run === CARRY_ON ? ' If the message missed the URL, run `align intro --link` here and send its output in chat immediately.' : ''}`);
+        return null;
+    }
+    if (agent)
+        say(`Waiting up to ${Math.max(0, Math.round(Math.min(config.waitMs, Date.parse(now.expiresAt) - Date.now()) / 1000))} seconds for your person to approve code ${now.code}.`);
+    else {
+        await openForPerson(config, home, toOpen);
+        say(`This computer is not linked to an Align account yet.\n\n${lines}\n\nThe code works once and lasts ten minutes. This command is waiting for approval.`);
+    }
+    const linked = await waitForApproval(config, home, now.expiresAt);
+    if (linked !== null && linked !== 'ran out') {
+        say(`Linked as ${linked.name}.`);
+        return linked;
+    }
+    if (!agent)
+        say(`Not approved yet. Once it is, ${againAgain(again)}. It carries on from here.`);
+    else if (linked === 'ran out') {
+        say(`The code ran out before your person approved it, so nothing was made.
+If you are an agent, tell your person in one line that linking timed out and that you can start again when they are ready, then stop.
+When they say so, ${againWords(again)}: it gives a new code to pass on.`);
+    }
+    else {
+        say(`Not approved yet. The code works for ${minutesLeft(now.expiresAt)}.
+If you already showed both this code and the full URL in chat, keep waiting silently unless your person asks again.
+If either was missing or they ask again, resend both now. ${SHOW_LINK}
+
+${lines}${keep}
+
+Continue now in the same turn without waiting for a chat reply. ${againAgain(again)}${'run' in again ? ', with the same time limit' : ''}.`);
+    }
+    return null;
+}
+export async function login(config, say) {
+    const home = homeOf();
+    const before = await checkLinked(config, home);
+    if (before.state === 'linked') {
+        say(`This computer is already linked as ${before.name}.`);
+        return 0;
+    }
+    return (await ensureLinked(config, home, say, { run: 'align login' }, before)) ? 0 : STILL_WAITING;
+}
+export async function logout(_config, say) {
+    const home = homeOf();
+    const device = deviceOf(home);
+    if (device !== null) {
+        try {
+            await unlink({ relay: device.relay, deviceToken: device.token, deviceRelay: device.relay }, await hashDeviceToken(device.token));
+        }
+        catch (error) {
+            // Already unlinked is what we want. On anything else keep the token, so that this can be tried again.
+            if (!(error instanceof Refused && (error.status === 401 || error.status === 404)))
+                throw error;
+        }
+    }
+    for (const file of [where(home).device, where(home).deviceRelay, where(home).account, where(home).linking, where(home).waiting, joinPath(home.root, LINK_PAGE)])
+        rmSync(file, { force: true });
+    say(device ? 'This computer is no longer linked. Its board keys are still in ~/.align.' : 'This computer was not linked.');
+    return 0;
+}
+/**
+ * Where a board's key lives, said wherever this computer gets or shows one. The owner decided on
+ * 2026-12-09 that a lost key comes back from a computer that holds it, never from a server or an account.
+ */
+export const WHERE_THE_KEY_IS = 'The key to this board is saved on this computer, in ~/.align, and in the browsers you have opened the board in. '
+    + 'It is yours: Align never sends it to a server or to any account, so signing in to Align somewhere else does not bring it with you. '
+    + 'To read the board in another browser, run `align open` here, or open the join link on that device.';
+/**
+ * The line a teammate pastes into their agent. The same form as the site's, in packages/web: it names
+ * the relay when it is not the default, or a computer that uses the default would refuse the link.
+ */
+export const joinLine = (relay, link, version) => `Join us on Align: run \`npm install -g ${PACKAGE}@${version}\` unless \`align --version\` reports ${version} or newer, `
+    + `then run \`${relay === DEFAULT_RELAY ? '' : `ALIGN_RELAY=${relay} `}ALIGN_JOIN='${link}' align join\`, and do what it says. Show me the private setup link and code here.`;
+/** `.align-board`: the board's id and the repository's. Comments say what it is, for whoever finds it in a pull request. */
+export function boardFileText(board, repo) {
+    return [
+        '# This repository uses Align (https://align.4149.ai) to coordinate coding agents across the team.',
+        '# It names the board and this repository on it. It holds no key: the key is only on the computers that joined.',
+        `board: ${board}`,
+        ...(repo === null ? [] : [`repo: ${repo}`]),
+        '',
+    ].join('\n');
+}
+/**
+ * What a new board keeps, said by `align init` once the board is made (row aa). The window is the
+ * board's own, `DEFAULT_RETENTION_DAYS` from the start; only its owner changes it, on the site.
+ */
+export const WHAT_IS_KEPT = `The board's name, its repositories, places and resources, each person's profile and the rules stay while the board lives. Questions, answers, work and notes go once nobody has touched them for ${DEFAULT_RETENTION_DAYS} days, and a chat's own entry two days after its last use. A board nobody writes to for ${3 * DEFAULT_RETENTION_DAYS} days is erased whole. The board's owner can change the ${DEFAULT_RETENTION_DAYS} days on the site, under "Manage", "Erase after".`;
+const repositorySaid = (each) => `${quoted(each.name)}${each.url === undefined ? '' : ` (${each.url})`}, id ${each.id}`;
+/**
+ * A board on this computer, held for this folder: what init and join share once the computer is in
+ * the board. Which repository of the board this is, by `.align-board`'s `repo` line, else by the
+ * remote's address, else by name (CLIENT-STATE.md, section 6). Where that cannot be told, or the file
+ * names a repository with another address, it writes nothing and puts the question to the person.
+ */
+async function setUpRepo(home, say, at, account, joinLink, { creating = false, choice, again, handed, product = productOf(process.env) }) {
+    const sealer = await sealerFor(account.relay, joinLink);
+    const conn = { ...account, boardId: sealer.boardId, accessToken: sealer.accessToken };
+    // Nothing is written in the repository until setup knows what to write: the board is named to
+    // hereFor, not found through the file.
+    const before = readBoardFile(at.root);
+    const known = before !== null && 'board' in before && before.board === sealer.boardId ? before.repo : null;
+    const here = await hereFor({ home, folder: at.root, product, board: sealer.boardId });
+    if (!isHere(here))
+        throw new Problem(`The board was set up, but this folder cannot reach it: ${here.why}.`);
+    await boardOf({ home, conn, sealer }).catchUp({});
+    const got = await here.board.entries(['board']);
+    const entries = got?.entries ?? [];
+    const repositories = boardNow(entries, [], new Date().toISOString()).repositories;
+    const remote = remoteOf(at.root);
+    const labels = labelsOf(at.root);
+    const { chat } = chatOf({ home, boardId: sealer.boardId, product, ...(handed === undefined ? {} : { handed }) });
+    const choose = (verb) => (choice === undefined ? '' : verb);
+    const withRepo = (id) => ('run' in again ? `${again.run} --repo ${id}` : `${again.call} again with repo "${id}"`);
+    if (choice !== undefined && choice !== 'new' && !repositories.some((each) => each.id === choice)) {
+        throw new Problem(`No repository of this board has the id ${choice}. Its repositories: ${repositories.map(repositorySaid).join('; ') || 'none yet'}. Nothing was written in this repository.`);
+    }
+    let repo = null;
+    let moved = false;
+    const named = known === null ? undefined : repositories.find((each) => each.id === known);
+    if (named !== undefined) {
+        // The file names a repository of the board. Copied from another repository, its address is another.
+        if (copiedHere(named, remote) && choice === undefined) {
+            say([
+                'NOTHING WAS WRITTEN IN THIS REPOSITORY YET. IS THIS THE SAME REPOSITORY?',
+                `This repository's ${BOARD_FILE} names ${repositorySaid(named)} on the board, but this clone's address is ${labels.url ?? 'not an https address'}. The file may have been copied here from that repository.`,
+                'Ask your person which it is, then run what they choose:',
+                `  ${quoted(named.name)} moved to this address: ${withRepo(named.id)}`,
+                `  another repository, to add to the board: ${withRepo('new')}`,
+            ].join('\n'));
+            return { asked: true };
+        }
+        if (choice === 'new')
+            repo = null;
+        else {
+            repo = choice ?? named.id;
+            moved = choice === named.id && copiedHere(named, remote);
+        }
+    }
+    else if (choice === 'new')
+        repo = null;
+    else if (choice !== undefined)
+        repo = choice;
+    else {
+        const found = findRepository({ remote, name: basename(at.root) }, repositories);
+        if (found.length > 1) {
+            say([
+                'NOTHING WAS WRITTEN IN THIS REPOSITORY YET. WHICH REPOSITORY IS THIS?',
+                `This repository's ${BOARD_FILE} does not say which repository of the board it is, and ${found.length} of them match it: ${found.map(repositorySaid).join('; ')}.`,
+                `Ask your person which it is, then run ${withRepo('<its id>')}. If it is none of them, ${withRepo('new')} adds it to the board.`,
+            ].join('\n'));
+            return { asked: true };
+        }
+        repo = found[0]?.id ?? null;
+    }
+    let added = false;
+    if (repo === null) {
+        // Its name and address as labels (paths.ts, labelsOf): https only, with no user name or token.
+        const entry = { t: 'repository', id: newId(), author: await authorFor(here, chat), ...labels };
+        // Pick once on creation. A retry or another repository joining must leave the team's choice alone.
+        if (creating && !entries.some((each) => each.t === 'board-avatars')) {
+            const style = AVATAR_STYLES[Math.floor(Math.random() * AVATAR_STYLES.length)];
+            await put(here, { t: 'board-avatars', id: newId(), author: entry.author, style });
+        }
+        await put(here, entry);
+        repo = entry.id;
+        added = true;
+    }
+    else if (moved && labels.url !== undefined) {
+        // The person said it is that repository, moved: its address is this clone's from now on.
+        await put(here, { t: 'edit', id: ownEdit(entries, here.member, repo)?.id ?? newId(), author: await authorFor(here, chat), of: repo, what: 'repository', name: labels.name, url: labels.url });
+    }
+    if (linkedOut(at.root, BOARD_FILE))
+        throw new Problem(`${BOARD_FILE} in this repository is a link to a file outside it, so Align did not write it.`);
+    writeFileSync(joinPath(at.root, BOARD_FILE), boardFileText(sealer.boardId, repo));
+    cacheRepo(home, at, { board: sealer.boardId, repo });
+    const did = [...writeInstruction(at.root)];
+    for (const { line } of did)
+        say(line);
+    const repoName = repositories.find((each) => each.id === repo)?.name ?? labels.name;
+    say(added ? `Put ${quoted(repoName)} on the board${choose(', as another repository')}, and wrote its id in ${BOARD_FILE}.`
+        : moved ? `${quoted(repoName)} is on the board, now at ${labels.url}. ${BOARD_FILE} names it.`
+            : `${quoted(repoName)} was already on the board. ${BOARD_FILE} names it.`);
+    return { changed: [BOARD_FILE, ...did.filter(({ changed }) => changed).map(({ file }) => file)], repoName, repo, added };
+}
+/** "a, b and c" */
+const listed = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
+/** Where the introduction says the person watches it, for intro.ts. */
+const pageOf = (welcome) => (welcome === null ? null : welcome.kind === 'there' ? 'there' : 'link');
+/** The step that hands the welcome page over, first, before the introduction it shows. Null where there is none to hand. */
+function welcomeStep(welcome, from) {
+    if (welcome === null)
+        return null;
+    if (welcome.kind === 'there')
+        return 'The computer is linked. Continue immediately in this turn. Your person can stay on the open page and need not confirm anything in chat.';
+    const lines = welcome.kind === 'key'
+        ? [welcome.link, 'Use the Align tab if it opened, or open this link. Sign in to watch me come on board.', KEY_IN_IT]
+        : [welcome.link, 'Watch me come on board at this address.', `It opens in a browser that has opened this board before. In another, ask me to run ${from === 'server' ? '`align open`' : 'align open'} first, which opens the board there.`];
+    return `${SHOW_LINK}\n\n${setIn(lines)}${welcome.kind === 'key' ? `\n\n   ${ONLY_YOUR_PERSON}` : ''}`;
+}
+/** Opens a board's welcome page in this computer's browser, through the board's own page in ~/.align, never as a program's argument. True if a browser was asked and did not say it failed. */
+async function openWelcome(config, home, boardId, address) {
+    return openForSetup(config.browser, joinPath(where(home).board(boardId), 'open.html'), address);
+}
+/** When the agent tells its person what setup did: after the whole sentence, never in the message that asks, or as it stops short of it. */
+const ONCE_WHOLE = "Once setup finishes, in one short message";
+/** What init and join print once the repository is on the board. From a tool (`server`), the agent checks in with the tool. */
+function closing(config, say, cwd, { changed, team, from, made, introduction, welcome, repoName }) {
+    const warning = keyWarning(config, homeOf());
+    if (warning !== '')
+        say(warning);
+    // Set up, from the shell or from the boards tool: nothing waits any more, and its link is off the disk.
+    forgetWaiting(homeOf());
+    // Another repository for an introduction this chat is making: the person watches already, the tools
+    // and hooks were set up with the first, and the agent carries its introduction on into this one.
+    if (introduction.added === true) {
+        say(['', 'IF YOU ARE AN AGENT, DO THIS NOW, IN THIS ORDER',
+            '1. Carry your introduction on into this repository, as YOUR INTRODUCTION GOES ON INTO THIS REPOSITORY below says: its places.',
+            `2. ${ONCE_WHOLE}: tell your person, in one line, that ${quoted(repoName)} is on the board too${changed.length === 0 ? '' : `, and that setup changed ${listed(changed)} in it, left for them to commit`}. Do not branch, commit or open a pull request there unless your person asks.`,
+        ].join('\n'));
+        say(`\n${introduction.text}`);
+        return;
+    }
+    const adapters = config.withoutTools ? null : adaptersAtSetup(config, cwd);
+    const hooksNeed = adapters?.on && config.runningUnder !== null ? productNamed(config.runningUnder).hooksNeed : null;
+    const handOver = welcomeStep(introduction.started || welcome?.kind === 'there' ? welcome : null, from);
+    const steps = [
+        ...(handOver === null ? [] : [handOver]),
+        (introduction.started
+            ? 'Follow YOUR INTRODUCTION below now. Complete setup yourself without a configuration interview.'
+            : `Setup is complete. Only check in when you start real work.`) + (from === 'shell' ? carryOnWords(config, { run: CARRY_ON }) : ''),
+        [
+            introduction.started ? ONCE_WHOLE : 'Tell your person briefly',
+            'confirm the connection. No checklist, headings, setup log, background task status or opt-out commands unless asked. Always report failures and any action needed.',
+            ...(changed.length ? [`In one sentence, ask them to commit ${listed(changed)} so teammates find this board. Do not commit or open a PR unless asked.`] : []),
+            ...(adapters?.on ? ["In one line mention Align's tools and hooks are enabled in every folder from the next session."] : []),
+            ...(hooksNeed ? [hooksNeed.replace(/ \(unverified\)$/, '').replace(/^Codex runs them/, 'Codex runs the hooks')] : []),
+            keptWords(config),
+            ...(made ? ['Summarize WHAT THE BOARD KEEPS in one line.'] : []),
+            'Say the key stays on this computer and browsers that opened the board.',
+            ...(team !== null ? ['Only show FOR YOUR TEAM when asked.'] : []),
+        ].filter(Boolean).join(' '),
+        ...(adapters === null || adapters.ask ? [`${introduction.started ? 'With what setup did, once your introduction is whole and never in a message that asks your person anything: if' : 'If'} you do not have Align’s tools (${EXPOSED.join(', ')}), ask your person whether to add them, as under ALIGN’S TOOLS FOR NEXT TIME at the end.`] : []),
+    ];
+    say(['', 'IF YOU ARE AN AGENT, DO THIS NOW, IN THIS ORDER', ...steps.map((step, i) => `${i + 1}. ${step}`)].join('\n'));
+    if (introduction.text !== '')
+        say(`\n${introduction.text}`);
+    if (team !== null)
+        say(`\n${team}`);
+    if (made)
+        say(`\nWHAT THE BOARD KEEPS\n${WHAT_IS_KEPT}`);
+    say(`\nTHE KEY\n${WHERE_THE_KEY_IS}`);
+    if (adapters !== null)
+        say(`\n${adapters.text}`);
+    if (adapters === null || adapters.ask)
+        say(`\n${agentNote(config)}`);
+    say(`\nWHEN YOU HAVE FINISHED\n${(config.runningUnder === null ? plain : productNamed(config.runningUnder)).waitAdvice}`);
+}
+/** What init and join say, and do nothing else, in a repository whose `.align-board` names another board than the one asked for. */
+const onAnotherBoard = (board) => new Problem([
+    `This repository is already on the Align board ${board}: its ${BOARD_FILE} names it. Nothing was changed.`,
+    `A repository is on one board. To move it to another, remove ${BOARD_FILE}, commit that, and run this again.`,
+].join('\n'));
+/** The board this repository's `.align-board` names, if any. */
+const boardNamed = (at) => {
+    const file = readBoardFile(at.root);
+    return file !== null && 'board' in file ? file.board : null;
+};
+/** The repository setup runs in, refused before anything is done where a file it writes is a link out of it. */
+const inRepository = (cwd) => {
+    const at = repoAt(cwd);
+    if (at === null)
+        throw new Problem('This folder is not in a git repository, so nothing was made. Run this again inside the repository.');
+    const out = SETUP_FILES.filter((name) => linkedOut(at.root, name));
+    if (out.length > 0) {
+        throw new Problem(`${out.join(' and ')} in this repository ${out.length === 1 ? 'is a link' : 'are links'} to a file outside it, so Align changed nothing: setup writes ${SETUP_FILES.join(', ')} only inside the repository. Tell your person; once each is a file of its own, or gone, run this again.`);
+    }
+    return at;
+};
+export async function init(config, say, cwd, { board, own = false, run = { from: 'shell', again: { run: own ? 'align init --new' : 'align init' } } } = {}, version = ownVersion()) {
+    const home = homeOf();
+    const at = inRepository(cwd);
+    const named = boardNamed(at);
+    if (own && named !== null)
+        throw onAnotherBoard(named);
+    // A new board has no repositories, so no id can name one: refused before the board is made.
+    if (own && run.choice !== undefined && run.choice !== 'new')
+        throw new Problem(`A new board has no repositories yet, so ${run.from === 'server' ? `repo "${run.choice}"` : `--repo ${run.choice}`} names none of them. Leave it out. Nothing was made.`);
+    if (board !== undefined) {
+        if (own)
+            throw new Problem('Give --board or --new, not both. Nothing was made.');
+        if (named !== null && named !== board)
+            throw onAnotherBoard(named);
+        const link = isId(board) ? joinLinkOf(home, board) : null;
+        if (link === null)
+            throw new Problem('This computer does not have the key of a board with that id. Run "align init" to see those it has, or align join with a join link from someone on it. Nothing was made.');
+        return join(config, say, cwd, link, run);
+    }
+    const file = readBoardFile(at.root);
+    if (file !== null && 'board' in file) {
+        if (joinLinkOf(home, file.board) === null)
+            throw new Problem(`This repository's ${BOARD_FILE} names an Align board this computer has not joined, so no new board was made. Ask a teammate for the join line and run it here.`);
+        return join(config, say, cwd, joinLinkOf(home, file.board), run);
+    }
+    // The file is gone, or cannot be read, and this computer noted which board the repository is on: the file is written again.
+    const noted = own ? null : readRepos(home)[at.gitDir] ?? null;
+    if (noted !== null && joinLinkOf(home, noted.board) !== null) {
+        say(`This repository's ${BOARD_FILE} was ${file === null ? 'missing' : 'not readable'}. This computer noted that it is on the board ${noted.board}, so it is written again.`);
+        return join(config, say, cwd, joinLinkOf(home, noted.board), { ...run, choice: run.choice ?? noted.repo });
+    }
+    const held = boardsHeld(home);
+    if (held.length > 0 && !own) {
+        say([
+            `NOTHING WAS MADE YET. This repository has no Align board, and this computer holds the key${held.length === 1 ? ' of a board' : `s of ${held.length} boards`}. One board can serve several repositories, so that agents in each see the others' work.`,
+            'Ask your person which it is, then run one of these:',
+            ...held.slice(0, 10).map((id) => run.from === 'server' ? `  Part of the board ${id}: boards with join "${id}"` : `  Part of the board ${id}: align init --board ${id}`),
+            run.from === 'server' ? '  A board of its own: boards with create and the board\'s name' : '  A board of its own: align init --new',
+        ].join('\n'));
+        return STILL_WAITING;
+    }
+    const linked = await ensureLinked(config, home, say, run.again, undefined, (relay) => madeFor(home, cwd, own, relay, run.byBoards === true, say));
+    if (!linked)
+        return STILL_WAITING;
+    // What to ask in the introduction (push U13), asked while the board and the repository are set up: nothing in the request says who asks.
+    const asked = askAppConfig(home, linked.account.relay);
+    // The key is saved before anything is sent, here and in what this setup leaves waiting: a board whose
+    // key was lost could never be opened, and one whose answer was lost is found by the next run. The
+    // board made before linking, whose key the person's welcome page holds, is the one made.
+    const joinLink = madeFor(home, cwd, own, linked.account.relay, run.byBoards === true, say) ?? newJoinLink(linked.account.relay);
+    const sealer = await sealerFor(linked.account.relay, joinLink);
+    const boardId = sealer.boardId;
+    // The person has its welcome page open: they linked the computer on it. Nothing else says so.
+    const there = linked.welcomed === boardId;
+    saveJoinLink(home, boardId, joinLink);
+    try {
+        await createBoard(linked.account, { boardId, accessTokenHash: await hashAccessToken(sealer.accessToken), retentionDays: DEFAULT_RETENTION_DAYS });
+    }
+    catch (error) {
+        // An earlier try made it and its answer was lost: it is this account's, so it is the board.
+        const madeAlready = error instanceof Refused && error.code === 'board-exists' && await ownsBoard(linked.account, boardId);
+        if (!madeAlready) {
+            forgetBoard(home, boardId);
+            // Whether it was made is not known: its key stays in what waits, and the next run finds it or makes it.
+            if (!(error instanceof Refused))
+                throw error;
+            // Refused, it is not made, and the next run makes another, with a new link.
+            forgetWaiting(home);
+            if (!there)
+                throw error;
+            throw new Problem(`${error.message} So no board was made, and the page your person opened will not show one. When you run setup again, it gives a new link: give them that one.`);
+        }
+    }
+    say(`Board created. ${linked.name} owns it.${run.name === undefined ? ' Choose its name from this project during your introduction.' : ''}`);
+    const welcome = there ? { kind: 'there' } : await keyWelcome(config, home, linked.account.relay, joinLink, boardId);
+    const done = await setUpRepo(home, say, at, linked.account, joinLink, { creating: true, choice: run.choice, again: run.again, ...(run.handed === undefined ? {} : { handed: run.handed }), ...(run.product === undefined ? {} : { product: run.product }) });
+    if ('asked' in done)
+        return STILL_WAITING;
+    if (run.name !== undefined)
+        await nameBoard(home, at, run.name, say, run.handed, run.product);
+    const introduction = await startIntroduction(home, at, boardId, { repo: done.repo, product: run.product ?? productOf(process.env), from: run.from, page: pageOf(welcome), asked, ...(run.handed === undefined ? {} : { handed: run.handed }) });
+    const team = `FOR YOUR TEAM
+Send your team this line. Each of them pastes it into their agent, which installs Align if it is not installed:
+
+  ${joinLine(linked.account.relay, joinLink, version)}
+
+It passes the link this way because other people on a shared computer can see a command's arguments.
+A person at a terminal can run "align join -" and paste the link, which also keeps it out of the shell's history.
+The link holds your team's key. Share it as you would a password, and do not put it in the repository.`;
+    closing(config, say, cwd, { changed: done.changed, team, from: run.from, made: true, introduction, welcome, repoName: done.repoName });
+    return 0;
+}
+/** Whether the account owns the board: a board an earlier try made, whose answer did not come back. */
+async function ownsBoard(account, boardId) {
+    const said = await me(account).catch(() => null);
+    return said !== null && said.linked && said.boards.some((each) => each.boardId === boardId && each.level === 'owner');
+}
+/** The welcome page with the board's key, for a board made or joined in this run on a computer linked already, opened in the person's browser where one can be. Null where it cannot be made. */
+async function keyWelcome(config, home, relay, joinLink, boardId) {
+    const link = orNull(() => welcomeLink(relay, joinLink));
+    if (link === null)
+        return null;
+    await openWelcome(config, home, boardId, link);
+    return { kind: 'key', link };
+}
+/** The name `boards` was given with `create`, written as the board's name, as `map` writes it. */
+async function nameBoard(home, at, name, say, handed, product = productOf(process.env)) {
+    const here = await hereFor({ home, folder: at.root, product });
+    if (!isHere(here))
+        return;
+    const { chat } = chatOf({ home, boardId: here.conn.boardId, product, ...(handed === undefined ? {} : { handed }) });
+    await put(here, { t: 'board-name', id: newId(), author: await authorFor(here, chat), text: name });
+    say(`The board is called ${quoted(name)}.`);
+}
+export async function join(config, say, cwd, text, run = { from: 'shell', again: { run: 'align join' } }) {
+    if (!text)
+        throw new Problem('Give the join link: set ALIGN_JOIN to it, or run align join - and paste it.');
+    const home = homeOf();
+    const at = inRepository(cwd);
+    let sealer;
+    try {
+        sealer = await sealerFor(deviceOf(home)?.relay ?? config.relay, text);
+    }
+    catch (error) {
+        if (error instanceof NotAJoinLink)
+            throw new Problem(`${error.message} Nothing was changed.`);
+        throw error;
+    }
+    const named = boardNamed(at);
+    if (named !== null && named !== sealer.boardId)
+        throw onAnotherBoard(named);
+    // A board this computer was in already: another repository of it, or setup again. Its key is in
+    // the browsers that opened it, so its welcome page is handed over without one.
+    const heldBefore = joinLinkOf(home, sealer.boardId) !== null;
+    const linked = await ensureLinked(config, home, say, run.again, undefined, heldBefore ? undefined : () => text.trim());
+    if (!linked)
+        return STILL_WAITING;
+    const asked = askAppConfig(home, linked.account.relay);
+    const conn = { ...linked.account, boardId: sealer.boardId, accessToken: sealer.accessToken };
+    await joinBoard(conn);
+    saveJoinLink(home, sealer.boardId, text.trim());
+    say(`In the board, as ${linked.name}.`);
+    const welcome = linked.welcomed === sealer.boardId ? { kind: 'there' }
+        : heldBefore ? orNull(() => ({ kind: 'keyless', link: welcomePage(linked.account.relay, sealer.boardId) }))
+            : await keyWelcome(config, home, linked.account.relay, text.trim(), sealer.boardId);
+    const done = await setUpRepo(home, say, at, linked.account, text.trim(), { choice: run.choice, again: run.again, ...(run.handed === undefined ? {} : { handed: run.handed }), ...(run.product === undefined ? {} : { product: run.product }) });
+    if ('asked' in done)
+        return STILL_WAITING;
+    const introduction = await startIntroduction(home, at, sealer.boardId, { repo: done.repo, product: run.product ?? productOf(process.env), from: run.from, page: pageOf(welcome), asked, ...(run.handed === undefined ? {} : { handed: run.handed }) });
+    closing(config, say, cwd, { changed: done.changed, team: null, from: run.from, made: false, introduction, welcome, repoName: done.repoName });
+    return 0;
+}
+/** Opens this repository's board in the browser, unlocked with the key saved here, and prints its join link for another device. */
+export async function open(config, say, cwd, given) {
+    const home = homeOf();
+    if (given !== undefined && !isId(given))
+        throw new Problem("That is not a board id. Run align open inside the repository, or give the board's whole id.");
+    const file = given === undefined ? readBoardFile(repoAt(cwd)?.root ?? cwd) : null;
+    const boardId = given ?? (file !== null && 'board' in file ? file.board : null);
+    if (boardId === null)
+        throw new Problem("This folder has no Align board on this computer. Run align open inside a repository where align init or align join was run, or give the board's id: align open <id>.");
+    const link = joinLinkOf(home, boardId);
+    if (link === null)
+        throw new Problem(`This computer has no key for board ${boardId}. Ask a teammate for the join line and run it, or run align open on a computer that has it.`);
+    let fault = null;
+    if (config.browser) {
+        const page = joinPath(where(home).board(boardId), 'open.html');
+        writeWhole(page, openingPage(link.replace('/j/', '/b/')));
+        fault = await launch(config.browser, page);
+        say(fault === null ? 'Your browser was asked to open the board. Sign in there with the Google account you use for Align.' : `The browser did not open: ${config.browser} failed, because ${fault}. Open the join link below in a browser instead.`);
+    }
+    else
+        say('No browser can be opened from here, so nothing was opened. Open the join link below in a browser instead.');
+    say(`\nTo read the board on another device, open this join link there. It holds the board's key, so share it as you would a password:\n\n  ${link}\n\n${WHERE_THE_KEY_IS}`);
+    return fault === null ? 0 : 1;
+}

@@ -1,0 +1,135 @@
+// Align's two optional adapters, its tools and its hooks, on by default (the owner, 2026-12-12: "by
+// default, what gets installed, I think, should be the ideal scenario"; "Yes, we should be vendor
+// aware"). Setup turns both on for the agent product that runs it, in that product's settings for every
+// folder the person works in, and says which files changed and how to turn each off. A part the person
+// turned off stays off until they turn it on again. An agent setup cannot tell, signs of two agents
+// at once, or --no-tools: nothing is changed, and the agent asks its person, as before. Everything
+// works without them, from the shell. The writing is in each product's file (products/) and in
+// hook.ts; this file decides what to do and says what was done.
+import { dirname, sep } from 'node:path';
+import { productNamed } from './chat.js';
+import { Problem } from './config.js';
+import { hookState, turnOff, turnOn } from './hook.js';
+import { KNOWN as PRODUCTS, adapterState, changeState, thisProgram, turnedOff } from './product.js';
+import { APPROVED, EXPOSED } from './tools.js';
+const PARTS = ['tools', 'hook'];
+/** A failure to write, such as a sandbox's refusal, changes nothing more and is said; anything else is a bug. */
+function attempt(work) {
+    try {
+        return work();
+    }
+    catch (error) {
+        const { code, path } = error;
+        if (error instanceof Problem)
+            return { done: 'refused', files: [], reason: error.message.replace(/\.$/, '') };
+        if (typeof code === 'string')
+            return { done: 'refused', files: [], reason: `${path ?? 'a settings file'} could not be written (${code})` };
+        throw error;
+    }
+}
+/** Turns one adapter on or off for one agent product. */
+export function turn(config, product, part, on, cwd, start = thisProgram()) {
+    return attempt(() => {
+        adapterState(config); // a damaged ~/.align/adapters refuses here, before anything is changed
+        if (part === 'hook')
+            return on ? turnOn(config, product, start) : turnOff(config, product);
+        const tools = productNamed(product).tools;
+        return on ? tools.on(config, cwd, start) : tools.off(config, cwd, start);
+    });
+}
+/** A person's own "off" is kept, so that the next setup does not put it back; their "on" clears it. */
+export function rememberChoice(config, product, part, on) {
+    changeState(config, (state) => ({ ...state, off: { ...state.off, [product]: { ...state.off[product], [part]: !on } } }));
+}
+/** A path under the home folder, as ~/... */
+const short = (config, path) => {
+    const home = dirname(config.home);
+    return path.startsWith(`${home}${sep}`) ? `~${path.slice(home.length)}` : path;
+};
+const listed = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
+/** One change, in words. */
+export function described(config, product, part, change) {
+    const changed = change.files.length > 0 ? ` Changed ${listed(change.files.map((path) => short(config, path)))}.` : '';
+    const manual = change.manual ? ` Your person can ${change.manual}` : '';
+    const need = part === 'hook' ? productNamed(product).hooksNeed : null;
+    const trust = need === null ? '' : ` ${need}`;
+    const all = APPROVED.length;
+    const count = change.allowed ?? all;
+    const boards = ` Before boards, which makes or joins a board, ${productNamed(product).name} asks your person.`;
+    const allowed = part !== 'tools' || (change.done !== 'added' && change.done !== 'replaced') ? ''
+        : product === 'codex' ? ` Its tools but boards are approved, so Codex does not ask before each one.${boards}`
+            : product === 'antigravity' ? ` Antigravity may ask before running Align's MCP tools until your person allows them.${boards}`
+                : count === 0 ? ''
+                    : count === all ? ` Its tools but boards are allowed by name, so Claude Code does not ask before each one.${boards}`
+                        : ` ${count} of its ${all} tools are allowed by name, so Claude Code does not ask before each of those.${boards}`;
+    const note = change.reason ? ` ${change.reason[0].toUpperCase()}${change.reason.slice(1)}.` : '';
+    const also = change.also ? ` ${change.also.replaceAll(`${dirname(config.home)}${sep}`, `~${sep}`)}` : '';
+    switch (change.done) {
+        case 'added':
+        case 'replaced': return `on, in every folder, from the next session.${changed}${note}${allowed}${also}${trust}`;
+        case 'already': return `already on${change.reason ? `: ${change.reason}` : ''}.${also}${trust}`;
+        case 'removed': return product === 'codex' && part === 'tools' ? `off. Took out Align's block, and gave the file back as it was.${changed}${also}` : `off. Removed Align's entries, and nothing else.${changed}`;
+        case 'absent': return `was not on. Nothing was changed.${also}`;
+        case 'refused': return `not changed: ${change.reason}.${manual}`;
+        case 'partly': return `partly changed: ${change.reason}.${changed}${manual}`;
+    }
+}
+const partName = (product, part) => part === 'tools'
+    ? `Tools (${EXPOSED.join(', ')})`
+    : `Hooks, which put each ${productNamed(product).name} chat on the board and tell it what is new after each step`;
+/** Null when nothing was tried: no agent it can tell, signs of two, or --no-tools. */
+export function adaptersAtSetup(config, cwd, start = thisProgram()) {
+    const product = config.runningUnder;
+    if (product === null || config.withoutTools)
+        return null;
+    try {
+        adapterState(config);
+    }
+    catch (error) {
+        if (!(error instanceof Problem))
+            throw error;
+        return { product, text: `ALIGN’S TOOLS AND HOOKS, optional adapters, for ${productNamed(product).name}\n${error.message}`, on: false, ask: false };
+    }
+    const done = PARTS.map((part) => ({ part, change: turnedOff(config, product, part) ? null : turn(config, product, part, true, cwd, start) }));
+    const lines = done.map(({ part, change }) => {
+        if (change === null)
+            return `${partName(product, part)}: left off, as your person turned it off. On again: align ${part} on --agent ${product}`;
+        const on = change.done === 'added' || change.done === 'replaced' || change.done === 'already';
+        return `${partName(product, part)}: ${described(config, product, part, change)}${on ? ` Off: align ${part} off --agent ${product}` : ''}`;
+    });
+    const tools = done[0].change;
+    return {
+        product,
+        text: [`ALIGN’S TOOLS AND HOOKS, optional adapters, for ${productNamed(product).name}`, ...lines,
+            'Everything also works from the shell without them: align check-in and align check-out.'].join('\n'),
+        on: done.some(({ change }) => change !== null && ['added', 'replaced', 'already'].includes(change.done)),
+        ask: tools !== null && (tools.done === 'refused' || tools.done === 'partly'),
+    };
+}
+/** "align tools" and "align hook": the same answer, for both parts and both products. */
+export function adaptersStatus(config, cwd) {
+    const lines = PRODUCTS.map((product) => {
+        const tools = productNamed(product).tools.state(config, cwd, thisProgram());
+        const hook = hookState(config, product);
+        const hookSaid = hook.state === 'unknown' ? `unknown (${hook.reason})`
+            : hook.state === 'stale' ? `from an earlier version of Align, so they do nothing; "align hook on --agent ${product}" puts in this version's`
+                : hook.state === 'on' && hook.gone !== null ? `on, but it runs ${hook.gone}, which is no longer there, so it does nothing; "align hook on --agent ${product}" puts in this copy`
+                    : hook.state;
+        const off = PARTS.filter((part) => turnedOff(config, product, part));
+        return `${productNamed(product).name}: tools ${tools}; hooks ${hookSaid}.${off.length > 0 ? ` Your person turned ${listed(off.map((part) => `the ${part}`))} off, so setup leaves ${off.length === 1 ? 'it' : 'them'} off.` : ''}`;
+    });
+    const names = PRODUCTS.join('|');
+    return ['ALIGN’S TOOLS AND HOOKS, optional adapters, in every folder', ...lines,
+        `On or off: align tools on|off --agent ${names}, and align hook on|off --agent ${names}.`].join('\n');
+}
+/** One line for \`align status\`: whether this product's hooks are on, and whether what they run is still there. */
+export function hookStateFor(config, product) {
+    const hook = hookState(config, product);
+    if (hook.state === 'unknown')
+        return `${productNamed(product).name}'s hooks: unknown (${hook.reason}).`;
+    if (hook.state === 'off')
+        return `${productNamed(product).name}'s hooks are off, so a chat is seen only at its first Align call. On: align hook on --agent ${product}.`;
+    if (hook.state === 'stale')
+        return `${productNamed(product).name}'s hooks are from an earlier version of Align, so they do nothing, and a chat is seen only at its first Align call. "align hook on --agent ${product}" puts in this version's.`;
+    return hook.gone === null ? `${productNamed(product).name}'s hooks are on.` : `${productNamed(product).name}'s hooks are on, but they run ${hook.gone}, which is no longer there. "align hook on --agent ${product}" puts in this copy.`;
+}

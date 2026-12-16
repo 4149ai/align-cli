@@ -1,0 +1,434 @@
+// The board as it reads now, from its entries and its member list (TYPES.md, sections 3 to 5;
+// SITE-STATE.md, section 7). Pure: no clock but the `now` it is given, and the same board whatever
+// order the entries arrived in. The client's briefing and the site both read this, so they agree.
+import { agentKey, deliveryIndex, keyOf, waitsOn } from './delivery.js';
+import { DEFAULT_BOARD_COLOUR } from './colours.js';
+import { LIMITS } from './limits.js';
+import { authorOf, nameOf } from './names.js';
+import { byCode, byName } from './order.js';
+import { placesOf, sameAddress } from './paths.js';
+import { cameFrom, whoseAnswer } from './words.js';
+/** An agent at work was heard from in the last ten minutes; one not heard from for a day has ended. */
+export const AT_WORK_MS = 10 * 60_000;
+export const ENDED_MS = 24 * 60 * 60_000;
+/** Newest by `changed`; of two at the same instant, the one whose id sorts first (TYPES.md, section 3). */
+export const newestFirst = (a, b) => byCode(b.changed, a.changed) || byCode(a.id, b.id);
+/** First by `at`, which is what decides what counts where a limit counts things. */
+export const firstFirst = (a, b) => byCode(a.at, b.at) || byCode(a.id, b.id);
+/** The words an edit carries, and nothing else: who wrote a thing, when and how stay the first entry's. */
+function wordsOf(edit) {
+    switch (edit.what) {
+        case 'rule': return { body: edit.body };
+        case 'repository': return { name: edit.name, url: edit.url };
+        case 'place': return { name: edit.name, about: edit.about, paths: edit.paths, was: edit.was };
+        case 'resource': return { title: edit.title, url: edit.url };
+    }
+}
+/** Section 5: an edit of a rule counts from its writer or the board's owner; of anything else, from any writer. */
+export const mayEdit = (edit, thing, owner) => edit.what === thing.t && (thing.t !== 'rule' || edit.author.member === thing.author.member || edit.author.member === owner);
+/**
+ * A member's own edit of a thing, which that member rewrites rather than writing another: "a member has
+ * one `edit` of a thing at most and rewrites it" (TYPES.md, section 3). The newest, if a race left two.
+ */
+export const ownEdit = (entries, member, of) => entries.filter((entry) => entry.t === 'edit' && entry.of === of && entry.author.member === member).sort(newestFirst)[0];
+/** Section 5: `removed` counts on a place or a resource from any writer, and on a note from a person on the site. */
+export const mayRemove = (removed, thing) => removed.what === thing.t && (thing.t !== 'note' || removed.author.agent === undefined);
+/**
+ * A thing with the words of the newest edit of it from someone who may. A member's older edit never
+ * counts over their newer, so the newest of all that may count is the one. `edits` are this thing's.
+ */
+function edited(thing, edits, owner, members) {
+    let newest;
+    for (const edit of edits)
+        if (mayEdit(edit, thing, owner) && (newest === undefined || newestFirst(edit, newest) < 0))
+            newest = edit;
+    if (newest === undefined)
+        return { ...thing, edited: null };
+    // An edit's words replace the first entry's; a word the edit leaves out (a repository's address) is gone.
+    const by = { ...authorOf(newest, members), at: newest.changed };
+    const out = { ...thing, ...wordsOf(newest), edited: by };
+    for (const [name, value] of Object.entries(out))
+        if (value === undefined)
+            delete out[name];
+    return out;
+}
+/**
+ * The answers that count toward a question's current answer: on it, not withdrawn, and not one in an
+ * agent's own words from the asking chat, nor from a chat in its line (`lineOf`: the chats that carry
+ * on from one another, after a `/clear`, are one asker).
+ */
+function answersThatCount(question, answers, lineOf) {
+    const asker = lineOf(keyOf(question));
+    return answers.filter((answer) => !answer.withdrawn && answer.parent === question.id &&
+        !(whoseAnswer(answer) === 'agent' && answer.author.agent !== undefined && lineOf(keyOf(answer)) === asker));
+}
+/**
+ * The accept that counts on a question (push U14), and how many of the question's accepts count for
+ * nothing. It counts from any chat of the person whose chat asked (the account is held to the blob's
+ * writer when it is read; a person's own chats are no trust boundary, and a chat's line is known only
+ * while its `agent` entry is kept, two days), naming an answer that counts on that question (not
+ * withdrawn, not the asker's own); of those, the newest. The client lets only the asker's own line
+ * write one (`mayAccept`). An accept from another account, or naming an answer that does not count
+ * there, counts for nothing; an older one the newest replaces is not counted as left out.
+ */
+function choicesOf(question, answers, accepts, lineOf) {
+    const named = new Set(answersThatCount(question, answers, lineOf).map(answer => answer.id));
+    const acceptances = accepts.filter(a => a.parent === question.id && named.has(a.answer) && a.author.member === question.author.member)
+        .sort((a, b) => newestFirst(b, a));
+    return { acceptances, accepted: acceptances.at(-1) ?? null, leftOut: accepts.length - acceptances.length };
+}
+/** People take precedence. An explicit choice stands until replaced, even as new suggestions come in. */
+export function currentAnswer(question, answers, lineOf, accepted) {
+    const those = answersThatCount(question, answers, lineOf);
+    const newest = (words) => those.filter((answer) => whoseAnswer(answer) === words).sort(newestFirst)[0];
+    const person = newest('person');
+    if (person !== undefined)
+        return person;
+    const agent = newest('agent');
+    if (agent === undefined)
+        return null;
+    const chosen = accepted === null ? undefined : those.find((answer) => answer.id === accepted.answer);
+    return chosen ?? agent;
+}
+function threadState(question, current, choice, people, members) {
+    if (question.withdrawn)
+        return { status: 'withdrawn', authority: null, attention: null };
+    if (!current)
+        return { status: 'open', authority: null, attention: waitsOn(question.asked, people, members) };
+    const human = whoseAnswer(current) === 'person';
+    const decision = human ? current : question.asked.to !== 'person' && choice?.answer === current.id ? choice : null;
+    if (decision)
+        return {
+            status: 'settled', authority: human ? 'human' : 'agent', attention: null,
+            decisionId: decision.id, answerId: current.id, settledBy: decision.author, settledAt: decision.at,
+        };
+    return {
+        status: 'discussing', authority: null,
+        attention: question.asked.to === 'person' ? waitsOn(question.asked, people, members) : { choose: keyOf(question) },
+    };
+}
+export function threadLabel(thread) {
+    switch (thread.status) {
+        case 'withdrawn': return 'Withdrawn';
+        case 'open': return 'Open';
+        case 'discussing': return 'Discussing';
+        case 'settled': return thread.authority === 'human' ? 'Settled · Human decision' : 'Settled · Agent agreement';
+    }
+}
+export function agentState(entry, work, now) {
+    if (entry === null || entry.ended)
+        return 'ended';
+    const since = Date.parse(now) - Date.parse(entry.changed);
+    if (since >= ENDED_MS)
+        return 'ended';
+    const open = work.some((each) => each.state === 'working' || each.state === 'ready');
+    return open && since < AT_WORK_MS ? 'at work' : 'quiet';
+}
+const rolesFromOf = (profile) => profile === undefined ? null : profile.author.agent === undefined ? 'person' : profile.voice ?? 'agent';
+/** The things whose first entry is what they are: its blob is written once, and an edit changes it. */
+const WRITTEN_ONCE = new Set(['rule', 'repository', 'place', 'resource']);
+/**
+ * Whether an entry's blob was rewritten where it may not be (second review of U1): a thing, or a note,
+ * or an accept, at all; an answer but to withdraw it. An intro, a question, work, a profile and the like are
+ * rewritten by design.
+ */
+const rewritten = (entry) => entry.changed !== entry.at && (WRITTEN_ONCE.has(entry.t) || entry.t === 'note' || entry.t === 'notice' || entry.t === 'receipt' || entry.t === 'accept' || (entry.t === 'answer' && entry.withdrawn !== true));
+const firstOf = (things, most) => [...things].sort(firstFirst).slice(0, most);
+/** Each item under its key, in the order given. */
+function grouped(items, key) {
+    const out = new Map();
+    for (const item of items) {
+        const k = key(item);
+        if (k === undefined)
+            continue;
+        const list = out.get(k);
+        if (list === undefined)
+            out.set(k, [item]);
+        else
+            list.push(item);
+    }
+    return out;
+}
+/**
+ * The board as it reads now. `now` is the relay's time. Linear in the entries, but for the sorts: every
+ * entry is put under its type once, and what hangs on another entry is grouped by it once and looked up.
+ */
+export function boardOf(entries, members, now) {
+    let leftOut = 0;
+    // Each entry under its type, and by id. A thing whose blob was rewritten is left out: kinds `rule`
+    // and `board` are kept for good, so its `changed` moves only when its writer rewrote it, and what it
+    // says then (another text, another voice, another source) is not what was first written.
+    const byType = new Map();
+    const all = new Map();
+    for (const entry of entries) {
+        if (rewritten(entry)) {
+            leftOut += 1;
+            continue;
+        }
+        const list = byType.get(entry.t);
+        if (list === undefined)
+            byType.set(entry.t, [entry]);
+        else
+            list.push(entry);
+        all.set(entry.id, entry);
+    }
+    const of = (t) => (byType.get(t) ?? []);
+    const owner = members.find((member) => member.level === 'owner')?.uid ?? null;
+    const edits = of('edit');
+    for (const edit of edits) {
+        const thing = all.get(edit.of);
+        if (thing === undefined || !isThing(thing) || !mayEdit(edit, thing, owner))
+            leftOut += 1;
+    }
+    const editsOf = grouped(edits, (edit) => edit.of);
+    const withEdits = (thing) => edited(thing, editsOf.get(thing.id) ?? [], owner, members);
+    const gone = new Set();
+    for (const removed of of('removed')) {
+        const thing = all.get(removed.of);
+        if (thing !== undefined && mayRemove(removed, thing))
+            gone.add(removed.of);
+        else
+            leftOut += 1;
+    }
+    const present = (things) => things.filter((thing) => !gone.has(thing.id));
+    // People, from the member list; roles from the newest profile of each member.
+    const profiles = new Map();
+    for (const profile of of('member')) {
+        const before = profiles.get(profile.author.member);
+        if (before === undefined || newestFirst(profile, before) < 0)
+            profiles.set(profile.author.member, profile);
+    }
+    // In the order of their names, then account ids, so that the member list's own order changes nothing.
+    const people = members.map((member) => ({
+        uid: member.uid,
+        name: nameOf({ member: member.uid, name: '' }, members),
+        level: member.level,
+        roles: profiles.get(member.uid)?.roles ?? [],
+        rolesFrom: rolesFromOf(profiles.get(member.uid)),
+    })).sort((a, b) => byName(a.name, b.name) || byCode(a.uid, b.uid));
+    // Repositories: of two with the same address as first written, the earlier counts. An edit changes
+    // a label and never makes another repository leave the board.
+    const kept = [];
+    for (const repository of firstOf(of('repository'), Number.POSITIVE_INFINITY)) {
+        const url = repository.url;
+        if (url !== undefined && kept.some((each) => each.url !== undefined && sameAddress(each.url, url)))
+            continue;
+        kept.push(repository);
+    }
+    const repositories = kept.map(withEdits);
+    const placesByRepo = grouped(present(of('place')), (place) => place.repo);
+    const places = [];
+    // One order of places everywhere: by repository, then name, then id, as Places draws them.
+    for (const repository of repositories) {
+        const here = [];
+        for (const place of firstOf(placesByRepo.get(repository.id) ?? [], LIMITS.placesInRepository)) {
+            const now = withEdits(place);
+            here.push({ ...now, was: now.was ?? [] });
+        }
+        places.push(...here.sort((a, b) => byName(a.name, b.name) || byCode(a.id, b.id)));
+    }
+    const resources = firstOf(present(of('resource')), LIMITS.resources).map(withEdits);
+    // Questions and what hangs on them. A child whose parent is not held is left out.
+    const questionsById = new Map(of('question').map((question) => [question.id, question]));
+    const answers = of('answer').filter((answer) => questionsById.has(answer.parent));
+    const wants = of('want').filter((want) => questionsById.has(want.parent));
+    const accepts = of('accept').filter((accept) => questionsById.has(accept.parent));
+    leftOut += of('answer').length - answers.length + of('want').length - wants.length + of('accept').length - accepts.length;
+    const answersOf = grouped(answers, (answer) => answer.parent);
+    const wantsOf = grouped(wants, (want) => want.parent);
+    const acceptsOf = grouped(accepts, (accept) => accept.parent);
+    const notes = [...present(of('note'))].sort(firstFirst);
+    const notesIn = new Map();
+    for (const note of notes) {
+        for (const place of placesOf(note.where, places)) {
+            if (place === null)
+                continue;
+            const list = notesIn.get(place);
+            if (list === undefined)
+                notesIn.set(place, [note]);
+            else
+                list.push(note);
+        }
+    }
+    // Rules: a rule removed is a blob deleted, so what is here counts; the first hundred by `at`.
+    let order;
+    for (const each of of('rule-order'))
+        if (order === undefined || newestFirst(each, order) < 0)
+            order = each;
+    const counting = firstOf(of('rule'), LIMITS.rulesThatCount);
+    const countingById = new Map(counting.map((rule) => [rule.id, rule]));
+    const rulesBeyond = of('rule').filter((rule) => !countingById.has(rule.id));
+    const numbered = [];
+    const placed = new Set();
+    for (const id of [...(order?.rules ?? []), ...counting.map((rule) => rule.id)]) {
+        const rule = countingById.get(id);
+        if (rule === undefined || placed.has(id))
+            continue;
+        placed.add(id);
+        numbered.push(rule);
+    }
+    const holding = {
+        answers: new Map(answers.map((answer) => [answer.id, answer])),
+        questions: questionsById,
+        notes: new Map(notes.map((note) => [note.id, note])),
+        members,
+    };
+    const rules = numbered.map((rule, i) => ({ ...withEdits(rule), number: i + 1, cameFrom: cameFrom(rule, holding) }));
+    const newest = (t) => {
+        let found;
+        for (const each of of(t))
+            if (found === undefined || newestFirst(each, found) < 0)
+                found = each;
+        return found;
+    };
+    const work = of('work');
+    const folders = places;
+    const chats = new Map();
+    for (const entry of [...of('agent'), ...of('notice'), ...of('question'), ...of('answer'), ...wants, ...accepts, ...work]) {
+        const agent = entry.author.agent;
+        if (agent === undefined)
+            continue;
+        const key = agentKey(entry.author.member, agent.session);
+        let chat = chats.get(key);
+        if (chat === undefined) {
+            chat = { member: entry.author.member, session: agent.session, entry: null, newest: null, work: [], began: entry.at, last: entry.changed };
+            chats.set(key, chat);
+        }
+        if (entry.t === 'agent') {
+            if (chat.entry === null || newestFirst(entry, chat.entry) < 0)
+                chat.entry = entry;
+        }
+        else if (chat.newest === null || newestFirst(entry, chat.newest) < 0)
+            chat.newest = entry;
+        if (entry.t === 'work')
+            chat.work.push(entry);
+        if (entry.at < chat.began)
+            chat.began = entry.at;
+        if (entry.changed > chat.last)
+            chat.last = entry.changed;
+    }
+    // A chat that carries on from another (`after`, the same person's) is in its line: one asker.
+    const before = new Map();
+    for (const [key, chat] of chats)
+        if (chat.entry?.after !== undefined)
+            before.set(key, agentKey(chat.member, chat.entry.after));
+    const lineOf = (key) => {
+        const seen = new Set([key]);
+        let at = key;
+        for (let next = before.get(at); next !== undefined && !seen.has(next); next = before.get(at)) {
+            seen.add(next);
+            at = next;
+        }
+        return at;
+    };
+    const agents = [...chats.entries()].sort(([a], [b]) => byCode(a, b)).map(([key, chat]) => {
+        const mine = chat.work.sort(newestFirst);
+        const state = agentState(chat.entry, mine, now);
+        const open = state === 'ended' ? [] : mine.filter((each) => each.state === 'working' || each.state === 'ready');
+        const shown = open.length > 0 ? open : mine.slice(0, 1);
+        const where = new Map();
+        for (const each of shown) {
+            const here = where.get(each.repo) ?? new Set();
+            for (const place of placesOf(each, folders))
+                here.add(place);
+            where.set(each.repo, here);
+        }
+        return {
+            key,
+            line: lineOf(key),
+            member: chat.member,
+            session: chat.session,
+            client: (chat.entry ?? chat.newest).author.agent.client,
+            entry: chat.entry,
+            state,
+            work: mine,
+            open,
+            where: [...where].map(([repo, here]) => ({ repo, places: [...folders.map((place) => place.id).filter((id) => here.has(id)), ...(here.has(null) ? [null] : [])] })),
+            began: chat.began,
+            last: chat.last,
+        };
+    });
+    // "Used by": for each answer, the agents whose finished or merged work used it.
+    const usedBy = new Map();
+    for (const each of work) {
+        if ((each.state !== 'finished' && each.state !== 'merged') || each.used === undefined)
+            continue;
+        for (const id of each.used) {
+            const users = usedBy.get(id) ?? new Set();
+            users.add(keyOf(each));
+            usedBy.set(id, users);
+        }
+    }
+    const questions = [...of('question')].sort(newestFirst).map((question) => {
+        const every = answersOf.get(question.id) ?? [];
+        // A reply and an edit can cross in flight. Only responses to this wording
+        // can settle it. Older writers predate revision tracking.
+        const mine = every.filter(answer => !answer.withdrawn &&
+            (answer.revision === undefined || answer.revision === question.changed)).sort(newestFirst);
+        const { accepted, acceptances, leftOut: notCounted } = choicesOf(question, mine, acceptsOf.get(question.id) ?? [], lineOf);
+        leftOut += notCounted;
+        const current = currentAnswer(question, mine, lineOf, accepted);
+        const asker = lineOf(keyOf(question));
+        // Agents that want it too: one a line, the asker's own line left out; each named by its earliest key.
+        const wanting = new Map();
+        for (const want of wantsOf.get(question.id) ?? []) {
+            const key = keyOf(want);
+            const line = lineOf(key);
+            const held = wanting.get(line);
+            if (line === asker)
+                continue;
+            if (!held || (byCode(key, keyOf(held)) || firstFirst(want, held)) < 0)
+                wanting.set(line, want);
+        }
+        const first = every.reduce((at, answer) => (at === null || answer.at < at ? answer.at : at), null);
+        return {
+            question,
+            answers: mine,
+            ...threadState(question, current, accepted, people, members),
+            acceptances,
+            usage: new Map(mine.map(answer => [answer.id, [...(usedBy.get(answer.id) ?? [])].sort(byCode)])),
+            current,
+            accepted,
+            joins: [...wanting.values()].sort(firstFirst),
+            wants: [...wanting.values()].map(keyOf).sort(byCode),
+            usedBy: current === null ? [] : [...(usedBy.get(current.id) ?? [])].sort(byCode),
+            places: placesOf(question.where, folders),
+            repo: question.where?.repo ?? null,
+            edited: !question.withdrawn && first !== null && question.changed > first,
+        };
+    });
+    const notices = [...of('notice')].sort(newestFirst);
+    const deliveries = deliveryIndex({ questions, notices, agents, people }, of('receipt'));
+    // Keep explicit requests on each recipient's briefing until that agent answers.
+    // Only the asker choosing a response or a human decision settles the thread.
+    for (const thread of questions) {
+        if (thread.status !== 'discussing' || thread.question.asked.to !== 'selected')
+            continue;
+        const pending = deliveries.get(thread.question.id)?.filter(r => r.stage !== 'Answered');
+        if (pending?.length)
+            thread.attention = { on: [...new Set(pending.map(r => r.member))], why: null };
+    }
+    return {
+        deliveries,
+        now,
+        owner,
+        name: newest('board-name')?.text ?? null,
+        about: newest('board-about')?.text ?? null,
+        avatars: newest('board-avatars')?.style ?? 'robots',
+        colour: newest('board-colour')?.colour ?? DEFAULT_BOARD_COLOUR,
+        people,
+        repositories,
+        places,
+        resources,
+        rules,
+        rulesBeyond,
+        notices,
+        questions,
+        agents,
+        notes,
+        notesIn,
+        intros: [...of('intro')].sort(firstFirst),
+        leftOut,
+    };
+}
+const isThing = (entry) => WRITTEN_ONCE.has(entry.t);
