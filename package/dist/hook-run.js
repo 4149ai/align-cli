@@ -27,7 +27,7 @@ import { recordShown } from './delivery.js';
 import { RELAY_KINDS, boardOf } from './shared/index.js';
 import { askedFor, news, owedLine, pendingIds, seenAfter, seenWhole, startWords, withOwed } from './briefing.js';
 import { afterRefusal, hereFor, homeOf, isHere } from './context.js';
-import { chatsOf, pruneBoard, startChat } from './chat.js';
+import { chatsOf, pruneBoard, rememberChatRepo, startChat } from './chat.js';
 import { keepOnBoard } from './on-board.js';
 /** How old the store may be before a hook asks the relay again. */
 export const HOOK_FRESH_MS = 60_000;
@@ -78,6 +78,10 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
     const home = homeOf();
     const folder = input.cwd ?? cwd;
     const here = await hereFor({ home, folder, product, deadline });
+    if (!preview && product.sharedProcess) {
+        const bound = input.cwd !== null && event !== 'session-end' && isHere(here);
+        rememberChatRepo(home, product, input.chat, bound ? here : null);
+    }
     if (!isHere(here)) {
         say(`Nothing to do in ${folder}: ${here.why === 'board-not-held' ? 'its .align-board names a board this computer has not joined' : here.why === 'no-board' ? 'its repository is on no board on this computer' : here.why === 'no-repository' ? 'it is in no git repository' : here.why === 'not-linked' ? 'this computer is not linked' : here.why}.`);
         return { steps, output: '' };

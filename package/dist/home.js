@@ -55,6 +55,7 @@ export const where = (home) => {
         appConfig: at('app-config.json'),
         appConfigLog: at('app-config.log'),
         boards: at('boards'),
+        chatRepos: at('chats'),
         board,
         join: (boardId) => join(board(boardId), 'join'),
         store: (boardId) => join(board(boardId), 'store'),

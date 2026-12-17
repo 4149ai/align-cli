@@ -7,7 +7,7 @@ import { LIMITS, RELAY_KINDS, boardOf } from './shared/index.js';
 import { NOTHING_SEEN, news, seenAfter, owedLine } from './briefing.js';
 import { cleanUp } from './clean-up.js';
 import { afterRefusal, hereFor, homeOf, isHere } from './context.js';
-import { chatOf, chatsOf } from './chat.js';
+import { chatOf, chatsOf, rememberChatRepo } from './chat.js';
 import { Refused, Unreachable, WontSend } from './relay.js';
 import { notHereReply, refusedReply } from './replies.js';
 /** What a call was given, checked against its tool's table: each value of the kind and size the table says. A problem is said in words. */
@@ -152,6 +152,8 @@ export async function openCall({ tool, product, handed, cwd, from }) {
             ok: false,
         };
     }
+    if (from === 'shell' && source === 'env')
+        rememberChatRepo(home, product, chat, here);
     const chats = chatsOf(home, here.sealer);
     return { here, chat, chats, file: await chats.read(chat), cwd, from, source };
 }

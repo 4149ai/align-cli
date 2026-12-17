@@ -14,8 +14,8 @@
 // clear. The chat's file is named by a keyed hash too, so the product's id is not a file's name.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { rmSync, statSync } from 'node:fs';
+import { basename, isAbsolute, join } from 'node:path';
 import { LIMITS } from './shared/index.js';
 import { Busy, namesIn, pruneLeftovers, readJson, where, withLock, writeJson } from './home.js';
 import { isProductId } from './product.js';
@@ -212,6 +212,36 @@ export function keepCallChat({ home, boardId, product, chat, ppid = process.ppid
     if (start !== null)
         writeByProcess(home, boardId, own, { chat, model: null, start });
 }
+// A shared MCP server can start outside any repo without workspace metadata.
+// Its last resort is a recent hook or shell call for this exact conversation.
+const chatRepoPath = (home, product, chat) => {
+    const hash = createHash('sha256').update(JSON.stringify(['align/v1/chat-repo', product.id, chat])).digest('base64url').slice(0, 32);
+    return join(where(home).chatRepos, hash);
+};
+export function rememberChatRepo(home, product, chat, here) {
+    if (!product.sharedProcess || !isChatId(chat))
+        return;
+    const file = chatRepoPath(home, product, chat);
+    try {
+        if (here === null)
+            rmSync(file, { force: true });
+        else
+            writeJson(file, { root: here.at.root, board: here.conn.boardId, repo: here.repo, at: Date.now() });
+    }
+    catch {
+        // An unavailable cache must not prevent the hook or shell call.
+    }
+}
+export function readChatRepo(home, product, chat, now = Date.now()) {
+    if (!product.sharedProcess || !isChatId(chat))
+        return null;
+    const value = readJson(chatRepoPath(home, product, chat));
+    if (typeof value !== 'object' || value === null || typeof value.root !== 'string' || !isAbsolute(value.root)
+        || typeof value.board !== 'string' || !(value.repo === null || typeof value.repo === 'string')
+        || typeof value.at !== 'number' || value.at > now || now - value.at >= 7 * DAY)
+        return null;
+    return { root: value.root, board: value.board, repo: value.repo, at: value.at };
+}
 const readWritten = (value) => {
     const a = value;
     if (typeof a !== 'object' || a === null)
@@ -326,6 +356,17 @@ export function pruneBoard(home, boardId, now = Date.now()) {
                 const ended = file === null ? 0 : file.endedAt !== null ? Date.parse(file.endedAt) : Date.parse(file.heardAt) + DAY;
                 if (file === null || now - ended > 2 * DAY)
                     lock.remove(join(chats, name));
+            }
+            const routes = where(home).chatRepos;
+            for (const name of namesIn(routes).filter((each) => /^[A-Za-z0-9_-]{32}$/.test(each))) {
+                const file = join(routes, name);
+                try {
+                    if (now - statSync(file).mtimeMs >= 7 * DAY)
+                        lock.remove(file);
+                }
+                catch {
+                    // Another board may already have pruned this shared index.
+                }
             }
             const byProcess = where(home).byProcess(boardId);
             for (const name of namesIn(byProcess).filter((each) => /^\d+$/.test(each))) {

@@ -21,7 +21,7 @@ import { rule } from './rule.js';
 import { hereFor, homeOf, isHere } from './context.js';
 import { joinLinkOf } from './home.js';
 import { repoAt, whichBoard } from './paths.js';
-import { chatOf, productOf } from './chat.js';
+import { chatOf, productOf, readChatRepo } from './chat.js';
 import { clientNameIn } from './product.js';
 import { keepOnBoard } from './on-board.js';
 import { wakeListener } from './wake.js';
@@ -138,7 +138,8 @@ function pickRepo(candidates, home, given, source) {
  * 2. Conversation metadata for the exact chat, when available.
  * 3. Startup `cwd`, when it is already inside a git repository.
  * 4. MCP `roots/list` workspace URIs, when the client advertises roots.
- * 5. Startup `cwd` as fallback (so `notHereReply` says `no-repository`, and `boards` still lists boards).
+ * 5. Recent exact-chat binding for a shared host without a workspace.
+ * 6. Startup `cwd` as fallback (so `notHereReply` says `no-repository`, and `boards` still lists boards).
  */
 export async function resolveMcpCwd({ startupCwd, meta, envelope, getRoots, product, env = process.env, home, given = {} }) {
     const fromMeta = workspaceFromMeta(meta, envelope);
@@ -150,13 +151,11 @@ export async function resolveMcpCwd({ startupCwd, meta, envelope, getRoots, prod
             return { ok: true, cwd: picked.cwd };
         return { ok: false, error: 'The workspace supplied for this call is outside a Git repository.' };
     }
-    if (product.workspaceOfChat !== undefined) {
-        const exactChat = product.chatFromMeta(meta, envelope);
-        if (exactChat) {
-            const folder = await product.workspaceOfChat(exactChat, env).catch(() => null);
-            if (folder !== null && repoAt(folder) !== null)
-                return { ok: true, cwd: folder };
-        }
+    const exactChat = product.chatFromMeta(meta, envelope);
+    if (exactChat && product.workspaceOfChat !== undefined) {
+        const folder = await product.workspaceOfChat(exactChat, env).catch(() => null);
+        if (folder !== null && repoAt(folder) !== null)
+            return { ok: true, cwd: folder };
     }
     if (repoAt(startupCwd) !== null)
         return { ok: true, cwd: startupCwd };
@@ -169,6 +168,20 @@ export async function resolveMcpCwd({ startupCwd, meta, envelope, getRoots, prod
                 return picked;
             if (picked.cwd !== null)
                 return { ok: true, cwd: picked.cwd };
+        }
+        // An open non-Git workspace must not inherit the chat's previous repository.
+        if (rootUris.length > 0)
+            return { ok: true, cwd: startupCwd };
+    }
+    if (exactChat) {
+        const route = readChatRepo(home, product, exactChat);
+        if (route) {
+            // A deleted nested repo can resolve to its parent. A checkout can also change boards.
+            const found = whichBoard(home, route.root, (board) => joinLinkOf(home, board) !== null);
+            if (!found.on || found.at.root !== route.root || found.board !== route.board || found.repo !== route.repo || found.note === 'board-not-held') {
+                return { ok: false, error: 'This chat’s repository has changed. Run an Align command in the current repository to reconnect.' };
+            }
+            return { ok: true, cwd: route.root };
         }
     }
     return { ok: true, cwd: startupCwd };

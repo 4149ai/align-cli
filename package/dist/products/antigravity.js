@@ -11,8 +11,8 @@
 //   same chat id as hooks even when `ps` is unavailable.
 // - Global customizations live in `~/.gemini/config/` (overridable via `ANTIGRAVITY_CONFIG_DIR`):
 //   - MCP servers: `~/.gemini/config/mcp_config.json` (`{ "mcpServers": { "align": { command, args, env } } }`).
-//     Exact MCP `clientInfo.name` and whether `_meta` carries `conversationId` are unverified;
-//     `isClient` matches `/antigravity/i` and `chatFromMeta` reads `conversationId` or `sessionId`.
+//     App hub-2.41.1 sends clientInfo.name "antigravity-client" and per-call
+//     _meta["antigravity.google/conversation_id"] even when the server starts at / without roots.
 //   - Lifecycle hooks: `~/.gemini/config/hooks.json`, where top-level keys are named hook entries
 //     (here `"align"`), with **flat** handler arrays for `SessionStart`, `PreInvocation` and `Stop`
 //     (only `PreToolUse` / `PostToolUse` use `{ matcher, hooks }`).
@@ -24,8 +24,8 @@
 //   - Antigravity has no `SessionEnd` hook event; `Stop` maps to `turn-end`.
 //   - Hook stdin uses camelCase protojson (`hookEventName`, `conversationId`, `modelName`,
 //     `terminationReason`, `cwd`, `workspacePaths`). A hook's own process cwd is the folder holding
-//     `hooks.json`, so `readHook` falls back to `workspacePaths[0]` when `cwd` is absent.
-//   - Hook stdout is parsed strictly with protojson (`{ "injectSteps": [{ "systemMessage": { "systemMessage": "..." } }] }`).
+//     `hooks.json`, so use a single workspace when `cwd` is absent. Never guess among several.
+//   - SessionStart and PreInvocation stdout use protojson (`{ "injectSteps": [{ "systemMessage": { "systemMessage": "..." } }] }`).
 // - Workspace rules: Antigravity automatically discovers `AGENTS.md` (as well as `GEMINI.md`), so
 //   Align's existing `AGENTS.md` instruction line works with no extra file.
 import { execFile } from 'node:child_process';
@@ -47,9 +47,9 @@ const EVENTS = {
 const MOST = 9_900;
 const execFileAsync = promisify(execFile);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
-const firstWorkspace = (input) => {
+const singleWorkspace = (input) => {
     const paths = input?.workspacePaths;
-    if (!Array.isArray(paths) || paths.length === 0)
+    if (!Array.isArray(paths) || paths.length !== 1)
         return null;
     return typeof paths[0] === 'string' && paths[0] !== '' ? paths[0] : null;
 };
@@ -57,7 +57,7 @@ const modelOf = (input) => {
     const model = field(input, 'modelName');
     return model === null || model.toLowerCase() === 'auto' ? null : model;
 };
-const CHAT_META_KEYS = ['conversationId', 'sessionId', 'conversation_id', 'session_id'];
+const CHAT_META_KEYS = ['antigravity.google/conversation_id', 'conversationId', 'sessionId', 'conversation_id', 'session_id'];
 function chatInRecord(input, depth = 0) {
     if (!isObject(input) || depth > 2)
         return null;
@@ -167,31 +167,43 @@ export const antigravity = {
     name: 'Antigravity',
     sharedProcess: true,
     runs: (env) => env.ANTIGRAVITY_AGENT === '1' || Boolean(env.ANTIGRAVITY_CONVERSATION_ID || env.ANTIGRAVITY_TRAJECTORY_ID || env.ANTIGRAVITY_LS_ADDRESS),
-    isClient: (name) => /antigravity/i.test(name), // exact clientInfo.name unverified
+    isClient: (name) => /antigravity/i.test(name),
     chatFromMeta: (meta, envelope) => chatInRecord(meta) ?? chatInRecord(envelope),
     // App conversations share one language server. Its last session-start
     // belongs to whichever chat opened last, so prefer the invoking shell's id.
     shellChat: (env) => field(env, 'ANTIGRAVITY_CONVERSATION_ID'),
     chatFromEnv: (env) => field(env, 'ANTIGRAVITY_CONVERSATION_ID'),
     workspaceOfChat: (chat, env) => workspaceOfConversation(chat, env),
-    readHook: (input) => ({
-        event: EVENTS[field(input, 'hookEventName') ?? ''] ?? null,
-        chat: field(input, 'conversationId'),
-        source: null,
-        model: modelOf(input),
-        reason: field(input, 'terminationReason'),
-        cwd: field(input, 'cwd') ?? firstWorkspace(input),
-        subagent: null,
-    }),
+    readHook: (input) => {
+        const reason = field(input, 'terminationReason');
+        const event = EVENTS[field(input, 'hookEventName') ?? ''] ?? null;
+        // ProtoJSON can omit false and zero. Either signal of a prior continuation vetoes another.
+        const firstStop = isObject(input) && event === 'turn-end' && reason === 'NO_TOOL_CALL'
+            && (input.continuationActive === undefined || input.continuationActive === false)
+            && (input.executionNum === undefined || input.executionNum === 0);
+        return {
+            event,
+            chat: field(input, 'conversationId'),
+            source: null,
+            model: modelOf(input),
+            reason,
+            cwd: field(input, 'cwd') ?? singleWorkspace(input),
+            subagent: null,
+            // Only a normal first Stop can resume. Cancellation, limits and unknown reasons end the turn.
+            ...(event === 'turn-end' && { kept: !firstStop }),
+        };
+    },
     isOwnProcess: (command) => {
         const [program, script] = programOf(command);
         return program === 'agy' || program === 'antigravity' || script === 'agy' || script === 'antigravity' || (program !== undefined && /antigravity|language_server_/i.test(program));
     },
     hookOutput: (event, text) => {
-        // At a turn's end or session end Align only writes state: do not inject or force continuation.
-        if (text === '' || event === 'session-end' || event === 'turn-end')
+        if (text === '' || event === 'session-end')
             return '';
         const words = cutTo(text, MOST);
+        // Antigravity's Stop hook continues the turn once when emitting {"decision":"continue","reason":...}.
+        if (event === 'turn-end')
+            return JSON.stringify({ decision: 'continue', reason: words });
         return JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: words } }] });
     },
     hookBudgetMs: (event) => (event === 'session-end' ? 2_500 : 4_000),
