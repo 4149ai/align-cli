@@ -76,7 +76,7 @@ export function boardOf({ home, conn, sealer }) {
             pages++;
             blobs.push(...page.blobs);
         }
-        noteLatest(home, page.settings);
+        noteLatest(home, page.settings, conn.relay);
         return { blobs, last: page, pages };
     }
     async function everything(options) {

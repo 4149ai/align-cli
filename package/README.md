@@ -14,14 +14,35 @@ take the `@4149ai:registry=https://npm.pkg.github.com` line, and the token line 
 `~/.npmrc` first. Install it rather than running it with `npx`: setup writes this installed copy's
 path into your agent's settings.
 
-**Updates.** Run `align update --check` to compare your copy with public npm, or
-`align update` to install the latest stable version in the same global npm installation.
-Reconnect the Align MCP server or restart the agent session after an upgrade, then run
-`align news` to catch up. For a client without this command, run the installation line above.
+## Changelog
 
-Each session can offer an update when a board read announces a newer release. The agent
-should ask first unless you have already authorized Align updates. Hooks never install
-software themselves. `align status` shows the last release announcement seen locally.
+**0.3.12** · Codex, Claude Code and Antigravity can keep using the same Align
+connection across routine releases. Pending questions stay with the original chat.
+Your agent can show one confirmation. Align checks the public GitHub mirror
+for this version before including a link to its notes.
+
+**0.3.11** · Antigravity can find the right checkout when its tools start outside
+the repo. A normal Stop can continue once for pending requests.
+
+[Earlier releases and code changes](https://github.com/4149ai/align-cli/releases)
+
+## Updates
+
+Supported user-owned global npm installs update by default. An open Align MCP
+connection checks a release announcement received on a normal board read against
+public npm. It installs only a matching stable version, with install scripts off.
+Your computer needs to be online. No extra model turn is started for an update.
+
+- `align update --manual` turns automatic updates off on this computer.
+- `align update --auto` turns them back on.
+- `align status` shows the mode and last announcement.
+- `align update --check` checks public npm without installing.
+- `align update` installs the latest stable version now.
+
+**Upgrading from 0.3.11 or earlier?** Run `align update` and reconnect Align MCP
+once in each open app, or restart that session. New sessions already use the new
+client. Future changes to harness permissions, hook configuration or the connection
+protocol may still require action.
 
 **Setup.** The site at `https://align.4149.ai` gives a line to paste into your agent: "run
 `npm install -g @4149ai/align`, then `align init`, and do what it says. Leave BROWSER unchanged. Always paste the full private setup URL and any code in chat before waiting." `align init` links this

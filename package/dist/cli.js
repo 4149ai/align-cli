@@ -36,6 +36,7 @@ import { claudeIdleHook } from './claude-idle.js';
 import { status } from './status.js';
 import { CONFIG_HELP, configSaid } from './app-config.js';
 import { EXPOSED } from './tools.js';
+import { setMode } from './automatic.js';
 import { update } from './update.js';
 import { ownVersion } from './version.js';
 const HELP = `align login          link this computer to your account
@@ -94,6 +95,8 @@ align config         the app config setup last got from Align, which says what y
                      from where, its revision and hash, and each time setup asked. It asks nothing
 
 align update         install the latest public release of the global Align CLI
+align update --manual turn off automatic updates on this computer
+align update --auto  restore automatic updates on this computer
 align update --check compare this copy with public npm without installing
 align status         where this folder stands: the computer, the board, this chat
 align status --why   the same, and what the after-step hook does here, run now, step by step
@@ -298,6 +301,10 @@ async function main() {
     if (!COMMANDS.includes(command ?? '') || args.includes('--help'))
         return help();
     if (command === 'update') {
+        if (args.length === 1 && (args[0] === '--manual' || args[0] === '--auto')) {
+            console.log(setMode(homeOf(), args[0] === '--manual' ? 'manual' : 'auto'));
+            return 0;
+        }
         if (args.length && (args.length !== 1 || args[0] !== '--check'))
             throw new Problem(usageOf(command));
         console.log(await update(homeOf(), args.length === 1));

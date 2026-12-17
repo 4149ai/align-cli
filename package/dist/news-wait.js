@@ -8,6 +8,7 @@
 // moves the chat's `shownThrough`, as every call's news does (push U6).
 import { listening, pendingWake, WAKE_SIGNAL, POLL_MS } from './wake.js';
 import { newerLine } from './notices.js';
+import { liveClient } from './live.js';
 import { ownVersion, stillInstalled } from './version.js';
 import { recordShown } from './delivery.js';
 import { NOTHING_SEEN, askedFor, news, owedLine, seenAfter } from './briefing.js';
@@ -26,7 +27,7 @@ const GONE_EVERY_MS = 5_000;
 /** How often align wait reads the board while a question this chat asked or joined still waits for a reply: an answer is what it waits for. */
 export const ASKED_EVERY_MS = POLL_MS;
 /** Only manual news adds pointers. A pending reply must never wake a waiting chat again. */
-async function newsFor(tool, call) {
+export async function newsFor(tool, call) {
     const got = tool === 'signal' ? await readBoard('wait', call, { observeOnly: true }) : await readBoard(tool, call);
     if (isReply(got))
         return got;
@@ -49,7 +50,7 @@ async function newsFor(tool, call) {
         await chats.change(chat, here.product.id, (was) => ({ ...was, ...seenAfter(was, told.seen.shownThrough, told.seen.shown, told.seen.held) }));
     if (got.asOf === null)
         await recordShown(here, chat, got.board, told.emitted);
-    const text = [told.text, await newerLine({ ...call, file })].filter(Boolean).join('\n\n');
+    const text = [told.text, await newerLine({ ...call, file }, { waiting: tool === 'wait' })].filter(Boolean).join('\n\n');
     // What ends a wait says first which questions asked of this chat by name still wait for its reply.
     if (tool === 'wait')
         return { text: text && [owedLine(got.board, me), text].filter(Boolean).join('\n\n'), asked };
@@ -84,26 +85,33 @@ export async function waitFor({ product, cwd }, { signal = false, minutes, gone 
     const settings = DEFAULT_CLIENT_SETTINGS.wait;
     const longest = minutes ?? settings.longestMinutes;
     const every = settings.everySeconds * 1000;
-    for (;;) {
-        if (gone())
-            return { text: WAIT_GONE, ok: true };
-        if (!stillInstalled(version))
-            return { text: 'Align changed on disk. Run align news with the installed client to recover pending requests, then restart align wait.', ok: false };
-        const found = await newsFor(signal ? 'signal' : 'wait', call);
-        if (isReply(found))
-            return found;
-        if (signal && gone())
-            return { text: WAIT_GONE, ok: true };
-        if (signal && found.text)
-            return { text: WAKE_SIGNAL, ok: true };
-        if (found.text !== '')
-            return { text: `${WAIT_TITLE}\n\n${found.text}\n\n${WAIT_THEN}`, ok: true };
-        // Sooner while this chat's own question waits for a reply.
-        const next = signal || found.asked ? Math.min(every, ASKED_EVERY_MS) : every;
-        if (Date.now() + next > started + longest * 60_000)
-            return { text: waitedFor(longest), ok: true };
-        // In short steps, so that it stops within seconds of what started it ending.
-        for (let left = next; left > 0 && !gone(); left -= GONE_EVERY_MS)
-            await sleep(Math.min(left, GONE_EVERY_MS));
+    const client = liveClient(version);
+    const binding = { chat: call.chat, cwd, board: call.here.conn.boardId, member: call.here.member };
+    try {
+        for (;;) {
+            if (gone())
+                return { text: WAIT_GONE, ok: true };
+            const found = stillInstalled(version)
+                ? await newsFor(signal ? 'signal' : 'wait', call)
+                : (await client.run({ kind: 'wait', product: product.id, binding, signal })).found;
+            if (isReply(found))
+                return found;
+            if (signal && gone())
+                return { text: WAIT_GONE, ok: true };
+            if (signal && found.text)
+                return { text: WAKE_SIGNAL, ok: true };
+            if (found.text !== '')
+                return { text: `${WAIT_TITLE}\n\n${found.text}\n\n${WAIT_THEN}`, ok: true };
+            // Sooner while this chat's own question waits for a reply.
+            const next = signal || found.asked ? Math.min(every, ASKED_EVERY_MS) : every;
+            if (Date.now() + next > started + longest * 60_000)
+                return { text: waitedFor(longest), ok: true };
+            // In short steps, so that it stops within seconds of what started it ending.
+            for (let left = next; left > 0 && !gone(); left -= GONE_EVERY_MS)
+                await sleep(Math.min(left, GONE_EVERY_MS));
+        }
+    }
+    finally {
+        client.close();
     }
 }

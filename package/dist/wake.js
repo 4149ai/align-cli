@@ -2,7 +2,7 @@
 // wake is only a hint. No new board record and no receipt until the chat reads.
 import { CLIENT_SETTINGS, forAgent } from './shared/index.js';
 import { isReply, readBoard } from './call.js';
-import { chatsOf } from './chat.js';
+import { chatsOf, productOf } from './chat.js';
 import { hereFor, homeOf, isHere } from './context.js';
 import { adapterState, isKnown } from './product.js';
 import { stillInstalled } from './version.js';
@@ -65,63 +65,59 @@ export async function dispatchWake(chats, product, chat, keys, stopped) {
     });
     return status;
 }
-/** One timer per MCP process. A product must opt in and supply an exact chat
- * identifier in a local tool call. Never discover targets from the board. */
-export function wakeListener(cwd, version, { keepAlive = false, token } = {}) {
-    const sessions = new Map();
-    let timer;
-    let stopped = false;
-    const schedule = () => {
-        if (stopped || !sessions.size || timer)
-            return;
-        timer = setTimeout(tick, POLL_MS);
-        if (!keepAlive)
-            timer.unref();
-    };
-    async function tick() {
+/** Keep only the local binding across upgrades. Reopen the board and check
+ * the member, opt-out, expiry and live chat on every pass. */
+export function registration(here, chat) {
+    return { chat, cwd: here.at.root, member: here.member, board: here.conn.boardId, product: here.product.id,
+        failures: 0, retryAt: 0, until: Date.now() + CLIENT_SETTINGS.wait.longestMinutes.default * 60_000 };
+}
+export async function pollWake({ sessions, token, closed }, version, trial) {
+    const home = homeOf();
+    const boards = new Map();
+    let signal = false;
+    const keep = [];
+    for (const reg of sessions) {
+        const { chat } = reg;
+        const product = trial ?? productOf(process.env, { named: reg.product });
+        const stopped = () => (closed && Atomics.load(closed, 0) !== 0) || reg.until <= Date.now() || !wakeAllowed(home.root, product);
+        if (stopped())
+            continue;
+        if (reg.retryAt > Date.now() || !stillInstalled(version)) {
+            keep.push(reg);
+            continue;
+        }
         try {
-            if (!stillInstalled(version)) {
-                stopped = true;
-                return;
+            const here = await hereFor({ home, folder: reg.cwd, product });
+            if (!isHere(here) || reg.board !== here.conn.boardId || reg.member !== here.member)
+                continue;
+            const chats = chatsOf(home, here.sealer);
+            const file = await chats.read(chat);
+            if (!listening(file, chat, product) || (token && file.idleListener !== token))
+                continue;
+            const key = JSON.stringify([reg.board, reg.member]);
+            let board = boards.get(key);
+            if (board === undefined) {
+                const call = { here, chat, chats, file, cwd: reg.cwd, from: 'server' };
+                const read = await readBoard('wait', call, { observeOnly: true });
+                board = isReply(read) || read.asOf !== null ? null : read.board;
+                boards.set(key, board);
             }
-            const home = homeOf();
-            const boards = new Map();
-            for (const [chat, reg] of sessions) {
-                if (stopped)
-                    return;
-                if (reg.until <= Date.now() || !wakeAllowed(home.root, reg.product)) {
-                    sessions.delete(chat);
+            const keys = board ? pendingWake(board, reg.member, chat, product) : [];
+            if (keys.length && !alreadyClaimed(file, keys, Date.now())) {
+                // Claude's parent owns stderr and exit 2. Only the latest Stop
+                // token may signal it, even if an upgrade coincided with a prompt.
+                const adapter = token && product.id === 'claude-code' ? {
+                    ...product, async wake() {
+                        const current = await chats.read(chat);
+                        if (!listening(current, chat, product) || current.idleListener !== token || stopped())
+                            return 'closed';
+                        signal = true;
+                        return 'queued';
+                    },
+                } : product;
+                const status = await dispatchWake(chats, adapter, chat, keys, () => stopped() || !stillInstalled(version));
+                if (signal || (status === 'closed' && stillInstalled(version)))
                     continue;
-                }
-                if (reg.retryAt > Date.now())
-                    continue;
-                const here = await hereFor({ home, folder: reg.cwd, product: reg.product });
-                if (!isHere(here) || reg.board !== here.conn.boardId || reg.member !== here.member) {
-                    sessions.delete(chat);
-                    continue;
-                }
-                const chats = chatsOf(home, here.sealer);
-                const file = await chats.read(chat);
-                if (!listening(file, chat, reg.product) || (token && file.idleListener !== token)) {
-                    sessions.delete(chat);
-                    continue;
-                }
-                const key = `${reg.board}/${reg.member}`;
-                let board = boards.get(key);
-                if (board === undefined) {
-                    const call = { here, chat, chats, file, cwd: reg.cwd, from: 'server' };
-                    const read = await readBoard('wait', call, { observeOnly: true });
-                    board = isReply(read) || read.asOf !== null ? null : read.board;
-                    boards.set(key, board);
-                }
-                if (!board)
-                    continue;
-                const keys = pendingWake(board, here.member, chat, reg.product);
-                if (!keys.length || alreadyClaimed(file, keys, Date.now()))
-                    continue;
-                const status = await dispatchWake(chats, reg.product, chat, keys, () => stopped || reg.until <= Date.now() || !stillInstalled(version) || !wakeAllowed(here.home.root, reg.product));
-                if (status === 'closed')
-                    sessions.delete(chat);
                 if (status === 'unavailable') {
                     reg.retryAt = Date.now() + POLL_MS * 2 ** Math.min(reg.failures++, 4);
                 }
@@ -130,26 +126,9 @@ export function wakeListener(cwd, version, { keepAlive = false, token } = {}) {
             }
         }
         catch {
-            // Relay or local file unavailable. Leave requests on the board for retry.
+            // Relay or local file unavailable. Keep the original deadline for retry.
         }
-        finally {
-            timer = undefined;
-            schedule();
-        }
+        keep.push(reg);
     }
-    return {
-        register(here, session) {
-            const product = here.product;
-            if (stopped || !product.wake || !wakeAllowed(here.home.root, product))
-                return;
-            const until = Date.now() + CLIENT_SETTINGS.wait.longestMinutes.default * 60_000;
-            sessions.set(session, { cwd: here.at.root || cwd, member: here.member, board: here.conn.boardId, product, failures: 0, retryAt: 0, until });
-            schedule();
-        },
-        close() {
-            stopped = true;
-            clearTimeout(timer);
-            sessions.clear();
-        },
-    };
+    return { sessions: keep, signal };
 }
