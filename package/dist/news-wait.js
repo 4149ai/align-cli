@@ -6,12 +6,13 @@
 // Other agents' work is not that: it does not end the wait, and stays new for the chat's next call
 // (2026-12-16; until then any news ended it, and the agent had to start it again). What either shows
 // moves the chat's `shownThrough`, as every call's news does (push U6).
+import { listening, pendingWake, WAKE_SIGNAL, POLL_MS } from './wake.js';
 import { newerLine } from './notices.js';
 import { ownVersion, stillInstalled } from './version.js';
 import { recordShown } from './delivery.js';
 import { NOTHING_SEEN, askedFor, news, owedLine, seenAfter } from './briefing.js';
 import { isReply, openCall, readBoard } from './call.js';
-import { CLIENT_SETTINGS, DEFAULT_CLIENT_SETTINGS, forAgent, lineOfChat } from './shared/index.js';
+import { DEFAULT_CLIENT_SETTINGS, forAgent, lineOfChat } from './shared/index.js';
 /** What align wait prints when something arrives, before it and after it. */
 export const WAIT_TITLE = 'ALIGN: NEW FOR YOU OR YOUR PERSON, brought by align wait.';
 export const WAIT_THEN = 'Deal with it now: answer what you can from what you know, or put it to your person. Then, if your chat stays open, run align wait again in the background.';
@@ -23,19 +24,26 @@ export const WAIT_GONE = 'What started align wait has ended, so align wait has s
 /** How often align wait looks whether what started it has ended. */
 const GONE_EVERY_MS = 5_000;
 /** How often align wait reads the board while a question this chat asked or joined still waits for a reply: an answer is what it waits for. */
-export const ASKED_EVERY_MS = CLIENT_SETTINGS.wait.everySeconds.min * 1000;
+export const ASKED_EVERY_MS = POLL_MS;
 /** Only manual news adds pointers. A pending reply must never wake a waiting chat again. */
 async function newsFor(tool, call) {
-    const got = await readBoard(tool, call);
+    const got = tool === 'signal' ? await readBoard('wait', call, { observeOnly: true }) : await readBoard(tool, call);
     if (isReply(got))
         return got;
     const { here, chat, chats } = call;
     const file = await chats.read(chat);
+    if (tool === 'signal') {
+        if (call.source === 'plain' || !listening(file, chat, here.product)) {
+            return { text: 'No matching open Align session to listen for.', ok: false };
+        }
+        const ready = got.asOf === null && pendingWake(got.board, here.member, chat, here.product).length > 0;
+        return { text: ready ? WAKE_SIGNAL : '', asked: false };
+    }
     const mine = got.board.agents.find((agent) => agent.member === here.member && agent.session === chat);
     const held = new Set(Object.values(file?.work ?? {}));
     const work = mine?.open.find((each) => held.has(each.id)) ?? mine?.open[0] ?? null;
     const me = { member: here.member, session: chat, client: here.product.id, model: file?.model ?? null };
-    const told = news(got.board, me, work, file ?? NOTHING_SEEN, got.readAt, [], tool === 'wait' ? 'mine' : undefined);
+    const told = news(got.board, me, work, file ?? NOTHING_SEEN, got.readAt, [], tool === 'news' ? undefined : 'mine');
     const asked = askedFor(got.board, me, null).waiting.length > 0;
     if (told.emitted.length || (tool === 'news' && file?.shownThrough))
         await chats.change(chat, here.product.id, (was) => ({ ...was, ...seenAfter(was, told.seen.shownThrough, told.seen.shown, told.seen.held) }));
@@ -67,7 +75,7 @@ export async function newsNow({ product, cwd }) {
     return { text: found.text === '' ? 'Nothing new on the board for you since your last call.' : found.text, ok: true };
 }
 /** Reads until something is new, the time is up, or what started it has ended. */
-export async function waitFor({ product, cwd }, { minutes, gone = () => false, sleep = (ms) => new Promise((done) => setTimeout(done, ms)) }) {
+export async function waitFor({ product, cwd }, { signal = false, minutes, gone = () => false, sleep = (ms) => new Promise((done) => setTimeout(done, ms)) }) {
     const version = ownVersion();
     const started = Date.now();
     const call = await openCall({ tool: 'wait', product, cwd, from: 'shell' });
@@ -81,13 +89,17 @@ export async function waitFor({ product, cwd }, { minutes, gone = () => false, s
             return { text: WAIT_GONE, ok: true };
         if (!stillInstalled(version))
             return { text: 'Align changed on disk. Run align news with the installed client to recover pending requests, then restart align wait.', ok: false };
-        const found = await newsFor('wait', call);
+        const found = await newsFor(signal ? 'signal' : 'wait', call);
         if (isReply(found))
             return found;
+        if (signal && gone())
+            return { text: WAIT_GONE, ok: true };
+        if (signal && found.text)
+            return { text: WAKE_SIGNAL, ok: true };
         if (found.text !== '')
             return { text: `${WAIT_TITLE}\n\n${found.text}\n\n${WAIT_THEN}`, ok: true };
         // Sooner while this chat's own question waits for a reply.
-        const next = found.asked ? Math.min(every, ASKED_EVERY_MS) : every;
+        const next = signal || found.asked ? Math.min(every, ASKED_EVERY_MS) : every;
         if (Date.now() + next > started + longest * 60_000)
             return { text: waitedFor(longest), ok: true };
         // In short steps, so that it stops within seconds of what started it ending.

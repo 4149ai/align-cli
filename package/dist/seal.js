@@ -52,11 +52,15 @@ export function welcomeLink(relay, joinLink, linking = null) {
         throw new Error('not a linking code');
     return `${relay}/b/${boardId}/welcome#${secret}/link:${showCode(code)}`;
 }
-/** The welcome page with nothing after the #: it opens in a browser that keeps the board's key, and is locked in one that does not. */
-export const welcomePage = (relay, boardId) => {
+/** A return link for the browser used at setup. Never include a key or a linking code. */
+export const boardPage = (relay, boardId) => {
     if (!isId(boardId))
         throw new Error('not a board id');
-    return `${new URL(relay).origin}/b/${boardId}/welcome`;
+    return `${new URL(relay).origin}/b/${boardId}`;
+};
+/** The welcome page with nothing after the #: it opens in a browser that keeps the board's key, and is locked in one that does not. */
+export const welcomePage = (relay, boardId) => {
+    return `${boardPage(relay, boardId)}/welcome`;
 };
 /** The board a join link names, or null where it is not a whole join link. Its key is not read out. */
 export function boardOfJoinLink(text) {

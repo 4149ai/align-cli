@@ -77,6 +77,32 @@ export function described(config, product, part, change) {
 const partName = (product, part) => part === 'tools'
     ? `Tools (${EXPOSED.join(', ')})`
     : `Hooks, which put each ${productNamed(product).name} chat on the board and tell it what is new after each step`;
+function nextStep(config, product, tools, hook) {
+    let state = tools === null || hook === null ? 'manual' : 'ready';
+    const host = productNamed(product);
+    const changed = (part) => part?.done === 'added' || part?.done === 'replaced';
+    const steps = [];
+    if (hook === null)
+        steps.push('Hooks were left off by choice. Updates are available on Align calls.');
+    else if (hook.done === 'refused' || hook.done === 'partly')
+        steps.push('Report the hook problem below. Do not promise automatic updates.');
+    else if (host.hooksUntrusted) {
+        const trust = host.hooksUntrusted(config);
+        if (changed(hook) || !trust?.of || trust.untrusted > 0) {
+            state = 'approval';
+            steps.push(`For automatic updates, ${TRUST_STEP} Never approve hooks on their behalf.`);
+        }
+    }
+    if (tools === null)
+        steps.push('Tools were left off by choice. Use the Align CLI.');
+    else if (tools.done === 'refused' || tools.done === 'partly')
+        steps.push('Report the tools problem below. Use the Align CLI for now.');
+    else if (tools.reason)
+        steps.push('Mention the existing settings limitation below if it affects access.');
+    if ([tools, hook].some(part => part?.done === 'refused' || part?.done === 'partly'))
+        state = 'problem';
+    return { state, next: steps.join(' ') };
+}
 /** Null when nothing was tried: no agent it can tell, signs of two, or --no-tools. */
 export function adaptersAtSetup(config, cwd, start = thisProgram()) {
     const product = config.runningUnder;
@@ -88,7 +114,7 @@ export function adaptersAtSetup(config, cwd, start = thisProgram()) {
     catch (error) {
         if (!(error instanceof Problem))
             throw error;
-        return { product, text: `ALIGN’S TOOLS AND HOOKS, optional adapters, for ${productNamed(product).name}\n${error.message}`, on: false, ask: false };
+        return { product, text: `ALIGN’S TOOLS AND HOOKS, optional adapters, for ${productNamed(product).name}\n${error.message}`, state: "problem", next: "Report the settings error below. Use the Align CLI for now.", ask: false };
     }
     const done = PARTS.map((part) => ({ part, change: turnedOff(config, product, part) ? null : turn(config, product, part, true, cwd, start) }));
     const lines = done.map(({ part, change }) => {
@@ -102,9 +128,18 @@ export function adaptersAtSetup(config, cwd, start = thisProgram()) {
         product,
         text: [`ALIGN’S TOOLS AND HOOKS, optional adapters, for ${productNamed(product).name}`, ...lines,
             'Everything also works from the shell without them: align check-in and align check-out.'].join('\n'),
-        on: done.some(({ change }) => change !== null && ['added', 'replaced', 'already'].includes(change.done)),
+        ...nextStep(config, product, tools, done[1].change),
         ask: tools !== null && (tools.done === 'refused' || tools.done === 'partly'),
     };
+}
+export function wakeStatus(config) {
+    try {
+        return adapterState(config).wakeOff ? 'Automatic wakes are off on this computer. Restore with align wake on.'
+            : 'Automatic wakes are enabled for supported chats. Direct questions can use a model turn. Disable with align wake off.';
+    }
+    catch {
+        return 'Automatic wakes are paused because Align could not read the local settings.';
+    }
 }
 /** "align tools" and "align hook": the same answer, for both parts and both products. */
 export function adaptersStatus(config, cwd) {

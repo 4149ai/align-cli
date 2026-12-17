@@ -1,8 +1,11 @@
 // The MCP server, over standard input and output. Nothing else may be written to standard output:
 // the agent reads it as messages. Calls run one after another. The chat is found at each call
-// (chat.ts, `chatOf`): the call's own `_meta`, the file the session-start hook wrote for the
-// product's process, else the plain path. When its product closes it, the server marks the chat
-// ended, as the session-end hook does, in the same time and with one call.
+// (chat.ts, `chatOf`): the call's own `_meta` or lifted `envelope`, the file the session-start hook
+// wrote for a single-chat product process, else the plain path (shared-process hosts fail closed
+// when no exact conversation id is supplied). The repository folder is resolved per call from
+// request metadata, startup cwd, MCP roots/list, or host conversation metadata.
+import { basename, isAbsolute, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Server } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { answer } from './answer.js';
@@ -16,13 +19,160 @@ import { map } from './map.js';
 import { resource } from './resource.js';
 import { rule } from './rule.js';
 import { hereFor, homeOf, isHere } from './context.js';
+import { joinLinkOf } from './home.js';
+import { repoAt, whichBoard } from './paths.js';
 import { chatOf, productOf } from './chat.js';
 import { clientNameIn } from './product.js';
 import { keepOnBoard } from './on-board.js';
+import { wakeListener } from './wake.js';
 import { stillInstalled } from './version.js';
 import { INSTRUCTIONS, LISTED } from './tools.js';
 /** How long the server takes at most to mark its chat ended once its product closes it. */
 const END_MS = 2_500;
+/** How long `roots/list` may take before falling back. */
+const ROOTS_MS = 1_500;
+const WORKSPACE_STRING_KEYS = ['cwd', 'workspacePath', 'workspaceRoot', 'projectRoot', 'rootPath', 'workspaceUri', 'rootUri'];
+const WORKSPACE_LIST_KEYS = ['workspacePaths', 'workspaceUris', 'roots'];
+const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+function pathFromUriOrString(value) {
+    if (typeof value !== 'string')
+        return null;
+    const trimmed = value.trim();
+    if (trimmed === '')
+        return null;
+    if (trimmed.startsWith('file://')) {
+        try {
+            return fileURLToPath(trimmed);
+        }
+        catch {
+            return null;
+        }
+    }
+    return isAbsolute(trimmed) ? trimmed : null;
+}
+function collectWorkspaces(input, out, depth = 0) {
+    if (!isRecord(input) || depth > 2)
+        return;
+    for (const key of WORKSPACE_STRING_KEYS) {
+        const found = pathFromUriOrString(input[key]);
+        if (found !== null)
+            out.push(found);
+    }
+    for (const key of WORKSPACE_LIST_KEYS) {
+        const list = input[key];
+        if (!Array.isArray(list))
+            continue;
+        for (const item of list) {
+            const found = pathFromUriOrString(item) ?? (isRecord(item) ? pathFromUriOrString(item.uri ?? item.path) : null);
+            if (found !== null)
+                out.push(found);
+        }
+    }
+    for (const [key, value] of Object.entries(input)) {
+        if (!isRecord(value))
+            continue;
+        if (key.startsWith('io.modelcontextprotocol/') || /antigravity|workspace|context|session/i.test(key)) {
+            collectWorkspaces(value, out, depth + 1);
+        }
+    }
+}
+/** Workspace paths carried in an MCP call's `_meta` or lifted `envelope`. */
+export function workspaceFromMeta(meta, envelope) {
+    const found = [];
+    collectWorkspaces(meta, found);
+    collectWorkspaces(envelope, found);
+    return [...new Set(found)];
+}
+function disambiguateRepos(repos, given, home) {
+    const paths = Array.isArray(given.paths) ? given.paths : typeof given.paths === 'string' ? [given.paths] : [];
+    const byPath = new Set();
+    for (const raw of paths) {
+        if (typeof raw !== 'string' || !isAbsolute(raw))
+            continue;
+        for (const repo of repos) {
+            if (raw === repo.root || raw.startsWith(`${repo.root}${sep}`))
+                byPath.add(repo);
+        }
+    }
+    if (byPath.size > 1)
+        return null;
+    const wantedRepo = typeof given.repo === 'string' ? given.repo.trim() : '';
+    if (wantedRepo !== '') {
+        const byName = repos.filter((repo) => {
+            if (basename(repo.root) === wantedRepo)
+                return true;
+            const found = whichBoard(home, repo.root, (board) => joinLinkOf(home, board) !== null);
+            return found.on && found.repo === wantedRepo;
+        });
+        if (byName.length !== 1 || (byPath.size && !byPath.has(byName[0])))
+            return null;
+        return byName[0];
+    }
+    return [...byPath][0] ?? null;
+}
+function pickRepo(candidates, home, given, source) {
+    const unique = new Map();
+    for (const folder of candidates) {
+        const repo = repoAt(folder);
+        if (repo !== null && !unique.has(repo.gitDir))
+            unique.set(repo.gitDir, repo);
+    }
+    const repos = [...unique.values()];
+    if (repos.length === 0)
+        return { ok: true, cwd: null };
+    if (repos.length === 1)
+        return { ok: true, cwd: repos[0].root };
+    // Membership alone cannot identify the intended workspace.
+    const matched = disambiguateRepos(repos, given, home);
+    if (matched !== null)
+        return { ok: true, cwd: matched.root };
+    const names = repos.map((repo) => basename(repo.root)).join(', ');
+    return {
+        ok: false,
+        error: `Multiple repositories are open in ${source} (${names}), so Align could not tell which repository this call targets. Pass a repository-scoped path or open a single Align repository.`,
+    };
+}
+/**
+ * Resolves the git repository folder for one MCP tool call:
+ * 1. Per-call workspace metadata (`_meta` or `envelope`), when present.
+ * 2. Conversation metadata for the exact chat, when available.
+ * 3. Startup `cwd`, when it is already inside a git repository.
+ * 4. MCP `roots/list` workspace URIs, when the client advertises roots.
+ * 5. Startup `cwd` as fallback (so `notHereReply` says `no-repository`, and `boards` still lists boards).
+ */
+export async function resolveMcpCwd({ startupCwd, meta, envelope, getRoots, product, env = process.env, home, given = {} }) {
+    const fromMeta = workspaceFromMeta(meta, envelope);
+    if (fromMeta.length > 0) {
+        const picked = pickRepo(fromMeta, home, given, 'MCP request metadata');
+        if (!picked.ok)
+            return picked;
+        if (picked.cwd !== null)
+            return { ok: true, cwd: picked.cwd };
+        return { ok: false, error: 'The workspace supplied for this call is outside a Git repository.' };
+    }
+    if (product.workspaceOfChat !== undefined) {
+        const exactChat = product.chatFromMeta(meta, envelope);
+        if (exactChat) {
+            const folder = await product.workspaceOfChat(exactChat, env).catch(() => null);
+            if (folder !== null && repoAt(folder) !== null)
+                return { ok: true, cwd: folder };
+        }
+    }
+    if (repoAt(startupCwd) !== null)
+        return { ok: true, cwd: startupCwd };
+    if (getRoots !== undefined) {
+        const rootUris = await getRoots().catch(() => []);
+        const rootPaths = rootUris.map(pathFromUriOrString).filter((each) => each !== null);
+        if (rootPaths.length > 0) {
+            const picked = pickRepo(rootPaths, home, given, 'MCP roots');
+            if (!picked.ok)
+                return picked;
+            if (picked.cwd !== null)
+                return { ok: true, cwd: picked.cwd };
+        }
+    }
+    return { ok: true, cwd: startupCwd };
+}
 export function serve(cwd, version) {
     /** Calls run one after another: two at once would race for the same chat. */
     let last = Promise.resolve();
@@ -33,20 +183,24 @@ export function serve(cwd, version) {
      * call and never changed by a later one.
      */
     let named = null;
-    /** The last chat a call came from, to mark ended when the product closes the server. */
+    /** The last chat a call came from, to mark ended when a single-chat product closes the server. */
     let lastChat = null;
+    let lastCwd = cwd;
+    const listener = wakeListener(cwd, version);
     async function end() {
+        listener.close();
         const deadline = Date.now() + END_MS;
         setTimeout(() => process.exit(0), END_MS).unref();
         try {
             await last;
-            if (!stillInstalled(version))
+            if (!stillInstalled(version) || product.sharedProcess)
                 process.exit(0);
             const home = homeOf();
-            const here = await hereFor({ home, folder: cwd, product, deadline });
+            const here = await hereFor({ home, folder: lastCwd, product, deadline });
             if (isHere(here)) {
                 const chat = lastChat ?? chatOf({ home, boardId: here.conn.boardId, product, handed: { meta: null } }).chat;
-                await keepOnBoard(here, chat, { ended: true, membersHeld: true, deadline });
+                if (chat !== '')
+                    await keepOnBoard(here, chat, { ended: true, membersHeld: true, deadline });
             }
         }
         catch {
@@ -59,6 +213,29 @@ export function serve(cwd, version) {
     process.stdin.on('close', () => void end());
     serveStdio(() => {
         const server = new Server({ name: 'align', version }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+        let cachedRoots = null;
+        server.setNotificationHandler('notifications/roots/list_changed', () => {
+            cachedRoots = null;
+        });
+        async function getRoots() {
+            if (!server.getClientCapabilities()?.roots)
+                return [];
+            if (cachedRoots !== null)
+                return cachedRoots;
+            try {
+                const got = await Promise.race([
+                    server.listRoots(),
+                    new Promise((resolve) => setTimeout(() => resolve(null), ROOTS_MS).unref()),
+                ]);
+                if (got === null)
+                    return [];
+                cachedRoots = got.roots.map((root) => root.uri);
+                return cachedRoots;
+            }
+            catch {
+                return [];
+            }
+        }
         async function run(name, given, meta, envelope) {
             if (!stillInstalled(version))
                 return {
@@ -71,12 +248,24 @@ export function serve(cwd, version) {
                     named = productOf(process.env, { clientName });
             }
             product = named ?? productOf(process.env);
-            const context = { product, handed: { meta }, cwd, from: 'server' };
             const home = homeOf();
+            const resolved = await resolveMcpCwd({ startupCwd: cwd, meta, envelope, getRoots, product, env: process.env, home, given });
+            if (!resolved.ok)
+                return { text: resolved.error, ok: false };
+            const callCwd = resolved.cwd;
+            const handed = { meta, envelope };
+            const context = { product, handed, cwd: callCwd, from: 'server' };
             // The chat, as the tool will find it, kept for when the server is closed.
-            const here = await hereFor({ home, folder: cwd, product }).catch(() => null);
-            if (here !== null && isHere(here))
-                lastChat = chatOf({ home, boardId: here.conn.boardId, product, handed: { meta } }).chat;
+            const here = await hereFor({ home, folder: callCwd, product }).catch(() => null);
+            if (here && isHere(here)) {
+                const identity = chatOf({ home, boardId: here.conn.boardId, product, handed });
+                if (identity.from !== 'missing') {
+                    lastChat = identity.chat;
+                    lastCwd = here.at.root;
+                    if (identity.from === 'call' && product.wakeEnabled?.(process.env))
+                        listener.register(here, identity.chat);
+                }
+            }
             if (name === 'check_in')
                 return checkIn(given, context);
             if (name === 'check_out')

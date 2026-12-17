@@ -11,6 +11,7 @@
 import { browserHere } from './browser.js';
 import { ago, boardOf as boardNow, isId, quoted } from './shared/index.js';
 import { failed, readGiven } from './call.js';
+import { isChatId } from './chat.js';
 import { accountFor, homeOf } from './context.js';
 import { Problem, readConfig } from './config.js';
 import { boardsHeld, joinLinkOf } from './home.js';
@@ -47,6 +48,11 @@ export async function boards(given, { product, cwd, from, handed }) {
     try {
         if (input.create === undefined && input.join === undefined)
             return await list(product, cwd, from);
+        // Do not create or join a board and only then discover that we cannot
+        // attribute the introduction to the invoking chat.
+        if (from === 'server' && product.sharedProcess && !isChatId(product.chatFromMeta(handed?.meta, handed?.envelope))) {
+            return { ok: false, text: `Nothing was changed. ${product.name} did not identify this chat. Run setup in the repository with the Align CLI.` };
+        }
         return await setUp(input, product, cwd, from, handed);
     }
     catch (error) {

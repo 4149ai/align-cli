@@ -120,7 +120,7 @@ export function productProcess(product, ppid = process.ppid) {
     return null;
 }
 const isText = (value) => typeof value === 'string';
-const isChatId = (value) => isText(value) && value !== '' && value.length <= LIMITS.session && !/\p{C}/u.test(value);
+export const isChatId = (value) => isText(value) && value !== '' && value.length <= LIMITS.session && !/\p{C}/u.test(value);
 /** The file for a process, if that process is still the one it was written for. */
 export function readByProcess(home, boardId, pid) {
     const value = readJson(join(where(home).byProcess(boardId), String(pid)));
@@ -147,17 +147,20 @@ export const writeByProcess = (home, boardId, pid, file) => writeJson(join(where
  * server and the shell of one chat two agents.
  */
 export function chatOf({ home, boardId, product, handed = {}, env = process.env, ppid = process.ppid }) {
-    const said = handed.hook?.chat ?? (handed.meta === undefined ? null : product.chatFromMeta(handed.meta));
+    const fromServer = 'meta' in handed || 'envelope' in handed;
+    const said = handed.hook?.chat ?? (fromServer ? product.chatFromMeta(handed.meta, handed.envelope) : null);
     if (isChatId(said)) {
-        if (handed.hook === undefined)
+        if (handed.hook === undefined && !product.sharedProcess)
             keepCallChat({ home, boardId, product, chat: said, ppid });
         return { chat: said, from: 'call', product };
     }
-    if (!('hook' in handed) && !('meta' in handed)) {
+    if (!('hook' in handed) && !fromServer) {
         const thread = product.shellChat?.(env);
         if (isChatId(thread))
             return { chat: thread, from: 'env', product };
     }
+    if (product.sharedProcess && fromServer)
+        return { chat: '', from: 'missing', product };
     const own = productProcess(product, ppid);
     const file = own === null ? null : readByProcess(home, boardId, own);
     if (file !== null)
@@ -200,6 +203,8 @@ export function startChat({ home, boardId, product, hook, ppid = process.ppid })
  * hook's, and is kept.
  */
 export function keepCallChat({ home, boardId, product, chat, ppid = process.ppid }) {
+    if (product.sharedProcess)
+        return;
     const own = productProcess(product, ppid);
     if (own === null || readByProcess(home, boardId, own) !== null)
         return;
@@ -228,7 +233,10 @@ function readChat(value) {
         && typeof owed === 'object' && owed !== null && typeof owed.rules === 'boolean' && typeof owed.team === 'boolean'
         && textOrNull(c.shownThrough) && Array.isArray(c.held) && c.held.every(isText) && textOrNull(c.lastCall);
     // What a file from before these fields lacks reads as none.
-    return ok ? { ...c, introducing: isText(c.introducing) ? c.introducing : null, checkedIn: c.checkedIn === true, agent: readWritten(c.agent), shown: readShown(c.shown), rulesShown: readShown(c.rulesShown) } : null;
+    const pending = c.wake;
+    const wake = Array.isArray(pending?.keys) && pending.keys.every(isText) && typeof pending.claimedAt === 'number' && (pending.state === 'claimed' || pending.state === 'queued' || pending.state === 'unknown')
+        ? { keys: pending.keys, claimedAt: pending.claimedAt, state: pending.state } : null;
+    return ok ? { ...c, wake, introducing: isText(c.introducing) ? c.introducing : null, checkedIn: c.checkedIn === true, agent: readWritten(c.agent), shown: readShown(c.shown), rulesShown: readShown(c.rulesShown) } : null;
 }
 /** A new chat's file: everything owed, nothing shown. */
 export const newChat = (chat, product, now = new Date().toISOString()) => ({

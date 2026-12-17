@@ -1,7 +1,7 @@
 // What align init and join print about an agent's settings when setup could not tell the agent, or
 // did not add the tools itself: the lines that add Align's tools by hand (each product's own lines,
-// and its name, come from its file under products/) and the offer of the hooks. What is said once the
-// work is finished is each product's own (`waitAdvice`). Nothing here holds a key: the join link
+// and its name, come from its file under products/) and the offer of the hooks.
+// Nothing here holds a key: the join link
 // stays in ~/.align.
 import { sep } from 'node:path';
 import { npmrcNote } from './npmrc.js';
@@ -51,8 +51,8 @@ export function agentNote(config, start = thisProgram()) {
         ...(config.agentUnclear ? ['Setup changed nothing here: this shell shows signs of more than one agent product, so it cannot tell which agent you are. Name yours with --agent below.'] : []),
         'If you are an agent and do not have Align’s tools (check_in, check_out), ask your person once, in your own words,',
         'as the last line of a message with no other question in it, and wait for the answer: shall I add Align’s tools to <your agent>, so they are',
-        'there the next time you start it? Say that it changes <your agent>’s settings in every folder they work in. Without them a later chat does',
-        'not check in, so nobody sees it on the board. Do not ask them to start a new chat: in this one, use "align check-in" and "align check-out".',
+        'there the next time you start it? Say that it changes <your agent>’s settings in every folder they work in. Without them a later chat can',
+        'still check in using the CLI. Do not ask them to start a new chat: in this one, use "align check-in" and "align check-out".',
         'If they say yes, run "align tools on --agent claude-code", "--agent codex" or "--agent antigravity", which adds them and says which files it changed, then tell them',
         'the tools will be there next time and there is nothing else to do now. If they say no, leave it.',
         '',

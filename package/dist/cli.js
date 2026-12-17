@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { isId } from './shared/index.js';
-import { adaptersStatus, described, rememberChoice, turn } from './adapters.js';
+import { adaptersStatus, described, rememberChoice, turn, wakeStatus } from './adapters.js';
 import { answer } from './answer.js';
 import { boards } from './boards.js';
 import { ask } from './ask.js';
@@ -22,7 +22,7 @@ import { Problem, readConfig } from './config.js';
 import { isHookEvent } from './hook.js';
 import { readInput, runHook } from './hook-run.js';
 import { PRODUCTS, productNamed, productOf } from './chat.js';
-import { KNOWN, isKnown } from './product.js';
+import { KNOWN, changeState, isKnown } from './product.js';
 import { Refused, Unreachable, WontSend } from './relay.js';
 import { helpOf, shellOptions, toolNamed } from './tool-table.js';
 import { newsNow, waitFor } from './news-wait.js';
@@ -32,6 +32,7 @@ import { feedback, feedbackCommand } from './feedback.js';
 import { CARRY_ON, droppedWords, forgetWaiting, forgetWhatRanOut, init, join, keepWaiting, keyWarning, login, logout, open, pendingLink, waitingHere } from './setup.js';
 import { homeOf } from './context.js';
 import { readBoardFile } from './paths.js';
+import { claudeIdleHook } from './claude-idle.js';
 import { status } from './status.js';
 import { CONFIG_HELP, configSaid } from './app-config.js';
 import { EXPOSED } from './tools.js';
@@ -104,12 +105,17 @@ align hook on|off --agent claude-code|codex|antigravity
                      the same for Align's hooks, which put each chat on the board and tell it what is new
 align hook session-start|after-step|session-end --product claude-code|codex|antigravity
                      what the hooks run: reads what the product hands it on standard input
+align wake           show the automatic wake preference on this computer
+align wake on|off    direct questions can start a model turn in supported open chats and use model quota
+                     off keeps normal check-ins and hooks, and stops future automatic wakes
 align news           what is new on the board for you since your last call
 align wait           when an agent has finished and its chat stays open: waits until something new arrives,
-                     prints it, and ends. Also: --minutes <1 to 720>. It stops when what started it ends
+                     prints it, and ends. --signal prints ALIGN_WAKE for an unread question sent directly to this chat,
+                     leaving it unread for the agent.
+                     Also: --minutes <1 to 720>. It stops when what started it ends
 align mcp            the MCP server, started by an agent
 align --version      which version of align this is`;
-const COMMANDS = ['login', 'logout', 'init', 'join', 'open', 'boards', 'check-in', 'check-out', 'ask', 'answer', 'find', 'rule', 'resource', 'map', 'roles', 'intro', 'feedback', 'config', 'status', 'mcp', 'hook', 'tools', 'wait', 'news', 'update'];
+const COMMANDS = ['login', 'logout', 'init', 'join', 'open', 'boards', 'check-in', 'check-out', 'ask', 'answer', 'find', 'rule', 'resource', 'map', 'roles', 'intro', 'feedback', 'config', 'status', 'mcp', 'hook', 'tools', 'wake', 'wait', 'news', 'update'];
 /** The shell commands made from the tool table, and what each runs. */
 const TOOL_COMMANDS = { 'check-in': checkIn, 'check-out': checkOut, ask, answer, find, rule, resource, map, boards, feedback };
 const isToolCommand = (command) => Object.hasOwn(TOOL_COMMANDS, command);
@@ -256,7 +262,7 @@ function startedBy() {
 async function waitCommandLine(args) {
     let parsed;
     try {
-        parsed = parseArgs({ args, options: { minutes: { type: 'string' } }, strict: true });
+        parsed = parseArgs({ args, options: { minutes: { type: 'string' }, signal: { type: 'boolean' } }, strict: true });
     }
     catch (error) {
         throw new Problem(`${error.message}\n\n${usageOf('wait')}`);
@@ -264,7 +270,7 @@ async function waitCommandLine(args) {
     const minutes = parsed.values.minutes === undefined ? undefined : Number(parsed.values.minutes);
     if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > WAIT_MOST_MINUTES))
         throw new Problem(`--minutes is a whole number from 1 to ${WAIT_MOST_MINUTES}.`);
-    return print(await waitFor({ product: productOf(process.env), cwd: process.cwd() }, { ...(minutes === undefined ? {} : { minutes }), gone: startedBy() }));
+    return print(await waitFor({ product: productOf(process.env), cwd: process.cwd() }, { signal: parsed.values.signal === true, ...(minutes === undefined ? {} : { minutes }), gone: startedBy() }));
 }
 async function readLink(interactive) {
     if (interactive)
@@ -302,6 +308,19 @@ async function main() {
     }
     catch {
         // Where ~/.align cannot be written (inside Codex's sandbox), the next command outside it does this.
+    }
+    if (command === 'wake') {
+        const config = readConfig(process.env, false);
+        if (args.length) {
+            if (args.length !== 1 || !['on', 'off'].includes(args[0]))
+                throw new Problem(usageOf('wake'));
+            changeState(config, state => ({ ...state, wakeOff: args[0] === 'off' }));
+        }
+        console.log(wakeStatus(config));
+        return 0;
+    }
+    if (command === 'hook' && (args[0] === 'listen' || args[0] === 'busy') && args.length === 3 && args[1] === '--product' && args[2] === 'claude-code') {
+        return claudeIdleHook(args[0]);
     }
     if (command === 'hook' && isHookEvent(args[0]))
         return await hookCommandLine(args[0], args.slice(1));

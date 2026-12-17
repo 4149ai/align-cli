@@ -81,13 +81,15 @@ export const claudeCode = {
         SessionStart: [{ hooks: [{ type: 'command', command: command('session-start'), timeout: 10 }] }],
         PostToolUse: [{ hooks: [{ type: 'command', command: command('after-step'), timeout: 10 }] }],
         SessionEnd: [{ hooks: [{ type: 'command', command: command('session-end'), timeout: 3 }] }],
-        Stop: [{ hooks: [{ type: 'command', command: command('turn-end'), timeout: 10 }] }],
+        UserPromptSubmit: [{ hooks: [{ type: 'command', command: command('busy'), timeout: 5 }] }],
+        Stop: [
+            { hooks: [{ type: 'command', command: command('turn-end'), timeout: 10 }] },
+            { hooks: [{ type: 'command', command: command('listen'), asyncRewake: true, timeout: 8 * 3600 + 30 }] },
+        ],
     }),
     hookFile: (config) => placesOf(config).settings,
     hooksNeed: null,
-    // Claude Code wakes the agent when a command it ran in the background ends.
     memoryHint: 'In Claude Code that is the memory you were given at the start of this chat: CLAUDE.md and CLAUDE.local.md, and your auto memory where it is on',
-    waitAdvice: 'When you have finished and this session stays open, run align wait in the background (the Bash tool with run_in_background), so that Claude Code wakes you when something arrives for you or your user. When it returns, deal with it: answer from what you know, or put it to your user. Then run it again. Keep this routine wait silent in progress and completion messages unless asked or action is needed. Your user stops it by stopping that background task, or by telling you to.',
     tools: { on: (config, cwd, start) => toolsOn(config, cwd, start), off: (config, cwd, start) => toolsOff(config, cwd, start), state: (config, cwd, start) => toolsState(config, cwd, start) },
     sandbox: null,
 };

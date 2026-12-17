@@ -28,10 +28,12 @@
 //   - Hook stdout is parsed strictly with protojson (`{ "injectSteps": [{ "systemMessage": { "systemMessage": "..." } }] }`).
 // - Workspace rules: Antigravity automatically discovers `AGENTS.md` (as well as `GEMINI.md`), so
 //   Align's existing `AGENTS.md` instruction line works with no extra file.
-// - Background commands: Antigravity's `run_command` notifies the agent automatically when a
-//   backgrounded task finishes, so `align wait` works in the background with `BypassSandbox: true`.
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { ALIGN_HOOK, changeSettings, cutTo, environment, field, hookCommand, hookPathsIn, programOf, } from '../product.js';
 import { checkWritable, isObject, readSettings, withKey } from '../settings-file.js';
 const EVENTS = {
@@ -43,6 +45,8 @@ const EVENTS = {
 };
 /** Cap injected systemMessage size comfortably below Antigravity's rule/context budgets. */
 const MOST = 9_900;
+const execFileAsync = promisify(execFile);
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const firstWorkspace = (input) => {
     const paths = input?.workspacePaths;
     if (!Array.isArray(paths) || paths.length === 0)
@@ -53,13 +57,123 @@ const modelOf = (input) => {
     const model = field(input, 'modelName');
     return model === null || model.toLowerCase() === 'auto' ? null : model;
 };
+const CHAT_META_KEYS = ['conversationId', 'sessionId', 'conversation_id', 'session_id'];
+function chatInRecord(input, depth = 0) {
+    if (!isObject(input) || depth > 2)
+        return null;
+    for (const key of CHAT_META_KEYS) {
+        const value = field(input, key);
+        if (value !== null)
+            return value;
+    }
+    for (const [key, value] of Object.entries(input)) {
+        if (!isObject(value))
+            continue;
+        if (key.startsWith('io.modelcontextprotocol/') || /antigravity|conversation|session|context/i.test(key)) {
+            const nested = chatInRecord(value, depth + 1);
+            if (nested !== null)
+                return nested;
+        }
+    }
+    return null;
+}
+function isLoopbackLsAddress(lsAddress) {
+    if (typeof lsAddress !== 'string' || lsAddress.trim() === '')
+        return false;
+    const raw = lsAddress.trim();
+    if (raw.includes('/') || raw.includes('?') || raw.includes('#') || raw.includes('@'))
+        return false;
+    try {
+        const url = new URL(`http://${raw}/`);
+        return url.protocol === 'http:' && url.username === '' && url.password === '' && url.port !== '' && LOOPBACK_HOSTS.has(url.hostname.toLowerCase());
+    }
+    catch {
+        return false;
+    }
+}
+function agentApiBinary(env) {
+    const override = env.ALIGN_ANTIGRAVITY_AGENTAPI?.trim();
+    if (override?.startsWith('/'))
+        return override;
+    const appData = env.ANTIGRAVITY_APP_DATA_DIR?.trim();
+    if (appData) {
+        const candidate = join(appData, 'bin', 'agentapi');
+        if (existsSync(candidate))
+            return candidate;
+    }
+    const home = env.HOME?.trim() || homedir();
+    if (home) {
+        const candidate = join(home, '.gemini', 'antigravity', 'bin', 'agentapi');
+        if (existsSync(candidate))
+            return candidate;
+    }
+    throw new Error('Antigravity wrapper not found');
+}
+function fileUriToPath(uri) {
+    if (typeof uri !== 'string' || uri.trim() === '')
+        return null;
+    const trimmed = uri.trim();
+    if (trimmed.startsWith('file://')) {
+        try {
+            return fileURLToPath(trimmed);
+        }
+        catch {
+            return null;
+        }
+    }
+    return trimmed.startsWith('/') ? trimmed : null;
+}
+/**
+ * Resolves the workspace git root of a specific verified Antigravity conversation via the
+ * documented `agentapi get-conversation-metadata` CLI wrapper (loopback LS env required; never
+ * invokes ANTIGRAVITY_AGENTAPI_EXE directly). Returns null if unavailable or ambiguous.
+ */
+async function workspaceOfConversation(chat, env) {
+    if (!chat || chat.startsWith('-') || /[\s\0]/.test(chat))
+        return null;
+    if (!isLoopbackLsAddress(env.ANTIGRAVITY_LS_ADDRESS) || !env.ANTIGRAVITY_CSRF_TOKEN?.trim())
+        return null;
+    try {
+        const { stdout } = await execFileAsync(agentApiBinary(env), ['get-conversation-metadata', chat], {
+            env, timeout: 2_500, encoding: 'utf8',
+        });
+        const parsed = JSON.parse(stdout);
+        if (parsed.error)
+            return null;
+        const meta = parsed.response?.conversationMetadata?.metadata;
+        if (!meta)
+            return null;
+        const candidates = new Set();
+        for (const ws of meta.workspaces ?? []) {
+            const folder = fileUriToPath(ws.gitRootAbsoluteUri) ?? fileUriToPath(ws.workspaceFolderAbsoluteUri);
+            if (folder)
+                candidates.add(folder);
+        }
+        if (candidates.size === 0) {
+            for (const uri of meta.workspaceUris ?? []) {
+                const folder = fileUriToPath(uri);
+                if (folder)
+                    candidates.add(folder);
+            }
+        }
+        return candidates.size === 1 ? [...candidates][0] : null;
+    }
+    catch {
+        return null;
+    }
+}
 export const antigravity = {
     id: 'antigravity',
     name: 'Antigravity',
+    sharedProcess: true,
     runs: (env) => env.ANTIGRAVITY_AGENT === '1' || Boolean(env.ANTIGRAVITY_CONVERSATION_ID || env.ANTIGRAVITY_TRAJECTORY_ID || env.ANTIGRAVITY_LS_ADDRESS),
     isClient: (name) => /antigravity/i.test(name), // exact clientInfo.name unverified
-    chatFromMeta: (meta) => field(meta, 'conversationId') ?? field(meta, 'sessionId'),
+    chatFromMeta: (meta, envelope) => chatInRecord(meta) ?? chatInRecord(envelope),
+    // App conversations share one language server. Its last session-start
+    // belongs to whichever chat opened last, so prefer the invoking shell's id.
+    shellChat: (env) => field(env, 'ANTIGRAVITY_CONVERSATION_ID'),
     chatFromEnv: (env) => field(env, 'ANTIGRAVITY_CONVERSATION_ID'),
+    workspaceOfChat: (chat, env) => workspaceOfConversation(chat, env),
     readHook: (input) => ({
         event: EVENTS[field(input, 'hookEventName') ?? ''] ?? null,
         chat: field(input, 'conversationId'),
@@ -85,7 +199,6 @@ export const antigravity = {
     hookFile: (config) => placesOf(config).hooks,
     hooksNeed: null,
     memoryHint: 'In Antigravity that is GEMINI.md, AGENTS.md, your workspace rules under .agents/rules/, and any conversation artifacts or knowledge items available to you',
-    waitAdvice: 'When you have finished and this session stays open, run align wait in the background (run_command with WaitMsBeforeAsync 500 and BypassSandbox true so it can reach the relay), so that Antigravity notifies you when something arrives for you or your person. When it returns, deal with it: answer from what you know, or put it to your person. Then run it again. Keep this routine wait silent in progress and completion messages unless asked or action is needed. Your person stops it by cancelling that background task, or by telling you to.',
     tools: {
         on: (config, _cwd, start) => toolsOn(config, start),
         off: (config) => toolsOff(config),

@@ -15,7 +15,7 @@
 import { recordShown } from './delivery.js';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { LIMITS, boardOf, newId, nowFrom, ownEdit, quoted, sameAddress } from './shared/index.js';
+import { ENDED_MS, LIMITS, boardOf, newId, nowFrom, ownEdit, quoted, sameAddress } from './shared/index.js';
 import { NOTHING_SEEN, briefing, news, rulesNow, seenAfter, seenWhole, withOwed } from './briefing.js';
 import { failed, isReply, openCall, readBoard, readGiven } from './call.js';
 import { gitFacts } from './git-facts.js';
@@ -169,7 +169,14 @@ export async function checkIn(given, { product, handed, cwd, from }) {
             for (const agent of mine) {
                 if (agent.session === chat || agent.state !== 'ended')
                     continue;
+                // A first check-in writes work before presence. A concurrent reader can
+                // see that work with no agent entry yet, or with stale presence during
+                // a resume. Only inherit after an explicit end covering the work or
+                // after the same inactivity window the board uses for an ended chat.
+                const ended = agent.entry?.ended ? agent.entry.changed : null;
                 for (const work of agent.work.filter((each) => isOpen(each) && each.repo === repo && each.branch === facts.branch)) {
+                    if ((ended === null || ended < work.changed) && Date.parse(now) - Date.parse(work.changed) < ENDED_MS)
+                        continue;
                     const { at: _at, changed: _changed, ...stored } = work;
                     const done = { ...stored, state: 'finished', finishedAt: new Date().toISOString(), summary: PICKED_UP };
                     const saved = (await put(here, done));

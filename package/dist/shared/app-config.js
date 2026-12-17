@@ -16,6 +16,22 @@
 // (`IntroScript`, an `intro` entry of its own), checked by `checkScript` with the same rules.
 import { oneLine } from './text.js';
 import { INTRO_STEPS } from './types.js';
+// Named display slots only. Commands, links, actions and state transitions stay local.
+export const DEFAULT_LINES = {
+    startCreate: "Let’s create your Align board.",
+    startJoin: "Let’s join your team on Align.",
+    retry: "Let’s try again.",
+    waiting: "Waiting for approval. I’ll continue as soon as you approve.",
+    expired: "Your linking code expired.",
+    created: "Your {board} is ready!",
+    joined: "You’ve joined {name}!",
+    ready: "Starting now, I can autonomously coordinate with your team’s agents on the {board} in Align.",
+    approval: "Codex needs your approval for automatic updates.",
+    afterApproval: "Once you approve, I can autonomously coordinate with your team’s agents on the {board} in Align.",
+    manual: "This repo is on the board.",
+    problem: "Align needs attention.",
+    blocked: "{host} needs your approval.",
+};
 /**
  * The welcome page's own lines, for the site (push S12, as the owner approved it on 2026-12-14). `{said}`
  * and `{total}` are counts, `{n}` how many steps the agent asks its person, in words, and `{product}` the
@@ -250,8 +266,29 @@ function checkWording(value, keys) {
     }
     return null;
 }
+// Keep the agent text rules even for display copy. Each line must use exactly
+// the same placeholders as its built-in equivalent, once each.
+export function checkOnboarding(value) {
+    if (!isObject(value) || exactly(value, ['version', 'lines']) !== null || value.version !== 1)
+        return fail('unsupported onboarding copy');
+    const { lines } = value;
+    if (!isObject(lines) || exactly(lines, Object.keys(DEFAULT_LINES)) !== null)
+        return fail('bad onboarding lines');
+    for (const [key, fallback] of Object.entries(DEFAULT_LINES)) {
+        const line = lines[key];
+        if (typeof line !== 'string')
+            return fail('expected onboarding text');
+        const blanks = Array.from(fallback.matchAll(BLANK), m => m[1]);
+        const problem = textProblem(line.replaceAll('’', "'"), { most: 160, blanks });
+        if (problem !== null)
+            return fail(`onboarding ${key} ${problem}`);
+        if (blanks.some(blank => line.split(`{${blank}}`).length !== 2))
+            return fail(`onboarding ${key} has missing or repeated blanks`);
+    }
+    return { ok: true, value: value };
+}
 /**
- * The client's check: `steps` and `sentences`, strictly, and nothing else of the config. A
+ * The client's check: steps, sentences and optional onboarding copy. A
  * section the client does not know is left out of what it returns, unchecked: the client never uses it.
  */
 export function checkSetupConfig(value) {
@@ -269,7 +306,14 @@ export function checkSetupConfig(value) {
         if (problem !== null)
             return fail(`sentences item ${i} ${problem}`);
     }
-    return { ok: true, value: { steps: steps.value, sentences: sentences } };
+    const setup = { steps: steps.value, sentences: sentences };
+    if (value.onboarding !== undefined) {
+        const checked = checkOnboarding(value.onboarding);
+        if (!checked.ok)
+            return checked;
+        setup.onboarding = checked.value;
+    }
+    return { ok: true, value: setup };
 }
 /** The blanks each welcome line may hold. */
 const WELCOME_BLANKS = {
@@ -287,7 +331,7 @@ export function welcomeLinesOf(config) {
 export const answerBytes = (config) => new TextEncoder().encode(JSON.stringify({ revision: APP_CONFIG_LIMITS.revision, pushedAt: '2000-01-01T00:00:00.000Z', config })).length;
 /** The relay's and the push command's check: every section they know, strictly, and no section they do not, in an answer the client reads whole. */
 export function checkAppConfig(value) {
-    const shape = exactly(value, ['steps', 'sentences', 'welcome']);
+    const shape = exactly(value, ['steps', 'sentences', 'welcome'], ['onboarding']);
     if (shape !== null)
         return fail(shape);
     const setup = checkSetupConfig(value);
@@ -378,10 +422,10 @@ export const BUILT_IN_WELCOME = {
     notStartedLine: 'This can take a moment. Updates appear here automatically.',
     notStartedCall: 'Updates from {product} appear here automatically.',
     notStartedCallWindow: 'Updates appear here automatically.',
-    done: 'You’re connected',
+    done: 'Your board is ready',
     allIn: 'Your agent can now check in with the team.',
     continue: 'Open board',
 };
-export const BUILT_IN_APP_CONFIG = { ...BUILT_IN_SETUP, welcome: BUILT_IN_WELCOME };
+export const BUILT_IN_APP_CONFIG = { ...BUILT_IN_SETUP, welcome: BUILT_IN_WELCOME, onboarding: { version: 1, lines: DEFAULT_LINES } };
 /** The built-in script: what an introduction with none of its own on the board reads with. */
 export const BUILT_IN_SCRIPT = scriptOf(BUILT_IN_SETUP, null, 0);

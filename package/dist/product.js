@@ -68,9 +68,10 @@ export function adapterState(config) {
     if (kept === BROKEN || (kept !== MISSING && (typeof kept !== 'object' || kept === null))) {
         throw new Problem(`${path} cannot be read, so Align changed nothing. It says what your person turned off; fix it or remove it.`);
     }
-    const { off, made, empty, codexEnd } = (kept === MISSING ? {} : kept);
+    const { off, made, empty, codexEnd, wakeOff } = (kept === MISSING ? {} : kept);
     const emptyList = Array.isArray(empty) ? empty.filter((each) => typeof each === 'string') : [];
     return {
+        ...(wakeOff === undefined ? {} : { wakeOff: wakeOff !== false }),
         off: isObject(off) ? off : {},
         made: Array.isArray(made) ? made.filter((each) => typeof each === 'string') : [],
         ...(emptyList.length > 0 ? { empty: emptyList } : {}),
@@ -83,7 +84,7 @@ export function changeState(config, change) {
 export const turnedOff = (config, product, part) => adapterState(config).off[product]?.[part] === true;
 /** What marks an entry in an agent's JSON settings as Align's: a tool allowed by name, or the hook's command, whichever copy of align wrote it. */
 export const ALIGN_TOOL = /^mcp__align__/;
-export const ALIGN_HOOK = / (news --hook (session-start|after-step)|hook (session-start|after-step|session-end|turn-end) --product [a-z-]+) 2>\/dev\/null; exit 0$/;
+export const ALIGN_HOOK = / (hook listen --product claude-code|(news --hook (session-start|after-step)|hook (session-start|after-step|session-end|turn-end|busy) --product [a-z-]+) 2>\/dev\/null; exit 0)$/;
 /**
  * The command a hook entry runs. Full paths, since an agent's hooks may not have this shell's PATH.
  * If that node or that copy of align is gone, after an update that moved it or an uninstall, the
@@ -91,7 +92,9 @@ export const ALIGN_HOOK = / (news --hook (session-start|after-step)|hook (sessio
  */
 export function hookCommand(agent, event, { command, args } = thisProgram()) {
     const program = args.slice(0, -1); // without "mcp"
-    return [command, ...program].map(shellWord).join(' ') + ` hook ${event} --product ${agent} 2>/dev/null; exit 0`;
+    const run = [command, ...program].map(shellWord).join(' ') + ` hook ${event} --product ${agent}`;
+    // Only Claude's async Stop listener uses stderr and exit 2 to request a turn.
+    return event === 'listen' ? run : run + ' 2>/dev/null; exit 0';
 }
 /** The full paths a hook entry runs, so that status can tell when they are gone. */
 export function hookPathsIn(command) {

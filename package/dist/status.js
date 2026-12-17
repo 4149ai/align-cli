@@ -2,7 +2,7 @@
 // that a hook that says nothing can be understood (CLIENT-STATE.md, section 7). No log file.
 import { releaseStatus } from './notices.js';
 import { RELAY_KINDS } from './shared/index.js';
-import { hookStateFor } from './adapters.js';
+import { hookStateFor, wakeStatus } from './adapters.js';
 import { productName } from './briefing.js';
 import { hereFor, homeOf, isHere } from './context.js';
 import { chatOf, processStart, productProcess } from './chat.js';
@@ -11,7 +11,7 @@ import { runHook } from './hook-run.js';
 export async function status(config, product, cwd, why) {
     const home = homeOf();
     const here = await hereFor({ home, folder: cwd, product });
-    const lines = [releaseStatus(home)];
+    const lines = [releaseStatus(home), wakeStatus(config)];
     if (!isHere(here)) {
         const said = {
             windows: 'Align does not run on Windows yet.',

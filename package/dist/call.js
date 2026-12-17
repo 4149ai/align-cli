@@ -142,6 +142,16 @@ export async function openCall({ tool, product, handed, cwd, from }) {
     if (!isHere(here))
         return notHereReply(tool, here);
     const { chat, from: source } = chatOf({ home, boardId: here.conn.boardId, product, ...(handed === undefined ? {} : { handed }) });
+    if (source === 'missing') {
+        return {
+            text: [
+                'NOT SAVED',
+                `Align's MCP server could not identify this exact ${product.name} chat: ${product.name} shares one host process across chats and sent no conversation ID in MCP request metadata, so ${tool} did nothing instead of attributing it to another chat.`,
+                'Tell your person that MCP conversation metadata is missing from the host, or use the `align` CLI where the chat environment carries its conversation ID.',
+            ].join('\n'),
+            ok: false,
+        };
+    }
     const chats = chatsOf(home, here.sealer);
     return { here, chat, chats, file: await chats.read(chat), cwd, from, source };
 }
@@ -184,7 +194,7 @@ export async function readBoard(tool, call, options = {}) {
     const now = here.board.now() ?? new Date().toISOString();
     const leftOut = got.leftOut + arrivedLeftOut;
     // After a read that reached the relay, what no longer counts of this account's goes (clean-up.ts).
-    if (asOf === null && options.noWhole !== true)
+    if (asOf === null && !options.observeOnly && options.noWhole !== true)
         await cleanUp(here, got.entries, members, { leftOut });
     return { board: boardOf(got.entries, members, now), entries: got.entries, members, asOf, readAt, leftOut };
 }

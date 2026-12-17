@@ -19,7 +19,6 @@ export const plain = {
     hookFile: () => null,
     hooksNeed: null,
     memoryHint: null,
-    waitAdvice: 'When you have finished and this session stays open: if your agent wakes you when a command you ran in the background ends, run align wait that way. When it returns, deal with it: answer from what you know, or put it to your user. Then run it again. If your agent does not wake you, leave it: every Align call brings what is new.',
     tools: null,
     sandbox: null,
 };
