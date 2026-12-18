@@ -276,6 +276,17 @@ export async function me(account, options) {
 export async function unlink(account, deviceId, options) {
     await call(account, { method: 'DELETE', path: `devices/${encodeURIComponent(deviceId)}` }, options);
 }
+/** Asks a board's owner for access. An answer in a shape this client does not know reads as the neutral `sent`. */
+export async function requestAccess(account, boardId) {
+    const said = (await call(account, { method: 'POST', path: 'requests', body: { boardId } }));
+    if (said?.outcome === 'member')
+        return { outcome: 'member' };
+    if (said?.outcome === 'approved' && Number.isSafeInteger(said.until))
+        return { outcome: 'approved', until: said.until };
+    if (said?.outcome === 'declined' && Number.isSafeInteger(said.retryAt))
+        return { outcome: 'declined', retryAt: said.retryAt };
+    return { outcome: 'sent' };
+}
 /** Makes a board: its id, the hash of its access token and how long it keeps things. The relay never sees the secret. */
 export async function createBoard(account, body, options) {
     await call(account, { method: 'POST', path: 'boards', body }, options);

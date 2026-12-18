@@ -125,6 +125,17 @@ export async function checkIn(given, { product, handed, cwd, from, ready }) {
     // With repo named, every path is that repository's; else a path is where the call says it is.
     const sorted = input.repo !== undefined ? sortPathsIn(input.paths, { repo, root }) : sortPaths(input.paths, { cwd, here: here.at, repo, board: here.conn.boardId, from });
     const leftOut = sorted.leftOut.map(({ path, why }) => ({ path, why: PATH_LEFT_OUT[why] }));
+    // A repository's root names all of it, so it says nothing of where the work is, and is no path a piece of work can hold.
+    for (const [id, paths] of [...sorted.byRepo]) {
+        const named = paths.filter((path) => path !== '' && path !== '!');
+        if (named.length === paths.length)
+            continue;
+        leftOut.push({ path: '.', why: 'is the whole repository: name the files or folders you expect to change' });
+        if (named.length === 0)
+            sorted.byRepo.delete(id);
+        else
+            sorted.byRepo.set(id, named);
+    }
     const me = { member: here.member, session: chat, client: product.id, model: file?.model ?? null };
     if (sorted.byRepo.size === 0) {
         return { text: ['NOT SAVED', 'None of your paths could be used:', ...leftOut.map(({ path, why }) => `  ${path}, which ${why}`), 'Give paths relative to the repository you work in, and check in again.'].join('\n'), ok: false };

@@ -14,10 +14,10 @@ import { failed, readGiven } from './call.js';
 import { isChatId } from './chat.js';
 import { accountFor, homeOf } from './context.js';
 import { Problem, readConfig } from './config.js';
-import { boardsHeld, joinLinkOf } from './home.js';
+import { DEFAULT_RELAY, boardsHeld, joinLinkOf } from './home.js';
 import { labelsOf, whichBoard } from './paths.js';
 import { isKnown, shellWord } from './product.js';
-import { Refused, Unreachable, WontSend, me } from './relay.js';
+import { Refused, Unreachable, WontSend, me, requestAccess } from './relay.js';
 import { sealerFor } from './seal.js';
 import { STILL_WAITING, init, join } from './setup.js';
 import { boardOf } from './sync.js';
@@ -46,6 +46,21 @@ export async function boards(given, { product, cwd, from, handed }) {
         return { text: 'In the shell, --join takes a board\'s id. For an invite link, run the join line the teammate sent, `ALIGN_JOIN=\'<the link>\' align join`, which keeps the link out of the command\'s arguments. Nothing was changed.', ok: false };
     }
     try {
+        if (input.request !== undefined) {
+            if (!isId(input.request) || input.create !== undefined || input.join !== undefined || input.repo !== undefined) {
+                return { ok: false, text: 'Give request only a board ID. Nothing was sent.' };
+            }
+            const account = accountFor(homeOf(), product);
+            if (!account)
+                return { ok: false, text: `This computer is not linked. To request access, sign in at ${DEFAULT_RELAY}/boards?request=${input.request} and confirm. The owner will see your account name and email. Nothing was sent.` };
+            const person = await me(account);
+            if (!person.linked)
+                return { ok: false, text: 'Finish linking this computer first. Nothing was sent.' };
+            if (person.boards.some(b => b.boardId === input.request)) {
+                return { ok: true, text: 'Already a board member. If this computer needs the key, use the private invite link. No request was sent.' };
+            }
+            return await requested(account, input.request);
+        }
         if (input.create === undefined && input.join === undefined)
             return await list(product, cwd, from);
         // Do not create or join a board and only then discover that we cannot
@@ -61,6 +76,29 @@ export async function boards(given, { product, cwd, from, handed }) {
         if (error instanceof Refused || error instanceof Unreachable || error instanceof WontSend)
             return failed('boards', error);
         throw error;
+    }
+}
+/**
+ * What a request came to, in words an agent can act on. `sent` never says whether the board exists:
+ * it is the same for a new request, one already waiting, an unknown board and a full one.
+ */
+async function requested(account, boardId) {
+    const when = (ms) => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+    let said;
+    try {
+        said = await requestAccess(account, boardId);
+    }
+    catch (error) {
+        if (!(error instanceof Refused) || error.code !== 'too-many-requests')
+            throw error;
+        return { ok: false, text: 'This account already has the most board requests waiting for a reply. Nothing was sent. Try again once one is answered, or seven days after it was sent, when it expires.' };
+    }
+    const tail = 'Nothing changed in this repository.';
+    switch (said.outcome) {
+        case 'member': return { ok: true, text: `Already a board member. If this computer needs the key, use the private invite link. No request was sent. ${tail}` };
+        case 'approved': return { ok: true, text: `The owner already approved this request. Your person joins with the private invite the owner shares. The approval expires ${when(said.until)}; it only matters if your person was removed from the board. No new request was sent. ${tail}` };
+        case 'declined': return { ok: false, text: `The owner declined this request. Nothing was sent. Your person may ask again after ${when(said.retryAt)}, or ask the owner directly. ${tail}` };
+        case 'sent': return { ok: true, text: `If board ${boardId} exists and is taking requests, its owner sees your person's account name and email, and any reply shows at ${account.relay}/boards. Asking again sends nothing new. With no reply in seven days, your person may ask again. Joining still needs a private invite. ${tail}` };
     }
 }
 /** create and join, as `align init --new` and `align join` run them, with the words gathered for the reply. */
@@ -118,8 +156,10 @@ async function list(product, cwd, from) {
     });
     const notIn = [...held].filter((board) => !said.boards.some((each) => each.boardId === board));
     const repo = found.on || found.why !== 'no-repository' ? labelsOf(found.on ? found.at.root : cwd).name : null;
-    const where = repo === null ? 'This folder is in no git repository.'
-        : thisOne !== null ? '' : `This repository (${quoted(repo)}) is on none of them. To put it on one: ${how.join}. To start a board of its own: ${how.create}.`;
+    const where = !found.on && found.why === 'board-not-held' && found.board && !said.boards.some(b => b.boardId === found.board)
+        ? `This repository names board ${found.board}. Only if your person asks, request access with ${from === 'shell' ? 'align boards --request ' : 'boards with request '}${found.board}. Its owner sees their account name and email.`
+        : repo === null ? 'This folder is in no git repository.'
+            : thisOne !== null ? '' : `This repository (${quoted(repo)}) is on none of them. To put it on one: ${how.join}. To start a board of its own: ${how.create}.`;
     return {
         text: [
             said.boards.length === 0 ? 'YOUR PERSON\'S BOARDS\nNone yet.' : `YOUR PERSON'S BOARDS (${said.boards.length})`,
