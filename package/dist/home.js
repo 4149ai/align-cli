@@ -57,6 +57,8 @@ export const where = (home) => {
         appConfigLog: at('app-config.log'),
         boards: at('boards'),
         chatRepos: at('chats'),
+        // The copy of a repository each chat's latest step ran in, as its hooks note it (git-facts.ts).
+        copies: at('copies'),
         board,
         join: (boardId) => join(board(boardId), 'join'),
         store: (boardId) => join(board(boardId), 'store'),

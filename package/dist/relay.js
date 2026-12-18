@@ -1,7 +1,7 @@
 // Every call the client makes to the relay, and nothing else calls it.
 // It is given the computer's token and the board's access token, which is made from the join link's
 // secret and opens nothing; never the join link, the secret or the content key. What it sends of a
-// board is ciphertext that seal.ts made. The one readable thing, feedback, is built and sent by
+// board is ciphertext that seal.ts made and its optional display name. Feedback is built and sent by
 // feedback-call.ts, through `feedbackCall` below.
 //
 // The relay counts an account's calls and refuses with `too-many-calls` and a `retryAfter` in seconds.
@@ -16,7 +16,7 @@
 //
 // The client's other network calls are here too, so that this file is the one to read: public npm's
 // latest version, and Antigravity's language server on this computer for the idle wake.
-import { isId, oneLine, versionOf } from './shared/index.js';
+import { isBoardName, isId, oneLine, versionOf } from './shared/index.js';
 import { REGISTRY } from './npmrc.js';
 import { PACKAGE } from './version.js';
 /**
@@ -223,8 +223,8 @@ export async function memberList(conn, options) {
         throw misshapen(conn, 'the member list');
     return list;
 }
-/** Writes one blob: its kind, `v` and the ciphertext seal.ts made, and nothing else. The relay answers with the blob as stored. */
-export const putBlob = (conn, id, blob, options) => call(conn, { method: 'PUT', path: boardPath(conn, `/blobs/${encodeURIComponent(id)}`), body: { kind: blob.kind, v: blob.v, ciphertext: blob.ciphertext } }, options);
+/** Writes one blob with its optional board name metadata. The relay answers with the blob as stored. */
+export const putBlob = (conn, id, blob, options) => call(conn, { method: 'PUT', path: boardPath(conn, `/blobs/${encodeURIComponent(id)}`), body: { kind: blob.kind, v: blob.v, ciphertext: blob.ciphertext, ...(blob.boardName && { boardName: blob.boardName }) } }, options);
 /** Deletes one blob; the relay leaves a marker. */
 export const deleteBlob = async (conn, id, options) => {
     await call(conn, { method: 'DELETE', path: boardPath(conn, `/blobs/${encodeURIComponent(id)}`) }, options);
@@ -261,7 +261,7 @@ export async function startLinking(relay, body, options) {
     return { code: said.code, expiresAt: said.expiresAt };
 }
 const myBoards = (value) => (Array.isArray(value) ? value : []).flatMap((each) => typeof each === 'object' && each !== null && isText(each.boardId) && isText(each.level)
-    ? [{ boardId: each.boardId, level: each.level, members: Number.isSafeInteger(each.members) ? each.members : null, lastActivityAt: isText(each.lastActivityAt) ? each.lastActivityAt : null }]
+    ? [{ boardId: each.boardId, ...(isBoardName(each.boardName) && { boardName: each.boardName }), level: each.level, members: Number.isSafeInteger(each.members) ? each.members : null, lastActivityAt: isText(each.lastActivityAt) ? each.lastActivityAt : null }]
     : []);
 export async function me(account, options) {
     const said = (await call(account, { method: 'GET', path: 'me' }, options));
@@ -276,15 +276,18 @@ export async function me(account, options) {
 export async function unlink(account, deviceId, options) {
     await call(account, { method: 'DELETE', path: `devices/${encodeURIComponent(deviceId)}` }, options);
 }
-/** Asks a board's owner for access. An answer in a shape this client does not know reads as the neutral `sent`. */
+/** Populate name metadata without overwriting a later rename. */
+export async function fillBoardName(conn, name) {
+    if (isBoardName(name))
+        await call(conn, { method: 'POST', path: boardPath(conn, '/name'), body: { name } });
+}
+/** Asks a board's admin for access. Unknown replies read as the neutral `sent`. */
 export async function requestAccess(account, boardId) {
     const said = (await call(account, { method: 'POST', path: 'requests', body: { boardId } }));
     if (said?.outcome === 'member')
         return { outcome: 'member' };
     if (said?.outcome === 'approved' && Number.isSafeInteger(said.until))
         return { outcome: 'approved', until: said.until };
-    if (said?.outcome === 'declined' && Number.isSafeInteger(said.retryAt))
-        return { outcome: 'declined', retryAt: said.retryAt };
     return { outcome: 'sent' };
 }
 /** Only names and IDs the person may choose. No directory or invitation access. */

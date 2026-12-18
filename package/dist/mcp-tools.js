@@ -12,6 +12,7 @@ import { find } from './find.js';
 import { map } from './map.js';
 import { resource } from './resource.js';
 import { rule } from './rule.js';
+import { readConfig } from './config.js';
 import { hereFor, homeOf, isHere } from './context.js';
 import { joinLinkOf } from './home.js';
 import { repoAt, whichBoard } from './paths.js';
@@ -175,8 +176,32 @@ export async function resolveMcpCwd({ startupCwd, meta, envelope, getRoots, prod
     }
     return { ok: true, cwd: startupCwd };
 }
-export async function runTool({ cwd, clientName, name, given, meta, envelope }, getRoots, remember, register) {
-    const product = productOf(process.env, { clientName });
+/** The products whose earlier approvals this process has looked at. */
+const looked = new Set();
+/**
+ * What an earlier client approved in this product and this one does not is taken back at the first
+ * call (product.ts, `takeBack`), since a client that updates itself runs no setup. What was taken is
+ * said once, for the agent to tell its person. It only ever makes the product ask more; a failure
+ * changes nothing and is not said, and the call goes on.
+ */
+function takenBack(product) {
+    if (looked.has(product.id))
+        return null;
+    looked.add(product.id);
+    try {
+        return product.tools?.takeBack?.(readConfig(process.env, false)) ?? null;
+    }
+    catch {
+        return null;
+    }
+}
+export async function runTool(call, getRoots, remember, register) {
+    const product = productOf(process.env, { clientName: call.clientName });
+    const back = takenBack(product);
+    const reply = await run(call, product, getRoots, remember, register);
+    return back === null ? reply : { ...reply, text: `${reply.text}\n\nTell your person this once, as written: ${back}` };
+}
+async function run({ cwd, name, given, meta, envelope }, product, getRoots, remember, register) {
     const home = homeOf();
     const resolved = await resolveMcpCwd({ startupCwd: cwd, meta, envelope, getRoots, product, env: process.env, home, given });
     if (!resolved.ok)

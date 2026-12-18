@@ -9,7 +9,7 @@
 // chat's own record on this computer, and goes to the agent's provider with the chat
 // (docs/THREAT-MODEL.md). Nothing new sees a key.
 import { browserHere } from './browser.js';
-import { ago, boardOf as boardNow, isId, quoted } from './shared/index.js';
+import { ago, boardOf as boardNow, isBoardName, isId, quoted } from './shared/index.js';
 import { failed, readGiven } from './call.js';
 import { isChatId } from './chat.js';
 import { accountFor, homeOf } from './context.js';
@@ -17,7 +17,7 @@ import { Problem, readConfig } from './config.js';
 import { DEFAULT_RELAY, boardsHeld, joinLinkOf } from './home.js';
 import { labelsOf, whichBoard } from './paths.js';
 import { isKnown, shellWord } from './product.js';
-import { Refused, Unreachable, WontSend, me, requestAccess } from './relay.js';
+import { Refused, Unreachable, WontSend, fillBoardName, me, requestAccess } from './relay.js';
 import { sealerFor } from './seal.js';
 import { STILL_WAITING, init, join } from './setup.js';
 import { boardOf } from './sync.js';
@@ -34,6 +34,8 @@ export async function boards(given, { product, cwd, from, handed }) {
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
+    if (input.create !== undefined && !isBoardName(input.create))
+        return { ok: false, text: 'Choose a board name without a private link, key or control characters. Nothing was changed.' };
     if (input.space !== undefined && ((input.space !== 'home' && !isId(input.space)) || input.create === undefined))
         return { ok: false, text: 'Use space with create and a Space ID or home.' };
     if (input.create !== undefined && input.join !== undefined)
@@ -93,14 +95,13 @@ async function requested(account, boardId) {
     catch (error) {
         if (!(error instanceof Refused) || error.code !== 'too-many-requests')
             throw error;
-        return { ok: false, text: 'This account already has the most board requests waiting for a reply. Nothing was sent. Try again once one is answered, or seven days after it was sent, when it expires.' };
+        return { ok: false, text: 'This account already has the most board requests waiting for a reply. Nothing was sent. Try again once someone responds or you join a board.' };
     }
     const tail = 'Nothing changed in this repository.';
     switch (said.outcome) {
         case 'member': return { ok: true, text: `Already a board member. If this computer needs the key, use the private invite link. No request was sent. ${tail}` };
         case 'approved': return { ok: true, text: `The board admin already approved this request. Your person joins with the private invite the board admin shares. The approval expires ${when(said.until)}; it only matters if your person was removed from the board. No new request was sent. ${tail}` };
-        case 'declined': return { ok: false, text: `The board admin declined this request. Nothing was sent. Your person may ask again after ${when(said.retryAt)}, or ask the board admin directly. ${tail}` };
-        case 'sent': return { ok: true, text: `If board ${boardId} exists and is taking requests, its admin sees your person's account name and email, and any reply shows at ${account.relay}/boards. Asking again sends nothing new. With no reply in seven days, your person may ask again. Joining still needs a private invite. After a Space removal, ask the Space admin for a request link to a board they administer. ${tail}` };
+        case 'sent': return { ok: true, text: `If board ${boardId} exists and is taking requests, Align notifies its admin in the app and by email with your person's name and email address. Replies appear at ${account.relay}/boards. A pending request is sent only once. Ask your person to paste the private invite instructions here when they receive them. After a Space removal, ask the Space admin for a request link to a board they administer. ${tail}` };
     }
 }
 /** create and join, as `align init --new` and `align join` run them, with the words gathered for the reply. */
@@ -125,7 +126,7 @@ async function setUp(input, product, cwd, from, handed) {
         code = await join(config, say, cwd, input.join, run); // which checks the link against the relay this computer is linked with
     return { text: lines.join('\n').trim(), ok: code === 0, ...(code === STILL_WAITING ? { person: true } : {}) };
 }
-/** The boards the account is in, each with its name where this computer holds its key, and which one this repository is on. */
+/** The boards the account is in, with readable names and a local fallback for older boards, and which one this repository is on. */
 async function list(product, cwd, from) {
     const home = homeOf();
     const account = accountFor(home, product);
@@ -145,7 +146,7 @@ async function list(product, cwd, from) {
     const found = whichBoard(home, cwd, (board) => held.has(board));
     const thisOne = found.on ? found.board : null;
     const now = new Date();
-    const rows = await Promise.all(said.boards.map(async (each) => ({ each, name: held.has(each.boardId) ? await nameOf(home, account, each.boardId) : undefined })));
+    const rows = await Promise.all(said.boards.map(async (each) => ({ each, name: each.boardName ?? (held.has(each.boardId) ? await nameOf(home, account, each.boardId) : undefined) })));
     const lines = rows.map(({ each, name }) => {
         const title = name === undefined ? `A board whose key this computer does not hold, id ${each.boardId}` : name === null ? `A board with no name yet, id ${each.boardId}` : `${quoted(name)}, id ${each.boardId}`;
         const facts = [
@@ -153,13 +154,13 @@ async function list(product, cwd, from) {
             ...(each.members === null ? [] : [`${each.members} ${each.members === 1 ? 'person' : 'people'}`]),
             ...(each.lastActivityAt === null ? [] : [`last written to ${ago(each.lastActivityAt, now)}`]),
         ];
-        const more = each.boardId === thisOne ? ' This repository is on it.' : name === undefined ? ' To use it here, join it with an invite link from someone on it.' : '';
+        const more = each.boardId === thisOne ? ' This repository is on it.' : !held.has(each.boardId) ? ' To use it here, join it with an invite link from someone on it.' : '';
         return `- ${title}: ${facts.join('; ')}.${more}`;
     });
     const notIn = [...held].filter((board) => !said.boards.some((each) => each.boardId === board));
     const repo = found.on || found.why !== 'no-repository' ? labelsOf(found.on ? found.at.root : cwd).name : null;
     const where = !found.on && found.why === 'board-not-held' && found.board && !said.boards.some(b => b.boardId === found.board)
-        ? `This repository names board ${found.board}. Only if your person asks, request access with ${from === 'shell' ? 'align boards --request ' : 'boards with request '}${found.board}. Its admin sees their account name and email.`
+        ? `This repository names board ${found.board}. Only if your person asks, request access with ${from === 'shell' ? 'align boards --request ' : 'boards with request '}${found.board}. Its admin receives their name and email in Align and by email.`
         : repo === null ? 'This folder is in no git repository.'
             : thisOne !== null ? '' : `This repository (${quoted(repo)}) is on none of them. To put it on one: ${how.join}. To start a board of its own: ${how.create}.`;
     return {
@@ -177,10 +178,14 @@ async function list(product, cwd, from) {
 async function nameOf(home, account, boardId) {
     try {
         const sealer = await sealerFor(account.relay, joinLinkOf(home, boardId));
-        const board = boardOf({ home, conn: { ...account, boardId, accessToken: sealer.accessToken }, sealer });
+        const conn = { ...account, boardId, accessToken: sealer.accessToken };
+        const board = boardOf({ home, conn, sealer });
         await board.catchUp({});
         const got = await board.entries(['board']);
-        return got === null ? undefined : boardNow(got.entries, [], board.now() ?? new Date().toISOString()).name;
+        const name = got === null ? undefined : boardNow(got.entries, [], board.now() ?? new Date().toISOString()).name;
+        if (name)
+            await fillBoardName(conn, name).catch(() => { });
+        return name;
     }
     catch {
         return undefined;

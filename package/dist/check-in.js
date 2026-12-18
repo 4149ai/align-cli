@@ -18,8 +18,9 @@ import { basename, join } from 'node:path';
 import { ENDED_MS, LIMITS, boardOf, newId, nowFrom, ownEdit, quoted, sameAddress } from './shared/index.js';
 import { NOTHING_SEEN, briefing, news, rulesNow, seenAfter, seenWhole, withOwed } from './briefing.js';
 import { failed, isReply, openCall, readBoard, readGiven } from './call.js';
-import { gitFacts } from './git-facts.js';
-import { BOARD_FILE, copiedHere, findRepository, git, isMerged, labelsOf, mainBranch, movedTo, PATH_LEFT_OUT, readBoardFile, readRepos, remoteOf, sortPaths, sortPathsIn } from './paths.js';
+import { copiesOf, copyFor, gitFacts, placeCopy } from './git-facts.js';
+import { BOARD_FILE, copiedHere, findRepository, git, isMerged, labelsOf, mainBranch, movedTo, PATH_LEFT_OUT, readBoardFile, readRepos, remoteOf, repoAt, sortPaths, sortPathsIn } from './paths.js';
+import { joinLinkOf } from './home.js';
 import { firstTime, forgetSaid, newerLine } from './notices.js';
 import { toolNamed } from './tool-table.js';
 import { authorFor, keepOnBoard } from './on-board.js';
@@ -122,8 +123,14 @@ export async function checkIn(given, { product, handed, cwd, from, ready }) {
     if (typeof repository === 'string')
         return { text: `NOT SAVED\n${repository}`, ok: false };
     const { id: repo, root } = repository;
-    // With repo named, every path is that repository's; else a path is where the call says it is.
-    const sorted = input.repo !== undefined ? sortPathsIn(input.paths, { repo, root }) : sortPaths(input.paths, { cwd, here: here.at, repo, board: here.conn.boardId, from });
+    // The copy of the repository the agent works in, whose branch and commit the work carries.
+    const held = board.agents.find((agent) => agent.member === here.member && agent.session === chat)?.work.find((each) => each.id === file?.work[repo] && isOpen(each));
+    const copy = root === null ? null : copyIn(call, repo, root, input.paths, held?.id);
+    if (typeof copy === 'string')
+        return { text: `NOT SAVED\n${copy}`, ok: false };
+    // With repo named, every path is that repository's; else a path is where the call says it is, from that copy.
+    const sorted = input.repo !== undefined ? sortPathsIn(input.paths, { repo, root: copy?.root ?? null })
+        : sortPaths(input.paths, { cwd, here: { ...here.at, root: copy?.root ?? here.at.root }, repo, board: here.conn.boardId, from });
     const leftOut = sorted.leftOut.map(({ path, why }) => ({ path, why: PATH_LEFT_OUT[why] }));
     // A repository's root names all of it, so it says nothing of where the work is, and is no path a piece of work can hold.
     for (const [id, paths] of [...sorted.byRepo]) {
@@ -141,7 +148,7 @@ export async function checkIn(given, { product, handed, cwd, from, ready }) {
         return { text: ['NOT SAVED', 'None of your paths could be used:', ...leftOut.map(({ path, why }) => `  ${path}, which ${why}`), 'Give paths relative to the repository you work in, and check in again.'].join('\n'), ok: false };
     }
     if (got.asOf !== null) {
-        const { text } = briefing({ board, me, work: null, repo, git: root === null ? {} : gitFacts(root), moved: [], pickedUp: [], leftOut, team: false, seen: file ?? NOTHING_SEEN, whole: file === null || file.owed.rules, rulesShown: file?.rulesShown ?? [], asOf: got.asOf });
+        const { text } = briefing({ board, me, work: null, repo, git: copy === null ? {} : gitFacts(copy.root), moved: [], pickedUp: [], leftOut, team: false, seen: file ?? NOTHING_SEEN, whole: file === null || file.owed.rules, rulesShown: file?.rulesShown ?? [], asOf: got.asOf });
         return { text: `YOUR CHECK-IN WAS NOT SAVED: Align could not be reached. Call check_in again later.\n\n${text}`, ok: false };
     }
     // The introduction may describe work from a previous session. It must never
@@ -156,8 +163,8 @@ export async function checkIn(given, { product, handed, cwd, from, ready }) {
     // The same call again: by a keyed hash of what it was given and where, never by the words on disk.
     const callKey = await here.sealer.callKey(JSON.stringify(['check_in', input, cwd, from]));
     const repeated = file?.lastCall === callKey || file?.lastCall === `${callKey} again`;
-    // Git's facts from the repository's folder, and none where this computer does not know it.
-    const facts = root === null ? {} : gitFacts(root);
+    // Git's facts from the copy the agent works in, and none where this computer does not know the repository.
+    const facts = copy === null ? {} : gitFacts(copy.root);
     const now = board.now;
     const works = new Map();
     const written = [];
@@ -240,6 +247,10 @@ export async function checkIn(given, { product, handed, cwd, from, ready }) {
     catch (error) {
         return failed('check_in', error);
     }
+    // The copy this work was checked in from, for its later calls; and, placed by its paths or its shell's folder, the chat's (git-facts.ts).
+    const workId = works.get(repo);
+    if (copy !== null)
+        placeCopy(here.home, product.id, chat, copy, workId === undefined ? {} : { [workId]: copy.root }, Object.values({ ...file?.work, ...Object.fromEntries(works) }));
     const after_ = boardOf(withWritten(got.entries, written), members, now);
     // Introducing itself, the chat's first check-in says the step now, from its intent cut to the blank;
     // the work keeps the intent whole.
@@ -272,7 +283,7 @@ export async function checkIn(given, { product, handed, cwd, from, ready }) {
         };
     }
     const told = briefing({
-        board: after_, me, work, repo, git: facts, moved: root === null ? [] : movedPlaces(after_, repo, root), pickedUp, leftOut,
+        board: after_, me, work, repo, git: facts, moved: copy === null ? [] : movedPlaces(after_, repo, copy.root), pickedUp, leftOut,
         team: file === null || file.owed.team, seen, whole: file === null || file.owed.rules, rulesShown: file?.rulesShown ?? [], asOf: null,
     });
     await chats.change(chat, product.id, (was) => ({
@@ -287,10 +298,68 @@ export async function checkIn(given, { product, handed, cwd, from, ready }) {
         ...(after === null ? {} : { after }),
         lastCall: !changed && repeated ? `${callKey} again` : callKey,
     }));
-    const once = fileNotes(call, after_, root);
+    const once = [...fileNotes(call, after_, root), ...(copy === null ? [] : [...copyBoardNote(call, after_, copy, root), ...copyNote(copy, facts)])];
     const newer = await newerLine(call);
     await recordShown(here, chat, after_, told.emitted);
     return { text: withOwed(after_, me, [...once, told.text, ...(introduced === '' ? [] : [introduced]), ...(newer === null ? [] : [newer])].join('\n\n')), ok: true };
+}
+/**
+ * The copy of the repository a check-in is about (git-facts.ts), or what is unclear about it: paths in
+ * two copies, or a copy whose own `.align-board` puts it on another board, or another repository of
+ * this one, than the folder the call started in. Nothing is saved until that is settled.
+ */
+function copyIn(call, repo, root, paths, work) {
+    const { here } = call;
+    const at = root === here.at.root ? here.at : repoAt(root);
+    if (at === null)
+        return { root, by: 'start' };
+    const copy = copyFor({ home: here.home, product: here.product.id, chat: call.chat, from: call.from, at, paths, work });
+    if ('unclear' in copy) {
+        return [`Your paths are in ${copy.unclear.length} copies of this repository on this computer: ${copy.unclear.join(', ')}. A check-in is about one copy, whose branch the work carries.`,
+            'Check in with paths in the copy you work in only.'].join('\n');
+    }
+    if (copy.root === root)
+        return copy;
+    // The copy's own file, before anything this computer noted for the repository's git folder.
+    const named = boardNamedIn(copy.root);
+    const held = named !== null && named.board !== here.conn.boardId && joinLinkOf(here.home, named.board) !== null;
+    if (held || (named?.board === here.conn.boardId && named.repo !== null && named.repo !== repo)) {
+        return [`You work in ${copy.root}, whose ${BOARD_FILE} names ${held ? `another board, ${named.board},` : `another repository of the board, ${named.repo},`} than ${root}, where this call started, so Align cannot tell where this work belongs.`,
+            `Tell your person which it is. Until then, run "align check-in" from ${copy.root} for work there.`].join('\n');
+    }
+    return copy;
+}
+/** A copy other than the starting folder whose own file names a board this computer has not joined: said on every check-in there. */
+function copyBoardNote(call, board, copy, root) {
+    const named = copy.root === root ? null : boardNamedIn(copy.root);
+    if (named === null || named.board === call.here.conn.boardId)
+        return [];
+    return [otherBoardWords(named.board, board.name === null ? `the board ${call.here.conn.boardId}` : `the board ${quoted(board.name)}`, copy.root)];
+}
+const boardNamedIn = (root) => {
+    const file = readBoardFile(root);
+    return file !== null && 'board' in file ? file : null;
+};
+/**
+ * A board a repository's file names that this computer has not joined, where this computer holds
+ * another for the repository: the file may be from an older branch or from before a board was started
+ * again, so the work is saved to the board held, and said. `where`: the file's folder, when it is
+ * another copy than the one the call started in.
+ */
+function otherBoardWords(named, name, where) {
+    return ['ALIGN: THIS REPOSITORY\'S FILE NAMES ANOTHER BOARD', `${where === null ? 'Its' : `The one in ${where}, where you work,`} ${BOARD_FILE} names the board ${named}, which this computer has not joined, so Align used ${name}, which this computer holds for this repository.`,
+        'The file may be old: from an older branch, or from before a board was started again. Tell your person once, in one line. If the team moved to the board the file names, they get its join line from someone on it.'].join('\n');
+}
+/**
+ * Where the repository has several copies on this computer, which folder the branch was read from, in
+ * one line on every check-in, however the chat was placed: placing is often a good guess and never
+ * proof, and the agent can correct it with full paths.
+ */
+function copyNote(copy, facts) {
+    const copies = copiesOf(copy.root);
+    if (copies < 2)
+        return [];
+    return [`ALIGN: COPY: ${facts.branch === undefined ? 'no branch is checked out' : `branch ${facts.branch}`} in ${copy.root}, one of ${copies} copies of this repository here. If you work in another, check in with full paths in it.`];
 }
 /**
  * What a repository's `.align-board` needs from a person, said once for
@@ -313,8 +382,7 @@ function fileNotes(call, board, root) {
         const file = readBoardFile(here.at.root);
         const named = file !== null && 'board' in file ? file.board : null;
         if (firstTime(here.home, `board-not-held:${at}:${named}`)) {
-            said.push(['ALIGN: THIS REPOSITORY\'S FILE NAMES ANOTHER BOARD', `Its ${BOARD_FILE} names the board ${named}, which this computer has not joined, so Align used ${name}, which this computer holds for this repository.`,
-                'The file may be old: from an older branch, or from before a board was started again. Tell your person once, in one line. If the team moved to the board the file names, they get its join line from someone on it.'].join('\n'));
+            said.push(otherBoardWords(named, name, null));
         }
     }
     else if ((here.note === 'file-missing' && !beforeTheFile(here.at.root)) || here.note === 'file-malformed') {

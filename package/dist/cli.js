@@ -111,7 +111,7 @@ align hook on|off --agent claude-code|codex|antigravity
 align hook session-start|after-step|session-end --product claude-code|codex|antigravity
                      what the hooks run: reads what the product hands it on standard input
 align wake           show the automatic wake preference on this computer
-align wake on|off    direct questions can start a model turn in supported open chats and use model quota
+align wake on|off    direct questions, and answers to a chat's own, can start a model turn in supported open chats and use model quota
                      off keeps normal check-ins and hooks, and stops future automatic wakes
 align news           what is new on the board for you since your last call
 align wait           when an agent has finished and its chat stays open: waits until something new arrives,
@@ -165,7 +165,9 @@ function toolOptions(command, args) {
         ]));
     }
     catch (error) {
-        throw new Problem(`${error.message}\n\n${usageOf(command)}`);
+        // An option this tool had before is refused with where it is now, as the tool itself does (tool-table.ts, `was`).
+        const moved = Object.entries(tool.was ?? {}).find(([name]) => args.some((arg) => arg === `--${name.replaceAll('_', '-')}` || arg.startsWith(`--${name.replaceAll('_', '-')}=`)));
+        throw new Problem(`${moved === undefined ? error.message : `${tool.name} takes no ${moved[0]}: ${moved[1]}`}\n\n${usageOf(command)}`);
     }
 }
 /** Prints a reply. 3 means that a person must do something first. */
@@ -489,7 +491,7 @@ async function setUp(config, say, left, againLine) {
 }
 /**
  * align intro <step> with the step's work: the same call as the command that does it (map, roles,
- * check-in, rule), so that every step of setup is under one prefix, align intro, which the agent's
+ * check-in; never rule, which the person is asked about), so that every step of setup is under one prefix, align intro, which the agent's
  * program can be told once not to ask about again. Null for a step said with no work.
  */
 function introWork(args, cwd) {
@@ -521,7 +523,11 @@ function introWork(args, cwd) {
                 return Promise.resolve(print({ text: `NOT SAID\nNothing was checked in. ${not}\nalign intro now --intent "<what you two have been working on lately>" --paths <its paths>; or, where nothing tells you, align intro now.`, ok: false }));
             return checkIn({ ...options, state: 'recent' }, { product, cwd, from: 'shell' }).then(print);
         }
-        case 'rules': return rest[0] === '--import' ? null : tool('rule', ['text', 'from']);
+        case 'rules':
+            // align intro runs without asking on Codex (its rule), and a rule is saved only when the person is asked (2026-12-17).
+            if (rest.length > 0 && rest[0] !== '--import')
+                throw new Problem(`align intro rules takes nothing, to keep the board's rules, or --import. A rule in your person's words is saved with align rule --text "<the rule>", after they say yes.\n\n${INTRO_HELP}`);
+            return null;
         case 'roles': {
             only(['from-person']);
             const words = rest.filter((each) => each !== '--from-person');

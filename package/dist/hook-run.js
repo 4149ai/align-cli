@@ -20,7 +20,10 @@
 //   the turn going once with one fixed line that carries nothing of the board (the owner, 2026-12-17:
 //   "the fixed turn-end line"): the agent reads it with its own call, which records it Delivered. That
 //   call is find, which opens no work, so a chat that had checked out does not show at work again.
-//   Never twice in a turn, never again for the same items, never for other agents' work. It asks the
+//   Never twice in a turn, never again for what a turn end or a wake already put to the chat (the
+//   chat file's `prompted`, which the wake reads too), never for other agents' work. It marks the turn
+//   ended before anything else, then still going if it keeps it going; a step marks it going, and the
+//   wake waits for the end or for the mark to lapse (wake.ts). It asks the
 //   relay when the store is 15 seconds old, once. A turn ending still says nothing about whether a
 //   person needs to act.
 //
@@ -31,8 +34,9 @@ import { RELAY_KINDS, boardOf } from './shared/index.js';
 import { askedFor, news, owedLine, pendingIds, seenAfter, seenWhole, startWords, withOwed } from './briefing.js';
 import { afterRefusal, hereFor, homeOf, isHere } from './context.js';
 import { chatsOf, pruneBoard, rememberChatRepo, startChat } from './chat.js';
+import { noteCopy } from './git-facts.js';
 import { keepOnBoard } from './on-board.js';
-import { keepListening } from './wake.js';
+import { STEP_MARK_MS, keepListening, keepPrompted, promptKeys, putKeys, wakeLeased } from './wake.js';
 /** How old the store may be before a hook asks the relay again. */
 export const HOOK_FRESH_MS = 60_000;
 /**
@@ -87,6 +91,9 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
         const bound = input.cwd !== null && event !== 'session-end' && isHere(here);
         rememberChatRepo(home, product, input.chat, bound ? here : null);
     }
+    // The copy of the repository this step ran in, for the chat's check-ins (git-facts.ts).
+    if (!preview && input.cwd !== null && event !== 'session-end' && isHere(here))
+        noteCopy(home, product.id, input.chat, here.at, input.subagent);
     if (!isHere(here)) {
         say(`Nothing to do in ${folder}: ${here.why === 'board-not-held' ? 'its .align-board names a board this computer has not joined' : here.why === 'no-board' ? 'its repository is on no board on this computer' : here.why === 'no-repository' ? 'it is in no git repository' : here.why === 'not-linked' ? 'this computer is not linked' : here.why}.`);
         return { steps, output: '' };
@@ -135,6 +142,10 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
         return { steps, output: '' };
     }
     if (event === 'turn-end') {
+        // First, before anything that can fail or run out of the hook's time: the turn has ended, so the
+        // wake may reach the chat. A hook stopped after this still leaves the chat wakeable.
+        if (!preview)
+            await chats.change(chat, product.id, (was) => ({ ...was, turn: { state: 'ended', at: Date.now() } }), { deadline });
         const written = await keepOnBoard(here, chat, { deadline });
         say(written === null ? 'Still here was written less than five minutes ago, so nothing was written.' : 'Wrote still here.');
         // The chat goes idle now: from here only the wake can reach it.
@@ -156,16 +167,30 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
             return { steps, output: '' };
         const me = { member: here.member, session: chat, client: product.id, model: file.model };
         const told = news(board, me, openWork(board, here, file, chat), file, readAt, [], 'mine');
-        const before = new Set(file.turnEnd ?? []);
-        const fresh = told.emitted.some((id) => !before.has(id));
+        // What a wake or an earlier turn end already put to this chat is not put to it again (wake.ts).
+        // Decided under the chat's lock, against the file as it is then: the turn was marked ended at the
+        // start of this hook, so a wake may have started meanwhile, and whichever of the two comes second
+        // sees what the first did. A wake still being handed to its host counts as put.
+        const keys = promptKeys(board, told.emitted);
+        const put = putKeys(board, here.member, chat, told.emitted);
+        const decide = (was) => !wakeLeased(was) && keys.some((key) => !(was.prompted ?? []).includes(key));
+        let fresh = decide(file);
+        if (!preview) {
+            // Nothing is marked shown: the agent's own call shows it, and records it Delivered. What was put
+            // to the chat gains this turn end's keys and loses only what `keepPrompted` lets go.
+            await chats.change(chat, product.id, (was) => {
+                fresh = decide(was);
+                return {
+                    ...was,
+                    prompted: [...new Set([...(was.prompted ?? []).filter(keepPrompted(board, here.member, was)), ...(fresh ? put : [])])],
+                    ...(fresh ? { turn: { state: 'working', at: Date.now() }, heardAt: new Date().toISOString() } : {}),
+                };
+            }, { deadline });
+        }
         say(told.emitted.length === 0 ? 'Nothing new for this chat or its person, so the turn ends.'
             : fresh ? 'Something is new for this chat or its person: the turn goes on once, told only to look.'
-                : 'What is new already kept a turn going, so the turn ends.');
-        const output = fresh ? product.hookOutput('turn-end', TURN_END_LINE) : '';
-        // Nothing is marked shown: the agent's own call shows it, and records it Delivered.
-        if (output && !preview)
-            await chats.change(chat, product.id, (was) => ({ ...was, turnEnd: told.emitted, heardAt: new Date().toISOString() }), { deadline });
-        return { steps, output };
+                : 'What is new was already put to this chat, by a turn end or a wake, so the turn ends.');
+        return { steps, output: fresh ? product.hookOutput('turn-end', TURN_END_LINE) : '' };
     }
     if (event === 'session-end') {
         const written = await keepOnBoard(here, chat, { ended: true, membersHeld: true, deadline });
@@ -180,7 +205,11 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
     const written = await keepOnBoard(here, chat, { deadline });
     say(written === null ? 'Still here was written less than five minutes ago, so nothing was written.' : 'Wrote still here.');
     await listen(here, chat, { deadline, preview }, say);
-    const file = await chats.read(chat);
+    // A step means the chat's turn is going: the wake leaves it alone until its turn ends. The mark is
+    // renewed at most every `STEP_MARK_MS`, and lapses after `TURN_STALE_MS` with no step (wake.ts).
+    const was = await chats.read(chat);
+    const renew = was !== null && (was.turn?.state !== 'working' || Date.now() - was.turn.at >= STEP_MARK_MS);
+    const file = !preview && renew ? await chats.change(chat, product.id, (each) => ({ ...each, turn: { state: 'working', at: Date.now() } }), { deadline }) : was;
     if (file === null || file.shownThrough === null) {
         say('This chat has not been shown the board yet, so there is no news for it.');
         return { steps, output: '' };

@@ -37,7 +37,7 @@ export async function idleListenerHook(product, mode) {
         // Only the most recent turn end may wake this chat. The person's next prompt
         // cancels a pending listener, even when the new turn takes a long time.
         const token = mode === 'listen' ? randomUUID() : null;
-        await chats.change(chat, product.id, file => ({ ...file, idleListener: token }));
+        await chats.change(chat, product.id, file => ({ ...file, idleListener: token, ...(token ? {} : { turn: { state: 'working', at: Date.now() } }) }));
         if (!token)
             return 0;
         const client = liveClient(ownVersion());

@@ -56,7 +56,7 @@ export function described(config, product, part, change) {
     const trust = need === '' ? '' : ` ${need}`;
     const all = APPROVED.length;
     const count = change.allowed ?? all;
-    const boards = ` Before boards, which makes or joins a board, ${productNamed(product).name} asks your person.`;
+    const boards = ` Before boards, which makes or joins a board, and rule, which saves a person's word for the whole board, ${productNamed(product).name} asks your person.`;
     const said = part === 'tools' && (change.done === 'added' || change.done === 'replaced') ? productNamed(product).toolsAllowed(count, all) : null;
     const allowed = said === null ? '' : ` ${said}${boards}`;
     const note = change.reason ? ` ${change.reason[0].toUpperCase()}${change.reason.slice(1)}.` : '';

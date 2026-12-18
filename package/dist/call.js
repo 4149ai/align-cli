@@ -14,8 +14,11 @@ import { notHereReply, refusedReply } from './replies.js';
 export function readGiven(tool, given) {
     const out = {};
     for (const name of Object.keys(given)) {
-        if (given[name] !== undefined && !tool.params.some((param) => param.name === name))
-            return { ok: false, error: `${tool.name} takes no ${name}.` };
+        if (given[name] === undefined || tool.params.some((param) => param.name === name))
+            continue;
+        // A name this tool had before is refused with where it is now, never taken (tool-table.ts, `was`).
+        const now = tool.was?.[name];
+        return { ok: false, error: now === undefined ? `${tool.name} takes no ${name}.` : `${tool.name} takes no ${name}: ${now}` };
     }
     for (const param of tool.params) {
         const value = given[param.name];

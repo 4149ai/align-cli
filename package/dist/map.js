@@ -13,7 +13,7 @@
 // it leaves as folders it used to have (`was`), so earlier work there still reads in it.
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { LIMITS, newId, oneLine, quoted, some } from './shared/index.js';
+import { LIMITS, isBoardName, newId, oneLine, quoted, some } from './shared/index.js';
 import { failed, isReply, openCall, readBoard, readGiven, withNews } from './call.js';
 import { repositoryOf } from './check-in.js';
 import { authorFor } from './on-board.js';
@@ -106,6 +106,10 @@ function planOf(call, got, input, author, { cwd, from }) {
     for (const [t, given, now, what] of [['board-name', input.name, board.name, 'name'], ['board-about', input.about, board.about, 'about line']]) {
         if (given === undefined)
             continue;
+        if (t === 'board-name' && !isBoardName(given)) {
+            plan.problems.push('Choose a board name without a private link, key or control characters.');
+            continue;
+        }
         if (now !== null && sameWords(now, given)) {
             plan.said.push(`The board's ${what} is that already.`);
             continue;

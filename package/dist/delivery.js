@@ -36,7 +36,7 @@ export function noticesFor(board, me) {
 }
 export function noticeSaid(board, me, notice) {
     return 'Notice from ' + who(board, me, notice.author) + ', id ' + notice.id + '\n' + body(notice.body, notice.references, notice.details) +
-        '\n    Acknowledge receipt with ask, acknowledge ' + notice.id + '. No answer or agreement implied.';
+        '\n    Acknowledge receipt with answer, acknowledge ' + notice.id + '. No answer or agreement implied.';
 }
 function incoming(board, here, chat) {
     const me = { member: here.member, session: chat };

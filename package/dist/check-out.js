@@ -9,7 +9,7 @@ import { LIMITS, boardOf, checkoutChoices, cutTo, isId, lineOfChat, oneLine, quo
 import { handoffReview, NOTHING_SEEN, news, seenAfter, withOwed } from './briefing.js';
 import { failed, isReply, openCall, readBoard, readGiven, meOf } from './call.js';
 import { weeklyLine } from './feedback-call.js';
-import { gitFacts } from './git-facts.js';
+import { copyFor, gitFacts } from './git-facts.js';
 import { readRepos } from './paths.js';
 import { toolNamed } from './tool-table.js';
 import { authorFor, keepOnBoard } from './on-board.js';
@@ -98,10 +98,13 @@ export async function checkOut(given, { product, handed, cwd, from, ready }) {
             written.push(agentEntry);
         const finishedAt = new Date().toISOString();
         for (const work of [...open.filter(other => other !== onHere), onHere]) {
-            const root = work.repo === here.repo ? here.at.root : Object.values(roots).find((each) => each.repo === work.repo)?.root;
+            // This repository's facts from the copy the work was checked in from (git-facts.ts); with no paths, never unclear.
+            const copy = work.repo === here.repo ? copyFor({ home: here.home, product: here.product.id, chat, from: call.from, at: here.at, paths: [], work: work.id }) : null;
+            const root = copy !== null ? ('root' in copy ? copy.root : here.at.root) : Object.values(roots).find((each) => each.repo === work.repo)?.root;
             const facts = root === undefined ? {} : gitFacts(root);
             // The last commit, so that any later chat of this person can find it merged: as at ready, else the branch's head when it is ahead of the main branch.
-            const readySha = work.readySha ?? (facts.head !== undefined && facts.onMain === false && (facts.ahead ?? 0) > 0 ? facts.head : undefined);
+            // Only from the branch the work recorded: a head read in another copy, or after a switch, is not this work's.
+            const readySha = work.readySha ?? (facts.head !== undefined && facts.branch === work.branch && facts.onMain === false && (facts.ahead ?? 0) > 0 ? facts.head : undefined);
             const prUrl = input.pr_url ?? work.prUrl;
             const { at: _at, changed: _changed, ...stored } = work;
             const done = {

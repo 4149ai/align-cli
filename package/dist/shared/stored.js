@@ -1,9 +1,9 @@
 // What the relay stores of a board, checked before it is stored: the board's
 // document, a blob, and what a client sends to write one. Only the relay calls these.
-import { checkObject, count, matching, nullOr, oneOf, required, text } from './check.js';
+import { checkObject, count, matching, nullOr, oneOf, optional, required, text } from './check.js';
 import { isBytes32 } from './ids.js';
 import { RETENTION_DAYS, uid } from './accounts.js';
-import { BLOBS_ON_BOARD, BLOB_CHARS, KEPT } from './limits.js';
+import { BLOBS_ON_BOARD, BLOB_CHARS, KEPT, LIMITS } from './limits.js';
 import { RELAY_KINDS } from './types.js';
 /** The most characters one blob of a kind may hold, as base64url. */
 export const blobChars = (kind) => BLOB_CHARS[kind];
@@ -11,6 +11,10 @@ export const blobChars = (kind) => BLOB_CHARS[kind];
 export const blobsOfKind = (kind) => BLOBS_ON_BOARD[kind];
 /** How long a kind is kept. */
 export const keptFor = (kind) => KEPT[kind];
+/** Only the name is readable. Screen out pasted keys and join URLs before transport. */
+export const isBoardName = (value) => typeof value === 'string' && !!value.trim() && value.length <= LIMITS.boardName &&
+    !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]|[A-Za-z0-9_-]{43,}|\/j\/\S*#/u.test(value);
+const boardName = optional(matching(isBoardName, 'a board name without a private link or key'));
 const time = (value) => {
     const toMillis = value?.toMillis;
     if (typeof toMillis !== 'function')
@@ -36,6 +40,7 @@ function ciphertextOf(blob) {
 }
 export function validateBoardDoc(value) {
     return checkObject({
+        boardName,
         ownerUid: required(nullOr(uid)),
         accessTokenHash: required(matching(isBytes32, '32 bytes as base64url')),
         retentionDays: required(oneOf(...RETENTION_DAYS)),
@@ -75,9 +80,11 @@ export function validateBlobDoc(value) {
  * allows, so that the relay can answer that in words of its own.
  */
 export function validatePutBlob(value) {
-    const checked = checkObject({ kind: required(kind), v: required(oneOf(1)), ciphertext: required((given) => text(Number.MAX_SAFE_INTEGER)(given) ?? sealed(given)) }, value, 'drop');
+    const checked = checkObject({ boardName, kind: required(kind), v: required(oneOf(1)), ciphertext: required((given) => text(Number.MAX_SAFE_INTEGER)(given) ?? sealed(given)) }, value, 'drop');
     if (!checked.ok)
         return checked;
+    if (checked.value.boardName !== undefined && checked.value.kind !== 'board')
+        return { ok: false, error: 'Unexpected board name.' };
     const problem = ciphertextOf(checked.value);
     if (problem)
         return { ok: false, error: problem, tooLarge: { kind: checked.value.kind, most: blobChars(checked.value.kind), length: checked.value.ciphertext.length } };

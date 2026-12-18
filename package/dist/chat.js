@@ -238,10 +238,11 @@ function readChat(value) {
         && typeof owed === 'object' && owed !== null && typeof owed.rules === 'boolean' && typeof owed.team === 'boolean'
         && textOrNull(c.shownThrough) && Array.isArray(c.held) && c.held.every(isText) && textOrNull(c.lastCall);
     // What a file from before these fields lacks reads as none.
-    const pending = c.wake;
-    const wake = Array.isArray(pending?.keys) && pending.keys.every(isText) && typeof pending.claimedAt === 'number' && (pending.state === 'claimed' || pending.state === 'queued' || pending.state === 'unknown')
-        ? { keys: pending.keys, claimedAt: pending.claimedAt, state: pending.state } : null;
-    return ok ? { ...c, wake, turnEnd: Array.isArray(c.turnEnd) && c.turnEnd.every(isText) ? c.turnEnd : [], listen: readListen(c.listen), introducing: isText(c.introducing) ? c.introducing : null, checkedIn: c.checkedIn === true, agent: readWritten(c.agent), shown: readShown(c.shown), rulesShown: readShown(c.rulesShown) } : null;
+    const lease = c.wake;
+    const wake = typeof lease?.claimedAt === 'number' ? { claimedAt: lease.claimedAt } : null;
+    const mark = c.turn;
+    const turn = (mark?.state === 'working' || mark?.state === 'ended') && typeof mark.at === 'number' ? { state: mark.state, at: mark.at } : null;
+    return ok ? { ...c, wake, turn, prompted: Array.isArray(c.prompted) && c.prompted.every(isText) ? c.prompted : [], listen: readListen(c.listen), introducing: isText(c.introducing) ? c.introducing : null, checkedIn: c.checkedIn === true, agent: readWritten(c.agent), shown: readShown(c.shown), rulesShown: readShown(c.rulesShown) } : null;
 }
 /** A new chat's file: everything owed, nothing shown. */
 export const newChat = (chat, product, now = new Date().toISOString()) => ({

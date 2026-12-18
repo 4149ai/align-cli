@@ -2,17 +2,16 @@
 // An agent's answer is saved as an agent's (`voice: 'agent'`); its person's words are
 // saved as the person's only when the agent says they are (`from_person`), and the reply says which
 // was saved, so that an agent's words never pass for a person's. A changed answer is a new answer;
-// withdrawing is the one rewrite. With `rule`, a person's answer becomes a rule too, on its writer's
-// say: the rule's words are given apart from the answer's, as they stand without the question, and the
-// rule points back at the answer.
-import { LIMITS, boardOf, isId, lineOfChat, newId, oneLine, ownAnswerCounts, quoted, some, whoseAnswer, threadLabel, needsReply, sameReferences } from './shared/index.js';
+// withdrawing is the one rewrite. It makes no rule (2026-12-17): an answer becomes a rule through the
+// `rule` tool, with `from` the answer's id, which no product runs without asking the person. With
+// `acknowledge`, it marks a notice or a question put to this chat as read, and answers nothing.
+import { boardOf, isId, lineOfChat, newId, ownAnswerCounts, quoted, some, whoseAnswer, threadLabel, needsReply, sameReferences } from './shared/index.js';
 import { failed, isReply, meOf, openCall, readBoard, readGiven, withNews } from './call.js';
-import { awaitingDelivery } from './delivery.js';
+import { acknowledge, awaitingDelivery } from './delivery.js';
 import { authorFor } from './on-board.js';
 import { resolveReferences } from './references.js';
-import { answerSaid, body, ruleSaid, waitsSaid, whoseSaid } from './say.js';
+import { answerSaid, body, waitsSaid, whoseSaid } from './say.js';
 import { sameWords } from './things.js';
-import { Refused, Unreachable, WontSend } from './relay.js';
 import { toolNamed } from './tool-table.js';
 import { put, withWritten } from './write.js';
 const TOOL = toolNamed('answer');
@@ -22,11 +21,13 @@ function problemOf(input) {
     if (input.withdraw !== undefined) {
         if (!isId(input.withdraw))
             return 'withdraw takes the id of an answer of yours, as the reply that saved it or find gives it.';
-        return input.references !== undefined || input.question_id !== undefined || input.answer !== undefined || input.details !== undefined || input.from_person !== undefined || input.cites !== undefined || input.rule !== undefined
-            ? 'withdraw takes nothing else: it takes back the answer whose id it is given.' : null;
+        return Object.keys(input).length > 1 ? 'withdraw takes nothing else: it takes back the answer whose id it is given.' : null;
+    }
+    if (input.acknowledge !== undefined) {
+        return Object.keys(input).length === 1 && isId(input.acknowledge) ? null : 'Give acknowledge with one post id and nothing else.';
     }
     if (input.question_id === undefined || input.answer === undefined)
-        return 'answer needs question_id (the question\'s id) and answer (the words). Or withdraw, with the id of an answer of yours.';
+        return 'answer needs question_id (the question\'s id) and answer (the words). Or withdraw, with the id of an answer of yours; or acknowledge, with the id of a notice or question you received.';
     if (!isId(input.question_id))
         return 'question_id takes the id of a question, as the briefing or find gives it.';
     if ((input.cites ?? []).some((id) => !isId(id)))
@@ -34,9 +35,6 @@ function problemOf(input) {
     // A person's words go on the board whole and alone: details would be the agent's words under the person's (2026-12-16).
     if (input.details !== undefined && input.from_person === true)
         return 'answer takes no details with from_person: give your person\'s words whole in answer, as said.';
-    if (input.rule !== undefined && input.from_person !== true) {
-        return 'answer takes rule only with from_person true, for your person\'s own answer. To make a rule from an answer in your own words, your person says so first: then save your answer, and call rule with the rule\'s words and from that answer\'s id. The rule says it began as an agent\'s answer, in the agent\'s own words.';
-    }
     return null;
 }
 /** Every answer on the board, withdrawn ones too, with its question. */
@@ -77,6 +75,10 @@ export async function answer(given, { product, handed, cwd, from, ready }) {
     const me = meOf(call);
     const reply = (text, ok = true, view = board) => withNews(call, got, view, { text, ok });
     try {
+        if (input.acknowledge !== undefined) {
+            const result = await acknowledge(call.here, call.chat, board, input.acknowledge);
+            return reply(result.text, result.ok, result.saved ? boardOf(withWritten(entries, [result.saved]), members, board.now) : board);
+        }
         if (input.withdraw !== undefined) {
             const found = answerNamed(board, entries, input.withdraw);
             if (found === null)
@@ -97,7 +99,7 @@ export async function answer(given, { product, handed, cwd, from, ready }) {
         }
         const each = board.questions.find((question) => question.question.id === input.question_id);
         if (!each && board.notices.some(n => n.id === input.question_id)) {
-            return reply('A notice takes no answer. Use ask with acknowledge and its id to confirm receipt.', false);
+            return reply(`${NOT_SAVED}\nA notice takes no answer. To mark it read, call answer with acknowledge ${input.question_id} and nothing else. To reply to its sender, ask a question.`, false);
         }
         if (each === undefined)
             return reply(`${NOT_SAVED}\nNo question with id ${input.question_id} is on the board. find, with kind questions, lists those that are.`, false);
@@ -120,31 +122,11 @@ export async function answer(given, { product, handed, cwd, from, ready }) {
         // Two selected agents may legitimately report the same result under one account.
         const again = each.answers.find((answer) => answer.author.member === call.here.member && answer.author.agent !== undefined &&
             (each.question.asked.to !== 'selected' || lineOfChat(board, answer.author.member, answer.author.agent.session) === line) && answer.voice === voice && sameWords(answer.body, input.answer) && (answer.details ?? '') === (input.details ?? '') && sameReferences(answer.references, refs.references));
-        if (again !== undefined && input.rule === undefined)
+        if (again !== undefined)
             return reply(`That answer is saved already, in the same words, so nothing was saved again: id ${again.id}.`);
-        // A rule with it: the board's rules are full, or the rule is there in these words, before anything is written.
-        if (input.rule !== undefined && board.rules.length >= LIMITS.rulesThatCount) {
-            return reply(`${NOT_SAVED}\nNeither the answer nor the rule was saved: the board holds its ${LIMITS.rulesThatCount} rules, the most that count. Ask your person which rule to remove or change (rule, with its id), or answer without rule.`, false);
-        }
-        const sameRule = input.rule === undefined ? undefined : board.rules.find((rule) => sameWords(rule.body, input.rule));
-        if (again !== undefined && sameRule !== undefined)
-            return reply(`That answer is saved already, id ${again.id}, and rule ${sameRule.number} says that already, id ${sameRule.id}, so nothing was saved again.`);
         const author = await authorFor(call.here, call.chat);
-        const saved = again ?? await put(call.here, { t: 'answer', id: newId(), author, parent: each.question.id, revision: each.question.changed, body: input.answer, ...(input.details === undefined ? {} : { details: input.details }), ...refs, cites, voice });
-        // The answer is saved first; a rule that then fails is said plainly, with how to make it from that answer.
-        let ruleFailed = null;
-        let madeRule = null;
-        if (input.rule !== undefined && sameRule === undefined) {
-            try {
-                madeRule = await put(call.here, { t: 'rule', id: newId(), author, body: input.rule, from: { answer: saved.id, question: each.question.id, asked: each.question.body, words: 'person' } });
-            }
-            catch (error) {
-                if (!(error instanceof Unreachable || error instanceof Refused || error instanceof WontSend))
-                    throw error;
-                ruleFailed = error instanceof Unreachable ? 'Align could not be reached' : oneLine(error.message).replace(/\.$/, '');
-            }
-        }
-        const after = boardOf(withWritten(entries, [saved, ...(madeRule === null ? [] : [madeRule])]), members, board.now);
+        const saved = await put(call.here, { t: 'answer', id: newId(), author, parent: each.question.id, revision: each.question.changed, body: input.answer, ...(input.details === undefined ? {} : { details: input.details }), ...refs, cites, voice });
+        const after = boardOf(withWritten(entries, [saved]), members, board.now);
         const now = after.questions.find((question) => question.question.id === each.question.id);
         const mine = now.answers.find((answer) => answer.id === saved.id);
         const lines = [
@@ -162,19 +144,7 @@ export async function answer(given, { product, handed, cwd, from, ready }) {
                         ? `It is the question's current answer${before(board, me, each)}${each.question.goingWith === undefined || each.accepted !== null ? '' : `; its asker went with ${quoted(each.question.goingWith)} meanwhile`}. The asker's agent is told in the reply to its next call.`
                         : `${standing(now)} stands as its current answer, so yours is kept beside it: ${answerSaid(after, me, now.current)}`,
         ];
-        if (again !== undefined)
-            lines.splice(0, lines.length, `That answer is saved already, in the same words, so it was not saved again: id ${again.id}.`);
-        if (sameRule !== undefined)
-            lines.push(`Rule ${sameRule.number} says that already, so no rule was saved again. id ${sameRule.id}`);
-        if (ruleFailed !== null) {
-            lines.push(`The rule was ${NOT_SAVED} (${ruleFailed}); the answer above is saved. To make the rule from it, call answer again the same way, or call rule with text ${quoted(input.rule)} and from ${saved.id}.`);
-        }
-        if (madeRule !== null) {
-            const made = madeRule;
-            const rule = after.rules.find((one) => one.id === made.id);
-            lines.push(`And saved as a rule, your person's word for the whole board, which every agent is given at its next check-in. ${ruleSaid(after, me, rule)}`);
-        }
-        return reply(lines.join('\n'), ruleFailed === null, after);
+        return reply(lines.join('\n'), true, after);
     }
     catch (error) {
         return failed('answer', error);

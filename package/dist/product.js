@@ -27,6 +27,17 @@ export function programOf({ comm, args }) {
     const script = args.split(/\s+/)[1] ?? '';
     return [name, basename(script).replace(/\.(c|m)?js$/, ''), script];
 }
+/** The mark kept in ~/.align/adapters for one approval taken back in one settings file. */
+export const backMark = (name, path) => `${name} in ${path}`;
+/** The once-approved tools not yet taken back in this settings file. */
+export const notTakenBack = (config, path, once) => {
+    const done = adapterState(config).tookBack ?? [];
+    return once.filter((name) => !done.includes(backMark(name, path)));
+};
+export const markTakenBack = (config, path, names) => {
+    if (names.length > 0)
+        changeState(config, (state) => ({ ...state, tookBack: [...new Set([...(state.tookBack ?? []), ...names.map((name) => backMark(name, path))])] }));
+};
 /** This copy of align's server. */
 export const thisProgram = () => ({
     command: process.execPath,
@@ -98,7 +109,8 @@ export function adapterState(config) {
     if (kept === BROKEN || (kept !== MISSING && (typeof kept !== 'object' || kept === null))) {
         throw new Problem(`${path} cannot be read, so Align changed nothing. It says what your person turned off; fix it or remove it.`);
     }
-    const { off, made, empty, codexEnd, wakeOff } = (kept === MISSING ? {} : kept);
+    const { off, made, empty, codexEnd, wakeOff, tookBack } = (kept === MISSING ? {} : kept);
+    const taken = Array.isArray(tookBack) ? tookBack.filter((each) => typeof each === 'string') : [];
     const emptyList = Array.isArray(empty) ? empty.filter((each) => typeof each === 'string') : [];
     return {
         ...(wakeOff === undefined ? {} : { wakeOff: wakeOff !== false }),
@@ -106,6 +118,7 @@ export function adapterState(config) {
         made: Array.isArray(made) ? made.filter((each) => typeof each === 'string') : [],
         ...(emptyList.length > 0 ? { empty: emptyList } : {}),
         ...(codexEnd === 'missing' || codexEnd === 'empty' || codexEnd === 'newline' || codexEnd === 'no-newline' ? { codexEnd } : {}),
+        ...(taken.length > 0 ? { tookBack: taken } : {}),
     };
 }
 /** Read, change and write ~/.align/adapters under its lock, so that two setups at once lose neither's change. */

@@ -1,12 +1,12 @@
 {
   "name": "@4149ai/align",
-  "version": "0.3.15",
+  "version": "0.3.16",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "@4149ai/align",
-      "version": "0.3.15",
+      "version": "0.3.16",
       "license": "UNLICENSED",
       "dependencies": {
         "@modelcontextprotocol/server": "2.4.0"

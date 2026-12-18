@@ -1,13 +1,13 @@
 // ask: "I need this settled; meanwhile I go with this."
 // One question, of one addressee, tracked until it is answered: no
-// open-ended chat. Send or acknowledge an informational notice. Otherwise ask a question; join one already
+// open-ended chat. Send an informational notice. Otherwise ask a question; join one already
 // asked (`same_as`, a `want`); change one of the chat's person's while it has no answer; withdraw one;
 // or accept an answer to one of its own (`accept`), saying what it did with it. The rules are
 // shared's (`addressed`, `askedAlready`, `mayJoin`, `mayChange`, `mayWithdraw`, `mayAccept`); this file
 // makes the entry and says the reply.
 import { LIMITS, sameRecipients, addressed, askedAlready, askedBefore, boardOf, isId, lineOfChat, mayAccept, mayChange, mayJoin, mayWithdraw, newId, oneLine, quoted, rolesCarried, some, whoseAnswer, threadLabel, needsReply, sameReferences } from './shared/index.js';
 import { failed, isReply, meOf, openCall, readBoard, readGiven, whereOf, withNews } from './call.js';
-import { acknowledge, resolveRecipients } from './delivery.js';
+import { resolveRecipients } from './delivery.js';
 import { authorFor } from './on-board.js';
 import { resolveReferences } from './references.js';
 import { answerSaid, askedOf, body, peopleSaid, questionSaid, waitsSaid } from './say.js';
@@ -18,9 +18,6 @@ const TOOL = toolNamed('ask');
 const NOT_SAVED = 'NOT SAVED';
 /** Which way the call asks, or what is wrong with how it was given, in words. */
 function modeOf(input) {
-    if (input.acknowledge !== undefined) {
-        return Object.keys(input).length === 1 && isId(input.acknowledge) ? { mode: 'acknowledge' } : 'Give acknowledge with one post id and nothing else.';
-    }
     if (input.notice !== undefined && Object.keys(input).some(k => !['notice', 'details', 'references', 'agents_of', 'role', 'everyone', 'recipients'].includes(k))) {
         return 'A notice takes its line, optional details and references, and one agent audience. Ask a separate question for a reply.';
     }
@@ -45,14 +42,14 @@ function modeOf(input) {
         if (input.conflict.length !== 2)
             return 'conflict takes two sources, each with source and claim: what each says.';
     }
-    if (other !== 'accept' && (input.did !== undefined || input.changed !== undefined))
-        return 'did and changed go only with accept, which takes the id of an answer to a question you asked.';
+    if (other !== 'accept' && (input.did !== undefined || input.changed_course !== undefined))
+        return 'did and changed_course go only with accept, which takes the id of an answer to a question you asked.';
     if (other === 'accept') {
         const id = input.accept;
         if (!isId(id))
             return 'accept takes the id of an answer to a question you asked, as the reply that brought the answer or find gives it.';
         if (tos.length > 0 || input.question !== undefined || input.going_with !== undefined)
-            return 'accept takes no question, person, agents_of, role, everyone or going_with: give the answer\'s id, did, changed and optional references.';
+            return 'accept takes no question, person, agents_of, role, everyone or going_with: give the answer\'s id, did, changed_course and optional references.';
         if (input.did === undefined)
             return 'accept needs did: what you did with the answer, in one line.';
         return { mode: 'accept', id };
@@ -155,7 +152,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         if (may === 'own')
             return [`${NOT_SAVED}\nThat answer was written by this chat, or the chat it carries on from: accept only an answer someone else gave. Your person's words hold as they are, with no accept.`, false];
         const did = oneLine(given.did);
-        const changedCourse = given.changed === true;
+        const changedCourse = given.changed_course === true;
         const held = each.accepted;
         if (held !== null && held.answer === id && held.changedCourse === changedCourse && sameWords(held.did, did) && sameReferences(held.references, refs.references)) {
             return [`You accepted that answer already, in the same words, so nothing was saved again. id of your accept ${held.id}`, true];
@@ -178,17 +175,11 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         }
         lines.push(threadLabel(now));
         if (!changedCourse)
-            lines.push('If the answer did make you change your work, accept it again with changed true: the newest accept is the one that counts.');
+            lines.push('If the answer did make you change your work, accept it again with changed_course true: the newest accept is the one that counts.');
         lines.push(`If the answer helps your work, give its id, ${id}, in used when you check out.`);
         return [lines.join('\n'), true];
     };
     try {
-        if (mode.mode === 'acknowledge') {
-            const result = await acknowledge(call.here, call.chat, board, input.acknowledge);
-            if (result.saved)
-                board = boardOf(withWritten(got.entries, [result.saved]), members, board.now);
-            return reply(result.text, result.ok);
-        }
         if (mode.mode === 'accept') {
             const [text, ok] = await accepting(mode.id, input);
             return reply(text, ok);
@@ -243,7 +234,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         if (Array.isArray(mode.to)) {
             const recipients = resolveRecipients(board, line, mode.to);
             if (!recipients.length || recipients.length !== mode.to.length) {
-                return reply('NOT SAVED. Use find with agents true. Select distinct current agent IDs other than your own.', false);
+                return reply('NOT SAVED. Use find with kind agents. Select distinct current agent IDs other than your own.', false);
             }
             to = { ok: true, asked: { to: 'selected', recipients }, nobody: false };
         }
@@ -274,7 +265,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         const where = whereOf(board, call);
         if (input.notice !== undefined) {
             if (!audience.length || to.nobody)
-                return reply('NOT SAVED. No available agents in this audience. Use find with agents true.', false);
+                return reply('NOT SAVED. No available agents in this audience. Use find with kind agents.', false);
             const prior = board.notices.find(n => lineOfChat(board, n.author.member, n.author.agent.session) === line &&
                 n.body === input.notice && n.details === input.details && sameReferences(n.references, refs.references) && sameRecipients(n.recipients, audience) &&
                 Date.parse(board.now) - Date.parse(n.at) < 60_000);

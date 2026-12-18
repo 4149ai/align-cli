@@ -282,6 +282,9 @@ export function sortPaths(given, context) {
             add(context.repo, is.path);
         else if (is.in === 'none')
             leftOut.push({ path, why: is.why });
+        // Another copy of this repository (a worktree) is this repository, whatever its branch's file says.
+        else if (is.at.gitDir === context.here.gitDir)
+            add(context.repo, is.path);
         else {
             const file = readBoardFile(is.at.root);
             if (file === null || !('board' in file) || file.repo === null)

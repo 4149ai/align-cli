@@ -1,6 +1,8 @@
-// The encrypted question and its per-recipient receipt are the queue. A local
-// wake is only a hint. No new board record and no receipt until the chat reads.
+// The encrypted question and its per-recipient receipt, or the answer, are the queue, with the chat's
+// own record of what it was shown. A local wake is only a hint. No new board record and no receipt
+// until the chat reads.
 import { CLIENT_SETTINGS, forAgent, isId } from './shared/index.js';
+import { news } from './briefing.js';
 import { isReply, readBoard } from './call.js';
 import { chatOf, chatsOf, listeningChats } from './chat.js';
 import { PRODUCTS, productOf } from './products/index.js';
@@ -80,44 +82,111 @@ function registered(home, now = Date.now()) {
 export function listening(file, session, product) {
     return !!file && file.chat === session && file.product === product.id && file.endedAt === null && !file.agent?.ended;
 }
-// Autonomously starting a turn is narrower than showing news on the next call.
-// Only explicit requests to this exact recipient, never work, a broadcast,
-// a person's decision, or a predecessor's outstanding mail.
-export function pendingWake(board, member, session, product) {
-    return forAgent(board, { member, session }).forYou.flatMap(({ question }) => {
-        if (question.asked.to !== 'selected')
+/**
+ * How long a step's mark that the turn is going counts. A step hook renews it at most every
+ * `STEP_MARK_MS` while the turn runs its tools, so five minutes with no step means the turn ended
+ * without a turn-end hook that finished: the person interrupted it, the process was killed, the hook
+ * failed or ran out of time, or the product never ran a second one after being asked to go on. The
+ * chat is then idle to the wake. A wrong guess costs one wake, and Codex's queue holds it until the
+ * turn ends anyway; a chat left unwakeable would hear nothing until its person spoke to it.
+ */
+export const TURN_STALE_MS = 5 * 60_000;
+export const STEP_MARK_MS = 60_000;
+export const turnGoing = (file, now = Date.now()) => file.turn?.state === 'working' && now - file.turn.at < TURN_STALE_MS;
+/** The key of the one wake a question of this chat's may bring with its answers. */
+const answeredKey = (question) => question + '/answered';
+/** The ids that are new to this chat and for it or its person, as every reply and hook reads them. */
+function freshTo(board, member, file) {
+    const told = news(board, { member, session: file.chat, client: file.product, model: file.model }, null, file, null, [], 'mine');
+    return new Set([...told.emitted, ...told.seen.held]);
+}
+// Autonomously starting a turn is narrower than showing news on the next call. Two things wake an
+// idle chat, and nothing else: a question asked of this exact chat by name, still at Sent for it,
+// once per revision; and the first current answer, not yet shown, to a question this chat itself
+// asked, once per question (the owner, 2026-12-18: "you should be notified when questions you post
+// have answers"): it asked for it, and its person's quota already paid to ask. Later answers and
+// edits on that question wait for the chat's next call, so two agents can wake each other no more
+// often than they ask. Never work, a broadcast, a question for a person, an accept, a join, a notice
+// read, or a predecessor's mail. What is new is what every other path calls new (`news`, over the
+// chat's file and the delivery rows), so what a hook or a reply showed wakes nothing, and what a turn
+// end or an earlier wake already put to the chat (`prompted`) is not put to it again.
+export function pendingWake(board, member, file) {
+    const session = file.chat;
+    const fresh = freshTo(board, member, file);
+    const prompted = new Set(file.prompted ?? []);
+    const asked = forAgent(board, { member, session }).forYou.flatMap(({ question }) => question.asked.to === 'selected' && fresh.has(question.id) && board.deliveries.get(question.id)?.some(row => row.session === session && row.member === member && row.client === file.product && row.stage === 'Sent') ? [question.id + '/' + question.changed] : [])
+        .filter(key => !prompted.has(key));
+    const answered = board.questions.flatMap(({ question, current }) => {
+        if (question.withdrawn || current === null || !fresh.has(current.id) || question.author.member !== member || question.author.agent.session !== session)
             return [];
-        const pending = board.deliveries.get(question.id)?.some(row => row.session === session && row.member === member && row.client === product.id && row.stage === 'Sent');
-        return pending ? [question.id + '/' + question.changed] : [];
+        const keys = [answeredKey(question.id), current.id + '/' + current.changed];
+        return keys.some(key => prompted.has(key)) ? [] : keys;
     });
+    return [...asked, ...answered];
 }
-function alreadyClaimed({ wake }, keys, now) {
-    if (!wake)
-        return false;
-    if (wake.state === 'claimed')
-        return now - wake.claimedAt < 60_000;
-    return keys.every(key => wake.keys.includes(key));
+/**
+ * Which keys stay in `prompted`: a question's one answer wake while the question is on the board,
+ * and anything else while what it names is still new to the chat. Once the chat has been shown it,
+ * it can go: it is no longer new, so nothing would put it again. So the list neither drops a key
+ * early nor grows past what is on the board.
+ */
+export function keepPrompted(board, member, file) {
+    const fresh = new Set(promptKeys(board, [...freshTo(board, member, file)]));
+    const asked = new Set(board.questions.map(({ question }) => answeredKey(question.id)));
+    return key => asked.has(key) || fresh.has(key);
 }
-/** Reserve pending revisions under the chat lock. A crash before queueing
- * leaves a short lease. A host acceptance stays recorded across restarts. */
-export async function dispatchWake(chats, product, chat, keys, stopped) {
+/**
+ * What a turn end that puts these ids to the chat records: each one's revision, and for an answer to
+ * a question this chat itself asked, that question's one answer wake, so that "once per question"
+ * holds whichever of the turn end and the wake put the answer first.
+ */
+export function putKeys(board, member, session, ids) {
+    const shown = new Set(ids);
+    const mine = board.questions.filter(({ question, answers }) => question.author.member === member &&
+        question.author.agent.session === session && answers.some(answer => shown.has(answer.id)));
+    return [...promptKeys(board, ids), ...mine.map(({ question }) => answeredKey(question.id))];
+}
+/** The revision of each thing a reply would show, by id, as `pendingWake` and `prompted` key it. */
+export function promptKeys(board, ids) {
+    const changed = new Map();
+    for (const n of board.notices)
+        changed.set(n.id, n.changed);
+    for (const { question, answers } of board.questions) {
+        changed.set(question.id, question.changed);
+        for (const answer of answers)
+            changed.set(answer.id, answer.changed);
+    }
+    return ids.map(id => id + '/' + (changed.get(id) ?? ''));
+}
+/** How long a wake's claim holds while its host is asked: longer than any host's answer (Codex's queue is given 12 seconds), so a poller that died mid-claim blocks the next one no longer than this. */
+const CLAIM_MS = 60_000;
+export const wakeLeased = ({ wake }, now = Date.now()) => !!wake && now - wake.claimedAt < CLAIM_MS;
+function alreadyClaimed(file, keys, now) {
+    return wakeLeased(file, now) || keys.every(key => (file.prompted ?? []).includes(key));
+}
+/** Reserve pending revisions under the chat lock. A crash before queueing leaves a short lease. What
+ * the host accepted joins `prompted`, which the turn-end hook reads too, so it stays across restarts. */
+export async function dispatchWake(chats, product, chat, keys, stopped, keep = () => true) {
     if (!product.wake || keys.length === 0 || stopped())
         return null;
     const claimedAt = Date.now();
     let claimed = false;
     await chats.change(chat, product.id, current => {
-        if (stopped() || !listening(current, chat, product) || alreadyClaimed(current, keys, claimedAt))
+        // Checked again here, under the lock: a turn that started while the board was read is not idle.
+        if (stopped() || !listening(current, chat, product) || turnGoing(current, claimedAt) || alreadyClaimed(current, keys, claimedAt))
             return current;
         claimed = true;
-        return { ...current, wake: { keys, claimedAt, state: 'claimed' } };
+        return { ...current, wake: { claimedAt } };
     });
     if (!claimed)
         return null;
     const status = stopped() ? 'closed' : await product.wake(chat).catch(() => 'unavailable');
     await chats.change(chat, product.id, current => {
-        if (current.wake?.claimedAt !== claimedAt || current.wake.keys[0] !== keys[0])
+        if (current.wake?.claimedAt !== claimedAt)
             return current;
-        return { ...current, wake: status === 'queued' || status === 'unknown' ? { ...current.wake, state: status } : null };
+        // An outcome the host could not tell ('unknown') may still have started a paid turn: never repeat it.
+        const took = status === 'queued' || status === 'unknown';
+        return { ...current, wake: null, ...(took ? { prompted: [...new Set([...(current.prompted ?? []).filter(keep), ...keys])] } : {}) };
     });
     return status;
 }
@@ -159,6 +228,12 @@ export async function pollWake({ sessions, token, closed }, version, trial) {
             const file = await chats.read(chat);
             if (!listening(file, chat, product) || (token && file.idleListener !== token))
                 continue;
+            // A turn its hooks say is still going is not idle: a host that queues (Codex) would deliver the
+            // wake after the turn, by when the turn's own hooks and calls have shown what it was for.
+            if (turnGoing(file)) {
+                keep.push(reg);
+                continue;
+            }
             const key = JSON.stringify([reg.board, reg.member]);
             let board = boards.get(key);
             if (board === undefined) {
@@ -168,8 +243,8 @@ export async function pollWake({ sessions, token, closed }, version, trial) {
                 board = isReply(read) || read.asOf !== null ? null : read.board;
                 boards.set(key, board);
             }
-            const keys = board ? pendingWake(board, reg.member, chat, product) : [];
-            if (keys.length && !alreadyClaimed(file, keys, Date.now())) {
+            const keys = board ? pendingWake(board, reg.member, file) : [];
+            if (board && keys.length && !alreadyClaimed(file, keys, Date.now())) {
                 // A listener's parent owns how it is told (idle-listener.ts). Only the latest turn
                 // end's token may signal it, even if an upgrade coincided with a prompt.
                 const adapter = token && product.listener ? {
@@ -181,7 +256,7 @@ export async function pollWake({ sessions, token, closed }, version, trial) {
                         return 'queued';
                     },
                 } : product;
-                const status = await dispatchWake(chats, adapter, chat, keys, () => stopped() || !stillInstalled(version));
+                const status = await dispatchWake(chats, adapter, chat, keys, () => stopped() || !stillInstalled(version), keepPrompted(board, reg.member, file));
                 if (signal || (status === 'closed' && stillInstalled(version)))
                     continue;
                 if (status === 'unavailable') {

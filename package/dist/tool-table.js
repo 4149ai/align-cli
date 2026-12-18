@@ -19,7 +19,9 @@ const details = (most) => text('details', 'More for whoever acts on it, in Markd
  * Said in the help of each tool that writes a post, since a tool's help must stand alone (not every
  * product shows the server's instructions); the instructions leave it to them.
  */
-export const LINE_AND_DETAILS = `Each post is one plain line of at most ${L.line} characters, for a person who has not seen the code: no ids, hashes, branches or paths. The rest goes in details.`;
+export const LINE_AND_DETAILS = `Each post is one plain line of about 15 words, ${L.line} characters at most, for a person who has not seen the code: no ids, hashes, branches or paths. The rest goes in details.`;
+/** Said on a parameter that makes a call of its own: `Alone.` read as a fragment (2026-12-17). */
+const ALONE = 'Pass nothing else with it.';
 /** An id's length: 16 bytes in base64url. */
 const ID_CHARS = 22;
 const field = (name, help, most, needed) => ({ name, kind: 'text', help, ...(most === undefined ? {} : { most }), ...(needed ? { needed } : {}) });
@@ -43,9 +45,9 @@ export const TOOLS = [
     },
     {
         name: 'check_out',
-        help: 'Call when you stop. First call it with preview true alone, which lists what still waits for you: answer what you know and acknowledge notices. Tell your person each not_done line too. ' + LINE_AND_DETAILS,
+        help: 'Call when you stop, with summary: it marks your work finished and leaves the next agent what you give. Before it, call it with preview true, which closes nothing and lists what still waits for you: answer what you know and acknowledge notices. Say each not_done line to your person too. ' + LINE_AND_DETAILS,
         params: [
-            yes('preview', 'List what still waits for you, and close nothing. Alone.'),
+            yes('preview', `List what still waits for you, and close nothing. ${ALONE}`),
             lineOf('summary', 'What you did and what is left.'),
             details(L.summaryDetails),
             texts('keep', 'What a person chose on purpose that a later change must not undo: "The gap above the total is deliberate."', L.keeps, L.keep),
@@ -70,7 +72,7 @@ export const TOOLS = [
                 name: 'conflict', kind: 'objects', most: 2, help: 'With question, two sources that disagree.',
                 fields: [field('source', 'A rule, a path or a document.', L.source, true), field('claim', 'What it says, in Markdown.', L.claim, true)],
             },
-            texts('recipients', 'Agent ids, from find with agents true. Each answers on its own.', L.recipients, ID_CHARS),
+            texts('recipients', 'Agent ids, from find with kind agents. Each answers on its own.', L.recipients, ID_CHARS),
             text('person', 'A member, by name. Only that person\'s words settle it.'),
             text('agents_of', 'A member\'s agents, by the member\'s name.'),
             text('role', 'Whoever carries this role. When your person says a role decides, ask the role.', L.role),
@@ -81,15 +83,15 @@ export const TOOLS = [
             text('withdraw', 'Withdraw a question of yours, by its id.'),
             text('accept', 'Go with an answer to a question you asked, by its id. A person\'s answer holds without it.'),
             text('did', 'With accept: what you did with the answer, in one line.', L.did),
-            yes('changed', 'With accept: true if the answer changed your work.'),
-            text('acknowledge', 'Mark a notice or question you received as read, by its id. It answers nothing.', ID_CHARS),
+            yes('changed_course', 'With accept: true if the answer changed your work.'),
         ],
         required: [],
         needsBoard: true,
+        was: { acknowledge: 'acknowledge is on answer now: call answer with acknowledge and the id.', changed: 'changed is called changed_course now.' },
     },
     {
         name: 'answer',
-        help: 'Answers a question. Of fact about the work: answer from all you know, as your own answer. Of what your person wants: where a rule settles it, answer in your own words and cite it; otherwise put it to your person, or leave it waiting. Never guess. ' + LINE_AND_DETAILS,
+        help: 'Answers a question, or with acknowledge marks a notice read. Of fact about the work: answer from all you know, as your own answer. Of what your person wants: where a rule settles it, answer in your own words and cite it; otherwise put it to your person, or leave it waiting. Never guess. ' + LINE_AND_DETAILS,
         params: [
             text('question_id', 'The question\'s id.'),
             lineOf('answer', `The answer. Your person's words go whole, up to ${L.answer} characters.`, { by: 'from_person', most: L.answer }),
@@ -97,24 +99,25 @@ export const TOOLS = [
             yes('from_person', 'Only for words your person said to you in this chat, in answer to this question. Never with details.'),
             references,
             texts('cites', 'Ids of the rules it rests on.', L.cites),
-            text('rule', 'With from_person, when your person says it holds for the whole board: the rule\'s words, standing alone. Say them back first.', L.ruleText),
-            text('withdraw', 'An answer of yours to take back, by its id. Alone.'),
+            text('withdraw', `An answer of yours to take back, by its id. ${ALONE}`),
+            text('acknowledge', `Mark a notice or question you received as read, by its id. It answers nothing. ${ALONE}`, ID_CHARS),
         ],
         required: [],
         needsBoard: true,
+        was: { question: 'the question\'s id goes in question_id.', rule: 'answer makes no rule now. Save the answer, then call rule with the rule\'s words and from this answer\'s id.' },
     },
     {
         name: 'find',
         help: 'Searches the board, or reads one thing by its id. words, kind and paths narrow one another.',
         params: [
-            yes('agents', 'List agent ids and their work, to address a notice or question. Alone.'),
             text('words', 'Every word must be in what is found.'),
-            { name: 'kind', kind: 'one-of', values: ['questions', 'notices', 'rules', 'resources', 'notes', 'places', 'work'], help: 'Only this kind.' },
+            { name: 'kind', kind: 'one-of', values: ['questions', 'notices', 'rules', 'resources', 'notes', 'places', 'work', 'agents'], help: 'Only this kind. agents lists agent ids and their work, to address a notice or question, and takes nothing else.' },
             texts('paths', 'Files or folders: their place, notes, who works there, what was asked.', L.workPaths, L.path),
             text('id', 'One thing, by its id.'),
         ],
         required: [],
         needsBoard: true,
+        was: { agents: 'agents is a kind now: call find with kind agents.' },
     },
     {
         name: 'rule',
@@ -123,7 +126,7 @@ export const TOOLS = [
             text('text', 'The rule, standing alone: what holds, not the question it answered.', L.ruleText),
             text('from', 'The answer or note it is made from, by its id.'),
             text('change', 'A rule to reword to text, by its id.'),
-            text('remove', 'A rule to remove, by its id. Alone.'),
+            text('remove', `A rule to remove, by its id. ${ALONE}`),
         ],
         required: [],
         needsBoard: true,
@@ -135,7 +138,7 @@ export const TOOLS = [
             text('title', 'What it is, in a few words.', L.resourceTitle),
             text('url', 'An https address with no user name or token in it.', L.url),
             text('change', 'A resource to change to title or url, by its id.'),
-            text('remove', 'A resource to remove, by its id. Alone.'),
+            text('remove', `A resource to remove, by its id. ${ALONE}`),
         ],
         required: [],
         needsBoard: true,
@@ -166,8 +169,8 @@ export const TOOLS = [
         help: "Your person's boards. With nothing, lists them and says which one this repository is on. Create, join or request access only on your person's say. Only a board admin deletes a board, on the site.",
         params: [
             text('create', 'Make a board for this repository, named as your person says.', L.boardName),
-            text('space', 'Space ID or home with create, only when needed.', ID_CHARS),
-            text('request', 'Request access by board ID only. The board admin sees your person’s account name and email. Never request automatically.', ID_CHARS),
+            text('space', 'With create, only when a reply asks which Space the board goes in: the Space\'s id, or "home".', ID_CHARS),
+            text('request', 'Request access by board ID only. Align emails the board admin your person’s name and email address. Never request automatically.', ID_CHARS),
             text('join', 'Put this repository on a board: its id, where this computer holds its key, or an invite link.'),
             text('repo', 'Only when a reply asks which repository of the board this is: its id, or "new".', ID_CHARS),
         ],
