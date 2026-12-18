@@ -36,7 +36,7 @@ function ciphertextOf(blob) {
 }
 export function validateBoardDoc(value) {
     return checkObject({
-        ownerUid: required(uid),
+        ownerUid: required(nullOr(uid)),
         accessTokenHash: required(matching(isBytes32, '32 bytes as base64url')),
         retentionDays: required(oneOf(...RETENTION_DAYS)),
         window: required(count),

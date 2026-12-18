@@ -1,8 +1,8 @@
 // rule: "My person settled this, for the whole board."
 // A rule is a person's word, its writer's: an agent writes one only as its
-// person said, and says it back first. Any member may write one; only its writer and the board's owner
+// person said, and says it back first. Any member may write one; only its writer and the board admin
 // change or remove it. A change is an edit, which never alters who settled the rule or how. Removing is
-// the deleting of its blob, which from a computer only its writer can do: the board's owner removes
+// the deleting of its blob, which from a computer only its writer can do: the board admin removes
 // someone else's rule on the site (the relay's `browser-only`). At most 100 rules count.
 //
 // Three ways to call it, one at a time: add (`text`, and `from` where its words began as an answer or
@@ -44,7 +44,7 @@ function modeOf(input) {
 const writerAndOwner = (board, me, rule) => {
     const writer = rule.author.member === me.member ? 'your person' : nameOf(board, rule.author.member, rule.author.name);
     const owner = board.owner === null ? null : board.owner === me.member ? 'your person' : nameOf(board, board.owner, 'A member');
-    return owner === null || board.owner === rule.author.member ? `its writer, ${writer}` : `its writer, ${writer}, and the board's owner, ${owner}`;
+    return owner === null || board.owner === rule.author.member ? `its writer, ${writer}` : `its writer, ${writer}, and the board admin, ${owner}`;
 };
 /** The words a rule made from an answer or a note points at; or why it cannot be made from it. */
 function fromOf(got, member, id) {
@@ -110,7 +110,7 @@ export async function rule(given, { product, handed, cwd, from, ready }) {
         if (mode.mode === 'change') {
             const edit = editOf(entries, await authorFor(here, call.chat), each.id, { what: 'rule', body: input.text });
             if (!mayEdit(edit, each, board.owner)) {
-                return reply(`${NOT_SAVED}\nOnly ${writerAndOwner(board, me, each)}, change this rule. If your person wants it changed, your person can ask its writer or the board's owner to change it.`, false);
+                return reply(`${NOT_SAVED}\nOnly ${writerAndOwner(board, me, each)}, change this rule. If your person wants it changed, your person can ask its writer or the board admin to change it.`, false);
             }
             if (sameWords(each.body, input.text))
                 return reply(`Rule ${each.number} says that already, so nothing was saved again. id ${each.id}`);
@@ -121,11 +121,11 @@ export async function rule(given, { product, handed, cwd, from, ready }) {
                 'Every agent on the board is given the new words at its next check-in.',
             ].join('\n'));
         }
-        // Remove: its blob deleted by its writer. From a computer, the board's owner cannot delete another's.
+        // Remove: its blob deleted by its writer. From a computer, the board admin cannot delete another's.
         if (each.author.member !== here.member) {
             if (board.owner === here.member)
-                return reply(`${NOT_SAVED}\nThis rule is ${nameOf(board, each.author.member, each.author.name)}'s. Your person owns the board and may remove it, but only on the site, signed in: under Rules, rule ${each.number}. Tell your person so. From here, only ${nameOf(board, each.author.member, each.author.name)}'s agent removes it.`, false);
-            return reply(`${NOT_SAVED}\nOnly ${writerAndOwner(board, me, each)}, remove this rule. If your person wants it gone, your person can ask its writer, or the board's owner on the site, to remove it.`, false);
+                return reply(`${NOT_SAVED}\nThis rule is ${nameOf(board, each.author.member, each.author.name)}'s. Your person manages the board and may remove it, but only on the site, signed in: under Rules, rule ${each.number}. Tell your person so. From here, only ${nameOf(board, each.author.member, each.author.name)}'s agent removes it.`, false);
+            return reply(`${NOT_SAVED}\nOnly ${writerAndOwner(board, me, each)}, remove this rule. If your person wants it gone, your person can ask its writer, or the board admin on the site, to remove it.`, false);
         }
         await deleteBlob(here.conn, each.id);
         return reply([`Removed rule ${each.number}, id ${each.id}. It no longer holds, and every agent on the board is told at its next check-in. It said:`, body(each.body)].join('\n'));

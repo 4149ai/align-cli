@@ -118,7 +118,7 @@ export const TOOLS = [
     },
     {
         name: 'rule',
-        help: "Adds, changes or removes a rule: a person's word for the whole board. Only in your person's words, after saying it back to your person and hearing yes. Only its writer and the board's owner change or remove a rule.",
+        help: "Adds, changes or removes a rule: a person's word for the whole board. Only in your person's words, after saying it back to your person and hearing yes. Only its writer and the board admin change or remove a rule.",
         params: [
             text('text', 'The rule, standing alone: what holds, not the question it answered.', L.ruleText),
             text('from', 'The answer or note it is made from, by its id.'),
@@ -163,10 +163,11 @@ export const TOOLS = [
     },
     {
         name: 'boards',
-        help: "Your person's boards. With nothing, lists them and says which one this repository is on. Create, join or request access only on your person's say. Only a board's owner deletes a board, on the site.",
+        help: "Your person's boards. With nothing, lists them and says which one this repository is on. Create, join or request access only on your person's say. Only a board admin deletes a board, on the site.",
         params: [
             text('create', 'Make a board for this repository, named as your person says.', L.boardName),
-            text('request', 'Request access by board ID only. The owner sees your person’s account name and email. Never request automatically.', ID_CHARS),
+            text('space', 'Space ID or home with create, only when needed.', ID_CHARS),
+            text('request', 'Request access by board ID only. The board admin sees your person’s account name and email. Never request automatically.', ID_CHARS),
             text('join', 'Put this repository on a board: its id, where this computer holds its key, or an invite link.'),
             text('repo', 'Only when a reply asks which repository of the board this is: its id, or "new".', ID_CHARS),
         ],

@@ -15,7 +15,7 @@ function instructions(line) {
 }
 export async function importRules(here, chat, board, raw) {
     if (board.owner !== here.member)
-        return 'Only the board owner can import repository rules during setup.';
+        return 'Only the board admin can import repository rules during setup.';
     let given;
     try {
         given = JSON.parse(raw);

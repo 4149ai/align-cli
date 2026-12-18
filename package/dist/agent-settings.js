@@ -11,7 +11,7 @@ import { claudeCode, claudeSetting } from './products/claude-code.js';
 import { codex, codexSetting } from './products/codex.js';
 /** In one sentence, what turning the hooks on means, for a product by its name. */
 export function whatItMeans(name) {
-    return `Turning them on means a program of Align's runs when a ${name} chat starts, after each step it takes and when it ends, in every folder: the chat shows on the board, and is told what is new for its work. It prints nothing when nothing is new, and does nothing outside repositories on an Align board.`;
+    return `Turning them on means a program of Align's runs when a ${name} chat starts, after each step it takes and when it ends, in every folder: the chat shows on the board, and is told what is new for its work. A question asked of that exact chat by name can then start a turn in it while it is idle, which uses your person's model quota; align wake off stops that. The program prints nothing when nothing is new, and does nothing outside repositories on an Align board.`;
 }
 /** Printed by align init and align join, after the tools, when they turned nothing on themselves (adapters.ts): put to the person once. */
 export const HOOK_OFFER = [

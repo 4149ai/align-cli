@@ -48,6 +48,7 @@ align init --board <id>
 align init --board <id> --in "<folder>"
                      the same for the repository checked out in that folder, from where you are: at setup,
                      the team's other repositories come on the board so, and your introduction goes on there
+align init --space <id|home>  make a board in the selected Space
 align init --new     make a board of its own for this repository, when you are in another already
 align join           link if needed, and join the board whose link is in ALIGN_JOIN
 align join -         the same, reading the link from standard input
@@ -386,8 +387,11 @@ async function main() {
     if (command === 'logout')
         return logout(config, say);
     if (command === 'init' || command === 'join') {
-        const options = { board: { type: 'string' }, new: { type: 'boolean' }, repo: { type: 'string' }, in: { type: 'string' } };
+        const options = { space: { type: 'string' }, board: { type: 'string' }, new: { type: 'boolean' }, repo: { type: 'string' }, in: { type: 'string' } };
         const { values, positionals } = parseArgs({ args: tied(given, options), options, strict: true, allowPositionals: command === 'join' });
+        if (values.space !== undefined && (command !== 'init' || (values.space !== 'home' && !isId(values.space)) || values.board !== undefined || values.in !== undefined)) {
+            throw new Problem('Use --space with a Space ID or home when creating a new board.');
+        }
         if (command === 'join' && (values.board !== undefined || values.new || values.in !== undefined))
             return help();
         // Another repository on this computer, set up from here: its folder stands in for the one this runs in.
@@ -412,7 +416,7 @@ async function main() {
         // A line setup prints for the agent to run next goes on in that folder: the same --board and --in.
         const again = values.in === undefined ? undefined : `align init --board ${values.board} --in ${quoteWord(values.in)}`;
         return await setUp(config, say, {
-            command, cwd: at, ...(values.board === undefined ? {} : { board: values.board }), ...(values.new ? { own: true } : {}),
+            command, cwd: at, ...(values.space === undefined ? {} : { space: values.space }), ...(values.board === undefined ? {} : { board: values.board }), ...(values.new ? { own: true } : {}),
             ...(repo === undefined ? {} : { repo }), ...(link === undefined ? {} : { link }), ...(withoutTools ? { noTools: true } : {}),
         }, again);
     }
@@ -466,7 +470,7 @@ async function setUp(config, say, left, againLine) {
     }
     if (dropped !== null)
         say(droppedWords(dropped));
-    const run = { from: 'shell', again: { run: againLine ?? CARRY_ON }, ...(left.repo === undefined ? {} : { choice: left.repo }) };
+    const run = { from: 'shell', again: { run: againLine ?? CARRY_ON }, ...(left.space === undefined ? {} : { space: left.space }), ...(left.repo === undefined ? {} : { choice: left.repo }) };
     try {
         const code = left.command === 'init'
             ? await init(config, say, left.cwd, { ...(left.board === undefined ? {} : { board: left.board }), own: left.own === true, run })

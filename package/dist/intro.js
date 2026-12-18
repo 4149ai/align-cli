@@ -107,7 +107,7 @@ function howTo(step, board, repo, from, member) {
         case 'agent':
             return 'align intro agent, with --model "<your model>" if your product did not say it';
         case 'board':
-            // Only the board's owner, who made it, names it; a teammate's agent says the step from what is there.
+            // Only the board admin, who made it, names it; a teammate's agent says the step from what is there.
             return board.owner !== member ? 'align intro board'
                 : board.name === null
                     ? `infer the product name and description, then ${map('name and about', 'board', '--name "<its name>" --about "<what it is for>"')}`
@@ -233,7 +233,7 @@ align intro <step>, with the step's work where it has some
         now      --intent "<what you two have been working on lately>" --paths <its paths> (as align check-in does):
                  recent context only. Alone if there is no evidence. Check in separately before editing.
         board    --name "<its name>" --about "<what it is for>" (as align map does); alone where it is named already or your person did not make it
-        rules    alone to keep existing rules, or for the owner on a new board, --import '[{"file":"AGENTS.md","text":"exact committed instruction"}]'
+        rules    alone to keep existing rules, or for the admin on a new board, --import '[{"file":"AGENTS.md","text":"exact committed instruction"}]'
 align intro <step> --unknown
       Says you cannot do that step yet and wait on your person: the welcome page shows them you wait. Say it
       before you ask them, and do the step's work once they answer, which says it.
@@ -373,7 +373,7 @@ export function foldersOf(root, most = 40) {
 }
 /**
  * What setup does for the introduction once the repository is on the board: says `agent`, and returns
- * the words that tell the agent the other six, from the board as it is: the board's owner names it and
+ * the words that tell the agent the other six, from the board as it is: the board admin names it and
  * its agent does each step's work; anyone else's agent says the steps that are on the board already and
  * adds its own person's roles and what it is doing. The chat is marked as introducing itself (and this
  * repository's pointer set) only once those words are made. Where this person's introduction with this product for this

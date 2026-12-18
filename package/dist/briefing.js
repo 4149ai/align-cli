@@ -90,7 +90,7 @@ function youSection(input) {
     const name = nameOf(board, me.member, 'Your person');
     const lines = [
         `${name}'s ${agentWord(me.client)}${rolesOf(board, me.member)}${me.model ? `, ${oneLine(me.model)}` : ''}.`
-            + ` Your person is ${name}${personOf(board, me.member)?.level === 'owner' ? ', who owns this board' : ''}.`,
+            + ` Your person is ${name}${personOf(board, me.member)?.level === 'owner' ? ', who manages this board' : ''}.`,
     ];
     if (work !== null) {
         lines.push(`Checked in${work.state === 'ready' ? ', ready for a pull request' : ''}: ${quoted(work.intent)}, on ${some(work.paths, 6)}, ${placesSaid(board, work.repo, work.paths)}.`);

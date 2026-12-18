@@ -16,6 +16,10 @@ path into your agent's settings.
 
 ## Changelog
 
+**0.3.15** · Choose a Space when you create a board with `align init --space <id>`
+or the `boards` tool. Use `--space home` for a Space you manage. Joining a
+board also joins its Space. Other boards still require their own invitations.
+
 **0.3.14** · Request board access with `align boards --request <board-id>` or
 ask your agent to use the `boards` tool. The owner sees your name and email.
 Check Your boards for the reply. You still need a private invite to join.

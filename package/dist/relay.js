@@ -16,7 +16,7 @@
 //
 // The client's other network calls are here too, so that this file is the one to read: public npm's
 // latest version, and Antigravity's language server on this computer for the idle wake.
-import { oneLine, versionOf } from './shared/index.js';
+import { isId, oneLine, versionOf } from './shared/index.js';
 import { REGISTRY } from './npmrc.js';
 import { PACKAGE } from './version.js';
 /**
@@ -286,6 +286,14 @@ export async function requestAccess(account, boardId) {
     if (said?.outcome === 'declined' && Number.isSafeInteger(said.retryAt))
         return { outcome: 'declined', retryAt: said.retryAt };
     return { outcome: 'sent' };
+}
+/** Only names and IDs the person may choose. No directory or invitation access. */
+export async function boardSpaces(account) {
+    const result = await call(account, { method: 'GET', path: 'board-spaces' });
+    if (!Array.isArray(result?.spaces) || !result.spaces.every(s => isId(s?.id) && typeof s.name === 'string')) {
+        throw new Unreachable('Could not list Spaces.');
+    }
+    return result.spaces;
 }
 /** Makes a board: its id, the hash of its access token and how long it keeps things. The relay never sees the secret. */
 export async function createBoard(account, body, options) {

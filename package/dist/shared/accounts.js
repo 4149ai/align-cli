@@ -67,6 +67,7 @@ export function validateCreateBoardBody(value) {
     return checkObject({
         boardId: required(matching(isId, '16 bytes as base64url')),
         accessTokenHash: required(hash),
+        spaceId: optional(matching((s) => s === 'auto' || s === 'home' || isId(s), 'Space ID, home or auto')),
         retentionDays: required(oneOf(...RETENTION_DAYS)),
     }, value, 'drop');
 }

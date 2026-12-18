@@ -13,6 +13,7 @@
 // (docs/DEPLOY.md), or a new entry type. Unknown fields are not carried through a rewrite on purpose:
 // an older client would keep them unchanged beside a field it changed. docs/PLAN.md, "The board".
 // ---- What the relay stores, and can read
+// 'owner' is the legacy wire value for a board admin. The Space owns the board.
 export const LEVELS = ['owner', 'member'];
 export const RELAY_KINDS = ['board', 'rule', 'question', 'agent', 'work', 'note'];
 export const AVATAR_STYLES = ['robots', 'star-puffs', 'jellies', 'prisms'];

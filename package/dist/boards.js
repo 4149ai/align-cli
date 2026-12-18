@@ -28,12 +28,14 @@ const TOOL = toolNamed('boards');
  * tool call after 60 seconds by default (`tool_timeout_sec`, read in its documentation, not run).
  */
 const TOOL_WAIT_MS = 45_000;
-const DELETE = 'To delete a board: only its owner can, on the site, under "Manage", "Delete this board". Align does not delete boards from here: tell your person.';
+const DELETE = 'To delete a board: only its admin can, on the site, under "Manage", "Delete this board". Align does not delete boards from here: tell your person.';
 export async function boards(given, { product, cwd, from, handed }) {
     const read = readGiven(TOOL, given);
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
+    if (input.space !== undefined && ((input.space !== 'home' && !isId(input.space)) || input.create === undefined))
+        return { ok: false, text: 'Use space with create and a Space ID or home.' };
     if (input.create !== undefined && input.join !== undefined)
         return { text: `Give create or join, not both. Nothing was changed.\n\n${TOOL.help}`, ok: false };
     if (input.repo !== undefined && input.join === undefined && input.create === undefined)
@@ -52,7 +54,7 @@ export async function boards(given, { product, cwd, from, handed }) {
             }
             const account = accountFor(homeOf(), product);
             if (!account)
-                return { ok: false, text: `This computer is not linked. To request access, sign in at ${DEFAULT_RELAY}/boards?request=${input.request} and confirm. The owner will see your account name and email. Nothing was sent.` };
+                return { ok: false, text: `This computer is not linked. To request access, sign in at ${DEFAULT_RELAY}/boards?request=${input.request} and confirm. The board admin will see your account name and email. Nothing was sent.` };
             const person = await me(account);
             if (!person.linked)
                 return { ok: false, text: 'Finish linking this computer first. Nothing was sent.' };
@@ -96,9 +98,9 @@ async function requested(account, boardId) {
     const tail = 'Nothing changed in this repository.';
     switch (said.outcome) {
         case 'member': return { ok: true, text: `Already a board member. If this computer needs the key, use the private invite link. No request was sent. ${tail}` };
-        case 'approved': return { ok: true, text: `The owner already approved this request. Your person joins with the private invite the owner shares. The approval expires ${when(said.until)}; it only matters if your person was removed from the board. No new request was sent. ${tail}` };
-        case 'declined': return { ok: false, text: `The owner declined this request. Nothing was sent. Your person may ask again after ${when(said.retryAt)}, or ask the owner directly. ${tail}` };
-        case 'sent': return { ok: true, text: `If board ${boardId} exists and is taking requests, its owner sees your person's account name and email, and any reply shows at ${account.relay}/boards. Asking again sends nothing new. With no reply in seven days, your person may ask again. Joining still needs a private invite. ${tail}` };
+        case 'approved': return { ok: true, text: `The board admin already approved this request. Your person joins with the private invite the board admin shares. The approval expires ${when(said.until)}; it only matters if your person was removed from the board. No new request was sent. ${tail}` };
+        case 'declined': return { ok: false, text: `The board admin declined this request. Nothing was sent. Your person may ask again after ${when(said.retryAt)}, or ask the board admin directly. ${tail}` };
+        case 'sent': return { ok: true, text: `If board ${boardId} exists and is taking requests, its admin sees your person's account name and email, and any reply shows at ${account.relay}/boards. Asking again sends nothing new. With no reply in seven days, your person may ask again. Joining still needs a private invite. After a Space removal, ask the Space admin for a request link to a board they administer. ${tail}` };
     }
 }
 /** create and join, as `align init --new` and `align join` run them, with the words gathered for the reply. */
@@ -112,8 +114,8 @@ async function setUp(input, product, cwd, from, handed) {
     const lines = [];
     const say = (text) => lines.push(text);
     const args = input.create !== undefined ? `--create ${shellWord(input.create)}` : `--join ${input.join}`;
-    const again = from === 'server' ? { call: 'boards' } : { run: `align boards ${args}${input.repo === undefined ? '' : ` --repo ${input.repo}`}` };
-    const run = { from, again, byBoards: true, ...(input.repo === undefined ? {} : { choice: input.repo }), ...(input.create === undefined ? {} : { name: input.create }), ...(handed === undefined ? {} : { handed }), ...(from === 'server' ? { product } : {}) };
+    const again = from === 'server' ? { call: 'boards' } : { run: `align boards ${args}${input.space ? ` --space ${input.space}` : ''}${input.repo === undefined ? '' : ` --repo ${input.repo}`}` };
+    const run = { from, again, byBoards: true, ...(input.space === undefined ? {} : { space: input.space }), ...(input.repo === undefined ? {} : { choice: input.repo }), ...(input.create === undefined ? {} : { name: input.create }), ...(handed === undefined ? {} : { handed }), ...(from === 'server' ? { product } : {}) };
     let code;
     if (input.create !== undefined)
         code = await init(config, say, cwd, { own: true, run });
@@ -147,7 +149,7 @@ async function list(product, cwd, from) {
     const lines = rows.map(({ each, name }) => {
         const title = name === undefined ? `A board whose key this computer does not hold, id ${each.boardId}` : name === null ? `A board with no name yet, id ${each.boardId}` : `${quoted(name)}, id ${each.boardId}`;
         const facts = [
-            each.level === 'owner' ? 'your person owns it' : 'your person is a member',
+            each.level === 'owner' ? 'your person is the board admin' : 'your person is a member',
             ...(each.members === null ? [] : [`${each.members} ${each.members === 1 ? 'person' : 'people'}`]),
             ...(each.lastActivityAt === null ? [] : [`last written to ${ago(each.lastActivityAt, now)}`]),
         ];
@@ -157,7 +159,7 @@ async function list(product, cwd, from) {
     const notIn = [...held].filter((board) => !said.boards.some((each) => each.boardId === board));
     const repo = found.on || found.why !== 'no-repository' ? labelsOf(found.on ? found.at.root : cwd).name : null;
     const where = !found.on && found.why === 'board-not-held' && found.board && !said.boards.some(b => b.boardId === found.board)
-        ? `This repository names board ${found.board}. Only if your person asks, request access with ${from === 'shell' ? 'align boards --request ' : 'boards with request '}${found.board}. Its owner sees their account name and email.`
+        ? `This repository names board ${found.board}. Only if your person asks, request access with ${from === 'shell' ? 'align boards --request ' : 'boards with request '}${found.board}. Its admin sees their account name and email.`
         : repo === null ? 'This folder is in no git repository.'
             : thisOne !== null ? '' : `This repository (${quoted(repo)}) is on none of them. To put it on one: ${how.join}. To start a board of its own: ${how.create}.`;
     return {
