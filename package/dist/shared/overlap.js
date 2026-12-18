@@ -126,13 +126,6 @@ export function coversPath(cover, path) {
     };
     return from(0, 0);
 }
-/** Those of `theirs` that a file at the root of the repository can be in. A bare name otherwise stands for any depth. */
-export const overlappingAtRoot = (name, theirs) => theirs.filter((path) => patternsMeet([name.normalize('NFC').trim().toLowerCase()], toPattern(path)));
-/** How many names a path begins with before its first pattern. */
-export const literalDepth = (path) => {
-    const at = toPattern(path).findIndex((name) => name.includes('*'));
-    return at < 0 ? toPattern(path).length : at;
-};
 const plainResource = (name) => name.normalize('NFC').toLowerCase().replace(/[\s_-]+/g, '');
 /** Shared things are named freely, so "ios build" and "iOS-Build" are the same one. */
 export function sharedResources(mine, theirs) {

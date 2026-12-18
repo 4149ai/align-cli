@@ -1,5 +1,5 @@
 // Which repository a command is in, which board and which repository of the board that is, and what a
-// path means (CLIENT-STATE.md, section 6). The owner, 2026-12-13: "file names and file paths… make
+// path means. The owner, 2026-12-13: "file names and file paths… make
 // sure you handle and have considered the case of what happens when a user changes those."
 //
 // - A repository is an id, held in its committed `.align-board` beside the board's. Its name and
@@ -12,7 +12,7 @@
 //   and from the repository's root, in the server; an absolute path or one through a link is resolved
 //   first. A path in another repository is that repository's.
 //
-// Writing `.align-board` is setup's (pushes U5 and U8); this file only reads it.
+// Writing `.align-board` is setup's; this file only reads it.
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -24,7 +24,7 @@ export const SETUP_FILES = [BOARD_FILE, 'AGENTS.md', 'CLAUDE.md'];
 /**
  * Whether `name`, at the repository's root, is a link whose real path is outside the repository, or
  * a link to nothing. A repository comes from others: one that commits `.align-board` or `AGENTS.md`
- * as a link to a file in the person's home must not have Align write there (review of U8). Setup
+ * as a link to a file in the person's home must not have Align write there. Setup
  * refuses such a repository before it changes anything, and the file is not read.
  */
 export function linkedOut(root, name) {
@@ -45,7 +45,7 @@ export function linkedOut(root, name) {
         return true; // a link to nothing: writing would make its target, wherever it points
     }
 }
-/** Windows is not supported (CLIENT-STATE.md, section 6); the words the client says. Null elsewhere. */
+/** Windows is not supported; the words the client says. Null elsewhere. */
 export const unsupported = (platform = process.platform) => platform === 'win32' ? 'Align does not run on Windows yet. Use it from macOS or Linux, or from WSL.' : null;
 /** Git, in a folder: its output, or null when git is missing, this is not a repository, or git says no. */
 export function git(cwd, ...args) {
@@ -157,7 +157,7 @@ export function remoteOf(root) {
 }
 /**
  * What a remote's address may show of itself on the board: https only, with no user name, token,
- * query or fragment, its trailing `/` and `.git` aside (row k). An ssh address, `git@host:o/r` or
+ * query or fragment, its trailing `/` and `.git` aside. An ssh address, `git@host:o/r` or
  * `ssh://git@host:2222/o/r`, shows as `https://host/o/r`: an ssh port is no https port.
  */
 export function shownUrl(remote) {
@@ -267,8 +267,6 @@ export function pathIs(given, { cwd, here, from }) {
         return { in: 'here', path: away + path };
     return { in: 'other', at: owner, path: away + path };
 }
-/** Whether a path the caller holds is absolute, which is never stored. */
-export const isStored = (path) => !isAbsolute(path) && !path.startsWith('./') && !path.endsWith('/');
 /**
  * The paths given to one call, by the repository of the board they are in: this one's by its id, and
  * another repository on the same board by its own. A path in a repository on no board, or on another

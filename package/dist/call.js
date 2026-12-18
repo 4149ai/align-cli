@@ -1,4 +1,4 @@
-// What every tool call does before its own work (CLIENT-STATE.md, section 8): read what it was given
+// What every tool call does before its own work: read what it was given
 // against the tool table, find where it stands and which chat it is, and read the board. A tool's
 // own file then makes its entries and says its reply.
 import { newerLine } from './notices.js';
@@ -130,18 +130,19 @@ function readObject(param, given) {
     return out;
 }
 /** Where a tool call stands, and which chat it is; or the reply that says why it cannot go on. */
-export async function openCall({ tool, product, handed, cwd, from }) {
+export async function openCall({ tool, product, handed, cwd, from, ready }) {
     const home = homeOf();
+    const given = ready?.folder === cwd ? ready : undefined;
     let here;
     try {
-        here = await hereFor({ home, folder: cwd, product });
+        here = given?.here ?? await hereFor({ home, folder: cwd, product });
     }
     catch (error) {
         return failed(tool, error);
     }
     if (!isHere(here))
         return notHereReply(tool, here);
-    const { chat, from: source } = chatOf({ home, boardId: here.conn.boardId, product, ...(handed === undefined ? {} : { handed }) });
+    const { chat, from: source } = given?.chat ?? chatOf({ home, boardId: here.conn.boardId, product, ...(handed === undefined ? {} : { handed }) });
     if (source === 'missing') {
         return {
             text: [

@@ -1,4 +1,4 @@
-// Writing one entry (CLIENT-STATE.md, section 7): sealed by seal.ts, sent by relay.ts, and the relay's
+// Writing one entry: sealed by seal.ts, sent by relay.ts, and the relay's
 // answer, the blob as stored, merged into the store at once (rule 1: a write's own result is merged
 // in), so that the next read in any process holds it without waiting for a catch-up. The time the
 // store asks from next is not moved: a write is not a read.

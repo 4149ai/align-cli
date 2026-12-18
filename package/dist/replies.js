@@ -36,5 +36,4 @@ export function notHereReply(tool, why) {
             };
     }
 }
-export const unreachableReply = (tool) => ['ALIGN COULD NOT BE REACHED', `${tool} was NOT SAVED, so teammates do not see it. Carry on with your work, and call ${tool} again later.`].join('\n');
 export const refusedReply = (tool, why) => ['NOT SAVED', why, `${tool} did nothing. Carry on with your work.`].join('\n');

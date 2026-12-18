@@ -1,6 +1,6 @@
-// What an agent may do with a question, and whom its `to` names (CHANGES.md, section 2.2, `ask` and
-// `answer`; TYPES.md, section 3, "Questions and answers"). The client calls these and says what they
-// decide; the site can call the same. Push U6.
+// What an agent may do with a question, and whom its `to` names.
+// The client calls these and says what they
+// decide; the site can call the same.
 import { sameReferences } from './references.js';
 import { newestFirst } from './board.js';
 import { agentKey, keyOf } from './delivery.js';
@@ -12,7 +12,7 @@ const same = (a, b) => a.normalize('NFC').trim().toLowerCase() === b.normalize('
  * The members an agent means by a name: those whose name on the member list is it; with none, those
  * whose email is it. Case and outer spaces aside. More than one means the name does not say whom.
  */
-export function membersCalled(people, members, name) {
+function membersCalled(people, members, name) {
     const byName = people.filter((person) => {
         const listed = members.find((each) => each.uid === person.uid);
         return listed?.name != null ? same(listed.name, name) : same(person.name, name);
@@ -77,7 +77,7 @@ export function sameRecipients(a, b) {
     return a.length === b.length && b.every(r => keys.has(agentKey(r.member, r.session)));
 }
 /** Compare the audience independently of the order in which the sender listed it. */
-export function sameAddressee(a, b) {
+function sameAddressee(a, b) {
     switch (a.to) {
         case 'selected': return b.to === 'selected' && sameRecipients(a.recipients, b.recipients);
         case 'role': return b.to === 'role' && same(a.role, b.role);
@@ -94,7 +94,7 @@ export const askedAlready = (board, line, body, asked, references) => questionsO
  * Whether a member may change a question to other words: only its asker's person (any chat of theirs),
  * only while it is not withdrawn, holds no answer and nobody else has joined it. After that it is
  * withdrawn and asked again, so that no answer or join is left under words it was not given for
- * (TYPES.md, section 3; a join, the review of U6).
+ * (a join).
  */
 export function mayChange(question, member) {
     if (question.question.author.member !== member)
@@ -121,7 +121,7 @@ export function mayJoin(board, question, line) {
     return question.wants.some((key) => lineOf(board, key) === line) ? 'joined' : 'yes';
 }
 /**
- * Whether a chat may accept an answer (push U14): only to a question its line asked and has not
+ * Whether a chat may accept an answer: only to a question its line asked and has not
  * withdrawn, and never an answer its own line wrote. It is held here, when the accept is written and
  * the chat's line is known; readers count an accept from any chat of the asker's person
  * (`choicesOf`), since a chat's line is known only while its `agent` entry is kept.

@@ -1,10 +1,10 @@
-// Where a call stands before it does anything (CLIENT-STATE.md, sections 3 and 6): this computer's
+// Where a call stands before it does anything: this computer's
 // home, whether it is linked and to which account, which board the folder's repository is on and
 // which repository of the board it is, the board's keys, and the connection to the relay that issued
 // the computer's token. One function, so that the server, the hooks and the shell commands agree.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { accountOf, deviceOf, forgetBoard, homeAt, isUnwritable, joinLinkOf, saveAccount } from './home.js';
+import { accountOf, deviceOf, forgetBoard, homeAt, isUnwritable, joinLinkOf, saveAccount, sweepForgotten } from './home.js';
 import { repoAt, unsupported, whichBoard } from './paths.js';
 import { Refused, me } from './relay.js';
 import { NotAJoinLink, sealerFor } from './seal.js';
@@ -37,12 +37,14 @@ export function accountFor(home, product) {
 /**
  * Where a call in `folder` stands. Reaches the relay only to learn the account's id, once a computer.
  * Throws what the relay throws. `board`: setup's, for a board this computer holds that the folder's
- * repository is being put on, before `.align-board` says so (push U8: nothing is written in the
+ * repository is being put on, before `.align-board` says so (nothing is written in the
  * repository until setup knows what to write).
  */
 export async function hereFor({ home, folder, product, deadline, board }) {
     if (unsupported() !== null)
         return { why: 'windows' };
+    // Before anything can stop the call: a board forgotten seven days ago goes for good, linked or not.
+    sweepForgotten(home);
     const account = accountFor(home, product);
     if (account === null)
         return { why: 'not-linked' };
@@ -79,7 +81,8 @@ export async function hereFor({ home, folder, product, deadline, board }) {
 }
 /**
  * What a refusal means for this computer: the board is gone or the account is not in it, so the board
- * is forgotten here (THREAT-MODEL.md); the computer is not linked. Null for any other.
+ * is forgotten here (THREAT-MODEL.md): it stops working at once, and its folder is deleted seven days
+ * on. Or the computer is not linked. Null for any other.
  */
 export function afterRefusal(home, boardId, error) {
     if (!(error instanceof Refused))

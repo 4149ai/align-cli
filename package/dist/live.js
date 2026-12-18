@@ -7,6 +7,7 @@ import { versionOf } from './shared/index.js';
 import { perform } from './runtime.js';
 import { ownVersion, stillInstalled } from './version.js';
 import { LISTED } from './tools.js';
+import { WORKER_PROTOCOL } from './update.js';
 export class UpdateUnavailable extends Error {
     constructor() { super('Align could not load the installed update. Try again shortly or reconnect Align MCP.'); }
 }
@@ -25,7 +26,7 @@ function load(version) {
         worker.once('exit', fail);
         worker.on('error', () => { });
         worker.once('message', (ready) => {
-            if (ready?.protocol !== 1 || !Array.isArray(ready.tools) || ready.version !== version || !stillInstalled(version))
+            if (ready?.protocol !== WORKER_PROTOCOL || !Array.isArray(ready.tools) || ready.version !== version || !stillInstalled(version))
                 return fail();
             clearTimeout(timer);
             worker.off('exit', fail);

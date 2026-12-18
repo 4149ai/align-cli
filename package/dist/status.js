@@ -1,5 +1,5 @@
 // `align status`, and `align status --why`, which runs what the after-step hook runs, in the open, so
-// that a hook that says nothing can be understood (CLIENT-STATE.md, section 7). No log file.
+// that a hook that says nothing can be understood. No log file.
 import { releaseStatus } from './notices.js';
 import { RELAY_KINDS } from './shared/index.js';
 import { hookStateFor, wakeStatus } from './adapters.js';

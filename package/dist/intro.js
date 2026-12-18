@@ -1,5 +1,5 @@
-// The agent's introduction (push U9; TYPES.md, section 3, "Notes and the introduction"; CHANGES.md,
-// rows l, m, t and y). `align init` and `align join` (and `boards`, which runs them) mark the chat as
+// The agent's introduction.
+// `align init` and `align join` (and `boards`, which runs them) mark the chat as
 // introducing itself and say its first step, `agent`. Each other step is said by the call that does its
 // work, while the chat is introducing itself and not after: `map` says `board` and `places`,
 // `align roles` says `roles`, the first `check_in` says `now`; `align intro <step>` says a step with no
@@ -9,14 +9,14 @@
 // From the shell, every step is said under one prefix, `align intro <step>`, its work included
 // (`align intro places --places …` is `align map --places …`; cli.ts, `introWork`), so that an agent
 // whose program asks before each command it runs outside its sandbox (Codex) can be let through once
-// for all of setup (push U11). The words below give that form to an agent in the shell.
+// for all of setup. The words below give that form to an agent in the shell.
 //
 // A step is said from what the board shows after the call, so a call that stopped partway and is given
 // again says it then. Each step's blob id is made from the chat and the step (`introId`), so saying a
 // step again rewrites its entry and never adds one. The sentence is shared's (`introductionOf`), which
 // the welcome page draws too.
 //
-// Since push U13 the steps, their order and the sentence's words come from the app config setup asked for (app-config.ts), and the introduction keeps them on the board as its
+// The steps, their order and the sentence's words come from the app config setup asked for (app-config.ts), and the introduction keeps them on the board as its
 // script, which it is read in from then on. The config can add plain questions, each answered with
 // `align intro <id> --text "<one line>"` (`answer`), which goes through `withoutSecrets` first.
 //
@@ -168,7 +168,7 @@ export async function introducingChat(call) {
 function firstQuestion(from) {
     const ask = from === 'server' ? 'ask with question, everyone true (or role) and going_with'
         : 'align ask --question "<decision>" --everyone --going-with "<safe default>" (or --role "<role>" instead of --everyone)';
-    return `Before completing the final step still left for you, check the board for existing answers. If the project reveals a real unresolved decision, post the single most useful question with ${ask}. Say what you noticed, why it matters and what choice is open. If two sources disagree, use ${from === 'server' ? 'source_a, claim_a, source_b, claim_b' : '--source-a, --claim-a, --source-b, --claim-b'} to name both and explain the difference. Keep the team’s map and rules intact while you ask. Never repeat a settled or pending question, invent one, ask about setup or wait for an answer. If nothing needs a decision, skip this silently. Do not report the absence of questions.`;
+    return `Before completing the final step still left for you, check the board for existing answers. If the project reveals a real unresolved decision, post the single most useful question with ${ask}. Say what you noticed, why it matters and what choice is open. If two sources disagree, give both in ${from === 'server' ? 'conflict, each with source and claim,' : 'two --conflict \'{"source": …, "claim": …}\' options'} to name them and explain the difference. Keep the team’s map and rules intact while you ask. Never repeat a settled or pending question, invent one, ask about setup or wait for an answer. If nothing needs a decision, skip this silently. Do not report the absence of questions.`;
 }
 /** What a reply says once steps are said: the count and what is left, or the sentence, which ends the introduction. */
 async function said(call, chat, completion, board, steps, repo) {
@@ -317,7 +317,7 @@ async function answerFromShell(ask, rest, { product, cwd }) {
     return answerQuestion(call, got, ask, text === null ? { unknown: true } : { text });
 }
 /**
- * Answers one of the introduction's plain questions (push U13): the work of `align intro <id> --text`,
+ * Answers one of the introduction's plain questions: the work of `align intro <id> --text`,
  * here so that a tool could reach it too. Only a question the chat's own script asks; the words in one
  * line, through `withoutSecrets`, and cut to fit; written, encrypted, as the chat's `answer` entry.
  */

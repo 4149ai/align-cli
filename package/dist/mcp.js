@@ -4,7 +4,8 @@ import { Server } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import {} from './mcp-tools.js';
 import { clientNameIn } from './product.js';
-import { INSTRUCTIONS } from './tools.js';
+import { instructionsFor } from './tools.js';
+import { productOf } from './products/index.js';
 import { homeOf } from './context.js';
 import { scheduleUpdate } from './automatic.js';
 import { liveClient, UpdateUnavailable } from './live.js';
@@ -31,12 +32,12 @@ export function serve(cwd, version) {
         ticking = true;
         const sessions = [...watches.values()];
         try {
-            if (!sessions.length) {
-                await client.list();
-                return;
-            }
+            // The sweep also takes up chats that hooks or shell commands registered (wake.ts), so it runs with none here.
             const result = await client.run({ kind: 'poll', sweep: { sessions, closed } });
             const keep = new Map(result.sessions.map(item => [item.chat, item]));
+            for (const item of result.sessions)
+                if (!watches.has(item.chat))
+                    watches.set(item.chat, item);
             for (const item of sessions) {
                 if (watches.get(item.chat) !== item)
                     continue;
@@ -72,7 +73,7 @@ export function serve(cwd, version) {
         process.on(signal, () => void end());
     process.stdin.on('close', () => void end());
     serveStdio(() => {
-        const server = new Server({ name: 'align', version }, { capabilities: { tools: { listChanged: true } }, instructions: INSTRUCTIONS });
+        const server = new Server({ name: 'align', version }, { capabilities: { tools: { listChanged: true } }, instructions: instructionsFor(productOf(process.env, { named: process.env.ALIGN_CLIENT ?? null }).id) });
         notify = () => { void server.sendToolListChanged().catch(() => { }); };
         let cachedRoots = null;
         server.setNotificationHandler('notifications/roots/list_changed', () => {
@@ -114,7 +115,9 @@ export function serve(cwd, version) {
             });
             last = reply.catch(() => { });
             try {
-                return { content: [{ type: 'text', text: (await reply).text }] };
+                const { text, ok } = await reply;
+                // A reply that did nothing or was not saved is an error to the harness too, as the shell's exit code says it.
+                return { content: [{ type: 'text', text }], ...(ok ? {} : { isError: true }) };
             }
             catch (error) {
                 process.stderr.write(`align: ${error instanceof Error ? error.stack : String(error)}\n`);

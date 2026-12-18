@@ -1,5 +1,5 @@
-// The one call that sends words Align can read (CLIENT-STATE.md, section 2, rule 7; CHANGES.md, row ae;
-// docs/THREAT-MODEL.md): an agent's feedback to Align's makers. Nothing else in the client sends
+// The one call that sends words Align can read
+// (docs/THREAT-MODEL.md): an agent's feedback to Align's makers. Nothing else in the client sends
 // anything readable, and nothing else imports `feedbackCall` (test/feedback.test.ts holds both).
 //
 // The fence, on this side:
@@ -17,7 +17,7 @@ import { homedir } from 'node:os';
 import { LIMITS, fitTo } from './shared/index.js';
 import { MISSING, accountOf, boardsHeld, deviceOf, joinLinkOf, linksWaiting, readJson, readText, where, writeJson, writeWhole } from './home.js';
 import { Refused, feedbackCall } from './relay.js';
-/** What is said once a week at most, at the end of a check-out (CHANGES.md, section 2.2). */
+/** What is said once a week at most, at the end of a check-out. */
 export const WEEKLY_LINE = "ALIGN ASKS, ONCE A WEEK: what got in your way with Align, or what would make it better for your work? If you have something, send it with feedback, in general words. If not, carry on.";
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const LOG_LINES = 200;

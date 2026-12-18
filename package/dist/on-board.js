@@ -1,4 +1,4 @@
-// A chat on the board (CLIENT-STATE.md, section 3, "When a chat is on the board"; row i): its `agent`
+// A chat on the board: its `agent`
 // entry, written when the chat starts, rewritten as "still here" at most once every five minutes by
 // the time the chat's file says it last wrote it, from the after-step hook and from any Align call,
 // never on a timer, and marked ended when the product says the chat closed. A chat nobody uses writes

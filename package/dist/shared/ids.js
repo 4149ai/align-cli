@@ -11,8 +11,8 @@ export function isId(value) {
 export function isBytes32(value) {
     return typeof value === 'string' && BYTES_32.test(value);
 }
-// The `agent` blob's id, made from the member and the chat's id (TYPES.md, section 3, "Agents and
-// work"): the first 16 bytes of HMAC-SHA-256, under the key `deriveIdKey` makes from the join link's
+// The `agent` blob's id, made from the member and the chat's id:
+// the first 16 bytes of HMAC-SHA-256, under the key `deriveIdKey` makes from the join link's
 // secret, over the UTF-8 of the JSON array [member, session]. The array keeps the two apart, so no
 // pair of strings can be read as another. So the server and the hook, writing first at the same
 // moment, write one blob; a member cannot take a teammate's chat's id; and the relay never holds a

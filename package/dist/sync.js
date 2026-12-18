@@ -1,5 +1,5 @@
-// Reading what changed on a board, and holding it (CLIENT-STATE.md, section 7; TYPES.md, section 2,
-// "Reading"). One direction: the relay's pages come in, merge into the store, and the entries are
+// Reading what changed on a board, and holding it.
+// One direction: the relay's pages come in, merge into the store, and the entries are
 // opened from what is held, once a process each.
 //
 // - A read asks for what changed since the time the relay last gave, with the board's window, page
@@ -15,10 +15,11 @@
 // - A caller with little time (a hook) may forbid a read of everything: it is answered from the store
 //   and told that one is owed, so the next call with time makes it.
 // - A home that cannot be written keeps what was read in this process's memory, and that is the reply.
-// - Cleaning up is not here (push U7).
+// - Cleaning up is not here.
 import { BLOBS_ON_BOARD, BLOB_CHARS, LIMITS, RELAY_KINDS, merge, present } from './shared/index.js';
 import { Refused, Unreachable, listPage, memberList } from './relay.js';
 import { noteLatest } from './notices.js';
+import { keepSettings } from './client-settings.js';
 import { admit, relayNow, storeOf } from './store.js';
 /** How old the member list may be before it is read again. */
 const MEMBERS_FOR_MS = 5 * 60_000;
@@ -77,6 +78,7 @@ export function boardOf({ home, conn, sealer }) {
             blobs.push(...page.blobs);
         }
         noteLatest(home, page.settings, conn.relay);
+        keepSettings(home, page.settings);
         return { blobs, last: page, pages };
     }
     async function everything(options) {

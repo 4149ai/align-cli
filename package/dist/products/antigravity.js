@@ -29,12 +29,14 @@
 // - Workspace rules: Antigravity automatically discovers `AGENTS.md` (as well as `GEMINI.md`), so
 //   Align's existing `AGENTS.md` instruction line works with no extra file.
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { ALIGN_HOOK, changeSettings, cutTo, environment, field, hookCommand, hookPathsIn, programOf, } from '../product.js';
+import { antigravityConversation } from '../relay.js';
+import { HOST_FRESH_MS, hostSeen } from '../wake-host.js';
 import { checkWritable, isObject, readSettings, withKey } from '../settings-file.js';
 const EVENTS = {
     SessionStart: 'session-start',
@@ -91,23 +93,41 @@ function isLoopbackLsAddress(lsAddress) {
         return false;
     }
 }
-function agentApiBinary(env) {
-    const override = env.ALIGN_ANTIGRAVITY_AGENTAPI?.trim();
-    if (override?.startsWith('/'))
-        return override;
+/**
+ * How to run Antigravity's `agentapi`: the program and the words that come before the command.
+ * What it hands a sidecar in `ANTIGRAVITY_AGENTAPI_EXE` is its language server, which takes
+ * `agentapi` as its first word, as its built-in sidecar runs it; run without that word it starts
+ * a second language server and never answers (seen in the App, 2026-12-17). Not in its documentation.
+ * Else the wrapper in its app data folder, else where the App keeps one (`~/.gemini/antigravity/bin`,
+ * seen on macOS), each run as it is. Antigravity's CLI and IDE: unverified. Null where none is.
+ */
+function agentApi(env) {
+    const given = env.ANTIGRAVITY_AGENTAPI_EXE?.trim();
     const appData = env.ANTIGRAVITY_APP_DATA_DIR?.trim();
-    if (appData) {
-        const candidate = join(appData, 'bin', 'agentapi');
-        if (existsSync(candidate))
-            return candidate;
-    }
     const home = env.HOME?.trim() || homedir();
-    if (home) {
-        const candidate = join(home, '.gemini', 'antigravity', 'bin', 'agentapi');
-        if (existsSync(candidate))
-            return candidate;
-    }
-    throw new Error('Antigravity wrapper not found');
+    const candidates = [
+        ...(given && isAbsolute(given) ? [{ program: given, first: ['agentapi'] }] : []),
+        ...(appData ? [{ program: join(appData, 'bin', 'agentapi'), first: [] }] : []),
+        ...(home ? [{ program: join(home, '.gemini', 'antigravity', 'bin', 'agentapi'), first: [] }] : []),
+    ];
+    return candidates.find((candidate) => existsSync(candidate.program)) ?? null;
+}
+/** Runs one `agentapi` command and gives what it printed. */
+async function runAgentApi(env, command, timeout) {
+    const found = agentApi(env);
+    if (found === null)
+        throw new Error('Antigravity wrapper not found');
+    return (await execFileAsync(found.program, [...found.first, ...command], { env, timeout, encoding: 'utf8' })).stdout;
+}
+/** What this process lacks to wake a conversation, in words; null when it has all of it. */
+function wakeMissing(env) {
+    if (env.ALIGN_CLIENT !== 'antigravity')
+        return 'ALIGN_CLIENT=antigravity in its environment';
+    if (!isLoopbackLsAddress(env.ANTIGRAVITY_LS_ADDRESS) || !env.ANTIGRAVITY_CSRF_TOKEN?.trim())
+        return 'Antigravity\'s language server address and token';
+    if (agentApi(env) === null)
+        return 'Antigravity\'s agentapi program';
+    return null;
 }
 function fileUriToPath(uri) {
     if (typeof uri !== 'string' || uri.trim() === '')
@@ -125,8 +145,10 @@ function fileUriToPath(uri) {
 }
 /**
  * Resolves the workspace git root of a specific verified Antigravity conversation via the
- * documented `agentapi get-conversation-metadata` CLI wrapper (loopback LS env required; never
- * invokes ANTIGRAVITY_AGENTAPI_EXE directly). Returns null if unavailable or ambiguous.
+ * documented `agentapi get-conversation-metadata` command (loopback LS env required). Returns null if
+ * unavailable or ambiguous. An MCP server is
+ * not given the address and token (seen 2026-12-17), so there it is always null and the server finds the
+ * repository from the call's _meta, roots or the chat's last binding.
  */
 async function workspaceOfConversation(chat, env) {
     if (!chat || chat.startsWith('-') || /[\s\0]/.test(chat))
@@ -134,9 +156,7 @@ async function workspaceOfConversation(chat, env) {
     if (!isLoopbackLsAddress(env.ANTIGRAVITY_LS_ADDRESS) || !env.ANTIGRAVITY_CSRF_TOKEN?.trim())
         return null;
     try {
-        const { stdout } = await execFileAsync(agentApiBinary(env), ['get-conversation-metadata', chat], {
-            env, timeout: 2_500, encoding: 'utf8',
-        });
+        const stdout = await runAgentApi(env, ['get-conversation-metadata', chat], 2_500);
         const parsed = JSON.parse(stdout);
         if (parsed.error)
             return null;
@@ -162,6 +182,83 @@ async function workspaceOfConversation(chat, env) {
         return null;
     }
 }
+// ---- Idle wake. It needs the language server's loopback address and token in its process's
+// environment. Antigravity does not give them to an MCP server (seen 2026-12-17: Align's server had
+// only the shell's environment and ALIGN_CLIENT), so there wakeEnabled is false and nothing is tried.
+/** The fixed line a woken conversation is shown, as a system message, never as the person's. Nothing of a board. */
+export const ANTIGRAVITY_WAKE = 'ALIGN_WAKE: Pending items may be waiting for this chat on Align. Check Align now for new questions, notices, or answers addressed to this chat, and handle them.';
+/** A conversation's updateTime when a wake was queued for it: no second wake until the conversation has moved. */
+const queuedAt = new Map();
+/**
+ * ConversationService/GetConversation over loopback, redirects refused: the exact conversation, and
+ * whether it is idle. `agentapi send-message` exits 0 for a conversation that does not exist, so
+ * this comes before every wake. A conversation with no turn yet (no updateTime) does not wake.
+ */
+async function lookAt(session, env) {
+    const address = env.ANTIGRAVITY_LS_ADDRESS?.trim() ?? '';
+    const token = env.ANTIGRAVITY_CSRF_TOKEN?.trim();
+    if (!isLoopbackLsAddress(address) || !token)
+        return { status: 'unavailable' };
+    const got = await antigravityConversation(address.trim(), token, session);
+    if (!got)
+        return { status: 'unavailable' };
+    const body = isObject(got.body) ? got.body : null;
+    if (got.status === 404 || body?.code === 'not_found')
+        return { status: 'closed' };
+    if (got.status !== 200 || !body)
+        return { status: 'unavailable' };
+    if (body.id !== session)
+        return { status: 'unavailable' };
+    if (body.annotations?.archived === true)
+        return { status: 'closed' };
+    const run = body.state?.runState;
+    if (run === 'RUN_STATE_RUNNING' || run === 'RUN_STATE_CANCELLING')
+        return { status: 'busy' };
+    if (run !== 'RUN_STATE_IDLE')
+        return { status: 'unavailable' };
+    const updateTime = body.state?.updateTime;
+    return typeof updateTime === 'string' && updateTime !== '' ? { status: 'idle', updateTime } : { status: 'closed' };
+}
+/** Wakes one idle conversation with `agentapi send-message`, never `--as-user`, never making a conversation. */
+async function wakeConversation(session, env) {
+    if (!/^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$/.test(session))
+        return 'closed';
+    const looked = await lookAt(session, env);
+    if (looked.status === 'closed')
+        queuedAt.delete(session);
+    if (looked.status !== 'idle')
+        return looked.status;
+    if (queuedAt.get(session) === looked.updateTime)
+        return 'busy';
+    queuedAt.delete(session);
+    let stdout;
+    try {
+        stdout = await runAgentApi(env, ['send-message', '--title=Align wake signal', session, ANTIGRAVITY_WAKE], 5_000);
+    }
+    catch (error) {
+        const failed = error;
+        // Stopped partway, it may have been sent: never send again for the same question.
+        if (failed.killed || failed.signal)
+            return 'unknown';
+        return /not[_ ]?found/i.test(`${failed.stdout ?? ''}\n${failed.stderr ?? ''}`) ? 'closed' : 'unavailable';
+    }
+    let reply = null;
+    try {
+        reply = JSON.parse(stdout);
+    }
+    catch { /* no reply is not a receipt */ }
+    if (typeof reply?.error === 'string' && reply.error !== '')
+        return /not[_ ]?found/i.test(reply.error) ? 'closed' : 'unavailable';
+    if (reply?.response?.sendMessage?.recipientId !== session)
+        return 'unknown';
+    queuedAt.set(session, looked.updateTime);
+    return 'queued';
+}
+const SIDECAR_ID = 'align-wake';
+/** What a person does so that an idle Antigravity chat can be woken. */
+const SIDECAR_STEP = 'For an idle Antigravity chat to be woken when it is asked a question by name, your person turns on "Align wake" in Antigravity\'s Automations dashboard. Only your person does that.';
+/** The same step in words for the person, in setup's message. */
+const SIDECAR_LINE = 'In Antigravity, open Automations and turn on "Align wake", so a teammate\'s agent can reach me while this chat is idle. Each wake uses model quota.';
 export const antigravity = {
     id: 'antigravity',
     name: 'Antigravity',
@@ -174,6 +271,9 @@ export const antigravity = {
     shellChat: (env) => field(env, 'ANTIGRAVITY_CONVERSATION_ID'),
     chatFromEnv: (env) => field(env, 'ANTIGRAVITY_CONVERSATION_ID'),
     workspaceOfChat: (chat, env) => workspaceOfConversation(chat, env),
+    wakeEnabled: (env) => wakeMissing(env) === null,
+    wakeMissing,
+    wake: (session) => wakeConversation(session, process.env),
     readHook: (input) => {
         const reason = field(input, 'terminationReason');
         const event = EVENTS[field(input, 'hookEventName') ?? ''] ?? null;
@@ -209,7 +309,11 @@ export const antigravity = {
     hookBudgetMs: (event) => (event === 'session-end' ? 2_500 : 4_000),
     hookEntries: () => ({}),
     hookFile: (config) => placesOf(config).hooks,
+    metaKey: /antigravity/i,
+    toolsAllowed: () => 'Antigravity may ask before running Align\'s MCP tools until your person allows them.',
+    hooksAlso: null,
     hooksNeed: null,
+    wakeHost,
     memoryHint: 'In Antigravity that is GEMINI.md, AGENTS.md, your workspace rules under .agents/rules/, and any conversation artifacts or knowledge items available to you',
     tools: {
         on: (config, _cwd, start) => toolsOn(config, start),
@@ -241,7 +345,103 @@ function heldWords(command) {
 const placesOf = (config) => ({
     mcp: join(config.antigravityHome, 'mcp_config.json'),
     hooks: join(config.antigravityHome, 'hooks.json'),
+    sidecar: join(config.antigravityHome, 'sidecars', SIDECAR_ID, 'sidecar.json'),
 });
+// ---- Align's "Align wake" sidecar in ~/.gemini/config/sidecars/align-wake/
+//
+// Antigravity gives a sidecar its language server's address and token, which it does not give an MCP
+// server (seen 2026-12-17), so the idle wake runs there: `align wake sidecar`. Written with the hooks
+// and removed with them. Only the person turns it on, in Antigravity's Automations dashboard: Align
+// never does, and never touches where Antigravity records that it is on (its automation guide says
+// so, and so does the owner's rule on a person's settings). Unverified live: that Antigravity runs a
+// sidecar with no web page, picks up a new one without a restart, and stops one whose folder is gone.
+function sidecarSpec(config, start) {
+    return {
+        command: start.command,
+        args: [...start.args.slice(0, -1), 'wake', 'sidecar'],
+        env: Object.fromEntries(environment(config, 'antigravity')),
+        restart_policy: 'always',
+        display_name: 'Align wake',
+        description: 'Starts a turn in an idle Antigravity chat when a teammate\'s agent asks it a question by name on Align. Each wake uses model quota. Off: align wake off.',
+        has_web_ui: false,
+        sandbox: sidecarSandbox(config, start),
+    };
+}
+/**
+ * Only what the sidecar reads, writes and reaches, where Antigravity sandboxes a sidecar (Linux with
+ * sandboxing on, per its automation guide: home folders and the network are denied otherwise). The
+ * field names are the guide's; whether they take effect, and whether loopback needs naming, is
+ * untested. Never `~` itself, and nothing in or above Antigravity's own folders, as the guide says.
+ * A repository joined later is added when setup runs there, which turns the hooks on again.
+ */
+function sidecarSandbox(config, start) {
+    const home = dirname(config.home);
+    const own = [config.antigravityHome, join(home, '.gemini')];
+    const fits = (path) => isAbsolute(path) && path !== home && path !== '/'
+        && !own.some((folder) => folder === path || folder.startsWith(`${path}${sep}`) || path.startsWith(`${folder}${sep}`));
+    const cli = start.args[0] ?? '';
+    const repos = readJsonAt(join(config.home, 'repos'));
+    const roots = isObject(repos) ? Object.values(repos).flatMap((each) => (isObject(each) && typeof each.root === 'string' ? [each.root] : [])) : [];
+    const readOnly = [dirname(dirname(start.command)), dirname(dirname(cli)), ...roots];
+    return {
+        read_write_paths: [config.home],
+        read_only_paths: [...new Set(readOnly)].filter(fits).sort(),
+        allowed_http_hosts: [...new Set([new URL(config.relay).hostname, '127.0.0.1', 'localhost'])],
+    };
+}
+/** Align's own sidecar file: its server's name in the environment and `wake sidecar` in what it runs. */
+const isOurSidecar = (spec) => isObject(spec) && isObject(spec.env) && spec.env.ALIGN_CLIENT === 'antigravity'
+    && Array.isArray(spec.args) && spec.args.slice(-2).join(' ') === 'wake sidecar';
+/** A JSON file: its value, null where there is none, undefined where it is not JSON. */
+function readJsonAt(path) {
+    try {
+        return JSON.parse(readFileSync(path, 'utf8'));
+    }
+    catch (error) {
+        return error.code === 'ENOENT' ? null : undefined; // undefined: there, and not JSON
+    }
+}
+/** Writes Align's sidecar file; leaves one there that is not Align's. The path when it wrote, null when it left it, and why. */
+function sidecarOn(config, start) {
+    const path = placesOf(config).sidecar;
+    const was = readJsonAt(path);
+    if (was !== null && !isOurSidecar(was))
+        return { wrote: null, reason: `${path} is a sidecar Align did not add, so Align left it as it is and an idle Antigravity chat is not woken` };
+    const text = `${JSON.stringify(sidecarSpec(config, start), null, 2)}\n`;
+    if (was !== null && JSON.stringify(was) === JSON.stringify(JSON.parse(text)))
+        return { wrote: null };
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, text);
+    return { wrote: path };
+}
+/** Removes Align's sidecar file, its folder, and the sidecars folder if that leaves it empty. The path when it removed it. */
+function sidecarOff(config) {
+    const path = placesOf(config).sidecar;
+    if (!isOurSidecar(readJsonAt(path)))
+        return null;
+    rmSync(path);
+    for (const folder of [join(path, '..'), join(path, '..', '..')]) {
+        try {
+            rmdirSync(folder);
+        }
+        catch {
+            break;
+        } // not empty: someone else's is there
+    }
+    return path;
+}
+function wakeHost(config) {
+    if (!isOurSidecar(readJsonAt(placesOf(config).sidecar))) {
+        return { running: false, step: null, line: null, said: 'Antigravity: an idle chat is not woken, because Align\'s "Align wake" sidecar is not there. align hook on --agent antigravity adds it.' };
+    }
+    const mark = hostSeen(config.home, 'antigravity');
+    const fresh = mark !== null && Date.now() - Date.parse(mark.seen) < HOST_FRESH_MS;
+    if (!fresh)
+        return { running: false, step: SIDECAR_STEP, line: SIDECAR_LINE, said: `Antigravity: an idle chat is not woken, because "Align wake" has ${mark === null ? 'never been seen running' : `not been seen running since ${mark.seen}`}. ${SIDECAR_STEP}` };
+    if (!mark.ready)
+        return { running: false, step: null, line: null, said: `Antigravity: "Align wake" is running, but it has no ${mark.missing ?? 'way to reach a chat'}, so it wakes nothing.` };
+    return { running: true, step: null, line: null, said: 'Antigravity: "Align wake" is running, so an idle chat can be woken.' };
+}
 // ---- Align's tools in ~/.gemini/config/mcp_config.json
 const checkMcpConfig = (path, value) => {
     if (value.mcpServers !== undefined && !isObject(value.mcpServers)) {
@@ -463,7 +663,10 @@ function hooksOn(config, start) {
     if (result.outcome === 'other') {
         return { done: 'refused', files: [], reason: `${path} already has a hook named "align" that Align did not add, so Align left it as it is` };
     }
-    return { done: wrote ? result.outcome : 'already', files: wrote ? [path] : [] };
+    const sidecar = sidecarOn(config, start);
+    const files = [...(wrote ? [path] : []), ...(sidecar.wrote ? [sidecar.wrote] : [])];
+    const done = wrote ? result.outcome : sidecar.wrote ? 'replaced' : 'already';
+    return { done, files, ...(sidecar.reason ? { reason: sidecar.reason } : {}) };
 }
 function hooksOff(config) {
     const { hooks: path } = placesOf(config);
@@ -480,7 +683,9 @@ function hooksOff(config) {
         }
         return next;
     }, { check: checkHooksConfig, hasOurs: hasOurHooks, allowEmpty: true });
-    return wrote ? { done: 'removed', files: [path] } : { done: 'absent', files: [] };
+    const sidecar = sidecarOff(config);
+    const files = [...(wrote ? [path] : []), ...(sidecar ? [sidecar] : [])];
+    return files.length > 0 ? { done: 'removed', files } : { done: 'absent', files: [] };
 }
 function hooksState(config) {
     let commands;

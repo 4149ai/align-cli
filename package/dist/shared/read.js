@@ -1,5 +1,5 @@
 // What a reader does with what it decrypted: checks it, and holds it to what the relay says of the
-// blob (TYPES.md, sections 3 and 5). Nothing sorts, compares or shows an entry before this.
+// blob. Nothing sorts, compares or shows an entry before this.
 import { validateEntry } from './validate.js';
 /**
  * The entry as every reader holds it, with the relay's times, or why it is left out. Left out: an

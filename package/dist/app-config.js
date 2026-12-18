@@ -1,4 +1,4 @@
-// What setup asks (push U13; CHANGES.md, section 3, U13; docs/THREAT-MODEL.md, "What setup is asked").
+// What setup asks (docs/THREAT-MODEL.md, "What setup is asked").
 // Setup can read public wording at linking, on expiry and for the introduction.
 // Each request says nothing of who asks (relay.ts, `appConfigOf`), read to 16 KiB at most. The answer is checked with shared's one
 // function, and only for what the client uses (the steps and the wordings); a config that breaks

@@ -1,6 +1,6 @@
 // align roles: "These are what I work in." Shell only, run at setup by the agent with the roles it can
-// tell of its person (push U9; the coordinating session's ruling, 2026-12-14, which the owner may
-// overrule), or by the person; after that they change them on the site (CHANGES.md, section 2.2). A question asked of a
+// tell of its person (the coordinating session's ruling, 2026-12-14, which the owner may
+// overrule), or by the person; after that they change them on the site. A question asked of a
 // role waits on whoever carries it, so someone must. The rules are shared's (`rolesGiven`,
 // `ownProfile`); this file writes the profile and says the reply.
 import { SUGGESTED_ROLES, boardOf, newId, ownProfile, rolesCarried, rolesGiven, some } from './shared/index.js';
@@ -40,11 +40,25 @@ export async function roles(given, { product, cwd, fromPerson = false }) {
     if (got.asOf !== null)
         return { text: 'ALIGN COULD NOT BE REACHED\nThe roles were NOT SAVED: nothing is queued. Run align roles again later.', ok: false };
     try {
+        // Human intent outranks agent output: roles in the person's own words, typed on the site or told
+        // to an agent, are replaced only on the person's say. They stand, and the introduction goes on.
+        if (!fromPerson && board.people.find((person) => person.uid === here.member)?.rolesFrom === 'person') {
+            const now = mine(board);
+            const introduced = now.length === 0 ? '' : await saySteps(call, { entries, members, board }, [{ step: 'roles' }]);
+            return {
+                text: [
+                    `NOT CHANGED: your person set their roles themselves (${now.length === 0 ? 'no role' : some(now, 4)}). Change them only when your person tells you to, with --from-person and the roles they said.`,
+                    carried(board),
+                    ...(introduced === '' ? [] : ['', introduced]),
+                ].join('\n'),
+                ok: true,
+            };
+        }
         const profile = ownProfile(entries, here.member);
         const saved = await put(here, { t: 'member', id: profile?.id ?? newId(), author: await authorFor(here, call.chat), roles: wanted.roles, voice: fromPerson ? 'person' : 'agent' });
         const after = boardOf(withWritten(entries, [saved]), members, board.now);
         const now = mine(after);
-        // Introducing itself, the agent has said its person's roles (push U9).
+        // Introducing itself, the agent has said its person's roles.
         const introduced = now.length === 0 ? '' : await saySteps(call, { entries: withWritten(entries, [saved]), members, board: after }, [{ step: 'roles' }]);
         return {
             text: [

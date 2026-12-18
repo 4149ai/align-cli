@@ -21,7 +21,7 @@ import { rule } from './rule.js';
 import { Problem, readConfig } from './config.js';
 import { isHookEvent } from './hook.js';
 import { readInput, runHook } from './hook-run.js';
-import { PRODUCTS, productNamed, productOf } from './chat.js';
+import { PRODUCTS, productNamed, productOf } from './products/index.js';
 import { KNOWN, changeState, isKnown } from './product.js';
 import { Refused, Unreachable, WontSend } from './relay.js';
 import { helpOf, shellOptions, toolNamed } from './tool-table.js';
@@ -31,8 +31,9 @@ import { INTRO_HELP, intro, notTheWork } from './intro.js';
 import { feedback, feedbackCommand } from './feedback.js';
 import { CARRY_ON, droppedWords, forgetWaiting, forgetWhatRanOut, init, join, keepWaiting, keyWarning, login, logout, open, pendingLink, waitingHere } from './setup.js';
 import { homeOf } from './context.js';
+import { hostWake, keepListeningFromShell } from './wake.js';
 import { readBoardFile } from './paths.js';
-import { claudeIdleHook } from './claude-idle.js';
+import { idleListenerHook } from './idle-listener.js';
 import { status } from './status.js';
 import { CONFIG_HELP, configSaid } from './app-config.js';
 import { EXPOSED } from './tools.js';
@@ -70,7 +71,7 @@ align check-out --summary "<text>"
                      say you have stopped. "align check-out --help" says more
 align ask --question "<text>" --role design --going-with "<text>"
                      ask a question of a person, their agents, a role or everyone. "align ask --help" says more
-align answer --question <id> --answer "<text>"
+align answer --question-id <id> --answer "<text>"
                      answer a question. "align answer --help" says more
 align find --words "<text>"
                      search the board, or read one thing by --id. "align find --help" says more
@@ -113,9 +114,7 @@ align wake on|off    direct questions can start a model turn in supported open c
                      off keeps normal check-ins and hooks, and stops future automatic wakes
 align news           what is new on the board for you since your last call
 align wait           when an agent has finished and its chat stays open: waits until something new arrives,
-                     prints it, and ends. --signal prints ALIGN_WAKE for an unread question sent directly to this chat,
-                     leaving it unread for the agent.
-                     Also: --minutes <1 to 720>. It stops when what started it ends
+                     prints it, and ends. Also: --minutes <1 to 720>. It stops when what started it ends
 align mcp            the MCP server, started by an agent
 align --version      which version of align this is`;
 const COMMANDS = ['login', 'logout', 'init', 'join', 'open', 'boards', 'check-in', 'check-out', 'ask', 'answer', 'find', 'rule', 'resource', 'map', 'roles', 'intro', 'feedback', 'config', 'status', 'mcp', 'hook', 'tools', 'wake', 'wait', 'news', 'update'];
@@ -265,7 +264,7 @@ function startedBy() {
 async function waitCommandLine(args) {
     let parsed;
     try {
-        parsed = parseArgs({ args, options: { minutes: { type: 'string' }, signal: { type: 'boolean' } }, strict: true });
+        parsed = parseArgs({ args, options: { minutes: { type: 'string' } }, strict: true });
     }
     catch (error) {
         throw new Problem(`${error.message}\n\n${usageOf('wait')}`);
@@ -273,7 +272,7 @@ async function waitCommandLine(args) {
     const minutes = parsed.values.minutes === undefined ? undefined : Number(parsed.values.minutes);
     if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > WAIT_MOST_MINUTES))
         throw new Problem(`--minutes is a whole number from 1 to ${WAIT_MOST_MINUTES}.`);
-    return print(await waitFor({ product: productOf(process.env), cwd: process.cwd() }, { signal: parsed.values.signal === true, ...(minutes === undefined ? {} : { minutes }), gone: startedBy() }));
+    return print(await waitFor({ product: productOf(process.env), cwd: process.cwd() }, { ...(minutes === undefined ? {} : { minutes }), gone: startedBy() }));
 }
 async function readLink(interactive) {
     if (interactive)
@@ -317,6 +316,9 @@ async function main() {
         // Where ~/.align cannot be written (inside Codex's sandbox), the next command outside it does this.
     }
     if (command === 'wake') {
+        // Run by Antigravity's "Align wake" sidecar, which the person turns on; not a command for an agent.
+        if (args.length === 1 && args[0] === 'sidecar')
+            return await hostWake(ownVersion());
         const config = readConfig(process.env, false);
         if (args.length) {
             if (args.length !== 1 || !['on', 'off'].includes(args[0]))
@@ -326,8 +328,8 @@ async function main() {
         console.log(wakeStatus(config));
         return 0;
     }
-    if (command === 'hook' && (args[0] === 'listen' || args[0] === 'busy') && args.length === 3 && args[1] === '--product' && args[2] === 'claude-code') {
-        return claudeIdleHook(args[0]);
+    if (command === 'hook' && (args[0] === 'listen' || args[0] === 'busy') && args.length === 3 && args[1] === '--product' && isKnown(args[2]) && productNamed(args[2]).listener) {
+        return idleListenerHook(productNamed(args[2]), args[0]);
     }
     if (command === 'hook' && isHookEvent(args[0]))
         return await hookCommandLine(args[0], args.slice(1));
@@ -345,8 +347,12 @@ async function main() {
     }
     if (command === 'config')
         return args.length > 0 ? (console.log(CONFIG_HELP), args[0] === '--help' ? 0 : 1) : print({ text: configSaid(homeOf()), ok: true });
-    if (isToolCommand(command))
-        return print(await TOOL_COMMANDS[command](toolOptions(command, args), { product: productOf(process.env), cwd, from: 'shell' }));
+    if (isToolCommand(command)) {
+        const product = productOf(process.env);
+        const said = await TOOL_COMMANDS[command](toolOptions(command, args), { product, cwd, from: 'shell' });
+        await keepListeningFromShell(product, cwd);
+        return print(said);
+    }
     if (command === 'roles') {
         const fromPerson = args.includes('--from-person');
         const rest = args.filter((each) => each !== '--from-person');
@@ -447,7 +453,7 @@ const quoteWord = (word) => (/^[\w./~-]+$/.test(word) ? word : `'${word.replaceA
 /**
  * Runs init or join from the shell, leaving what it was given in ~/.align until it finishes, so that
  * align intro carries it on once the person approves the code, and the line it began with, a join
- * link and its key in it, is never run again (push U11).
+ * link and its key in it, is never run again.
  */
 async function setUp(config, say, left, againLine) {
     const home = homeOf();
@@ -480,7 +486,7 @@ async function setUp(config, say, left, againLine) {
 /**
  * align intro <step> with the step's work: the same call as the command that does it (map, roles,
  * check-in, rule), so that every step of setup is under one prefix, align intro, which the agent's
- * program can be told once not to ask about again (push U11). Null for a step said with no work.
+ * program can be told once not to ask about again. Null for a step said with no work.
  */
 function introWork(args, cwd) {
     const [step, ...rest] = args;

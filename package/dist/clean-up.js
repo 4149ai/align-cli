@@ -1,9 +1,9 @@
-// Cleaning up (TYPES.md, section 3; CLIENT-STATE.md, section 7): after a read, this account's blobs
+// Cleaning up: after a read, this account's blobs
 // that no longer count are deleted, so that what is kept for good does not grow with edits and
 // removals. What no longer counts is shared's (`noLongerCounting`), the list the site reads too.
 //
 // - Only this account's own: the relay lets the board's owner delete another's blob only on the site,
-//   signed in (`browser-only`, push U2), so the owner's site cleans up the rest.
+//   signed in (`browser-only`), so the owner's site cleans up the rest.
 // - Only while the store is whole: it has a cursor, so it has been whole since its last read of
 //   everything; nothing in it failed to open; and no read since its last read of everything was handed
 //   a blob the store did not admit (`notAdmitted`, which the store keeps), nor the read just made. A

@@ -1,4 +1,4 @@
-// The only file of the new client that holds a board's keys (CLIENT-STATE.md, sections 2 and 4). It
+// The only file of the client that holds a board's keys. It
 // reads the join link's secret (and writes it after the # of the welcome page's link), makes the content key and the key for ids from it, and never lets
 // either out: what leaves is ciphertext, an id made with a keyed hash, or an entry it opened, in
 // memory only. The access token it makes is not a key: it lets the relay know a member, and opens
@@ -37,7 +37,7 @@ function readJoinLink(relay, text) {
 }
 /**
  * The board's welcome page, where the person signs in, links the computer, and watches their agent
- * come on board (push U12; CLIENT-STATE.md, section 5): `{relay}/b/{board}/welcome#{key}`, then
+ * come on board: `{relay}/b/{board}/welcome#{key}`, then
  * `/link` or `/link:{code}`. The key and the code are after the #, which a browser never sends; the
  * origin is always the relay this computer links with. Throws rather than build anything else.
  */

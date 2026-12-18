@@ -1,4 +1,4 @@
-// check_out: "I have stopped." (CHANGES.md, section 2.2; TYPES.md, section 3). The chat's open work
+// check_out: "I have stopped." The chat's open work
 // is rewritten as finished (or merged), with its summary and what it used; each `keep` line becomes
 // a note marked `intent`, and each of `notes` a note, both on the work's paths. What must not be
 // undone is not on the work: keeping it in both places would let them differ. Each `not_done` line
@@ -15,7 +15,7 @@ import { toolNamed } from './tool-table.js';
 import { authorFor, keepOnBoard } from './on-board.js';
 import { put, withWritten } from './write.js';
 const TOOL = toolNamed('check_out');
-export async function checkOut(given, { product, handed, cwd, from }) {
+export async function checkOut(given, { product, handed, cwd, from, ready }) {
     const read = readGiven(TOOL, given);
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
@@ -33,7 +33,7 @@ export async function checkOut(given, { product, handed, cwd, from }) {
         return { text: 'not_done takes one plain line each. Nothing was checked out.', ok: false };
     if (input.pr_url !== undefined && !/^https:\/\//.test(input.pr_url))
         return { text: 'pr_url must be an https address.', ok: false };
-    const call = await openCall({ tool: 'check_out', product, cwd, from, ...(handed === undefined ? {} : { handed }) });
+    const call = await openCall({ tool: 'check_out', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
     const { here, chat, chats, file } = call;
@@ -151,7 +151,7 @@ export async function checkOut(given, { product, handed, cwd, from }) {
     if (review.text)
         lines.push(review.text.trimEnd());
     await recordShown(here, chat, after, [...told.emitted, ...review.shown]);
-    // Once a week at most on this computer, the reply ends by asking the agent for feedback (push U10).
+    // Once a week at most on this computer, the reply ends by asking the agent for feedback.
     const weekly = weeklyLine(here.home);
     return { text: withOwed(after, meOf(call), [lines.join('\n'), ...(told.text === '' ? [] : [told.text]), ...(weekly === null ? [] : [weekly])].join('\n\n')), ok: true };
 }

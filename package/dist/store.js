@@ -1,5 +1,5 @@
-// A board's blobs on this computer, as the relay gave them: ciphertext, never opened on disk
-// (CLIENT-STATE.md, sections 5 and 7). Every chat on the computer shares one store a board, so a new
+// A board's blobs on this computer, as the relay gave them: ciphertext, never opened on disk.
+// Every chat on the computer shares one store a board, so a new
 // chat starts from what is there and asks only for what changed.
 //
 //   store/{kind}.json     { blobs }      one file a kind, so a hook opens only what it needs
@@ -65,8 +65,7 @@ const KINDS = RELAY_KINDS;
 const isKind = (kind) => typeof kind === 'string' && KINDS.includes(kind);
 /**
  * What of a read may be written: each blob that passes the check a blob read back from disk passes,
- * and is of one of the six kinds. The rest is left out and counted (CLIENT-STATE.md, section 7: "left
- * out and counted, never an error").
+ * and is of one of the six kinds. The rest is left out and counted, never an error.
  */
 export function admit(blobs) {
     const kept = [];

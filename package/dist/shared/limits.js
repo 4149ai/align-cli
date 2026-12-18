@@ -1,4 +1,4 @@
-// Every limit of TYPES.md, section 7, in one place. Text limits count JavaScript string length
+// Every limit, in one place. Text limits count JavaScript string length
 // (UTF-16 code units), as the old limits do.
 export const LIMITS = {
     ruleText: 280,
@@ -31,7 +31,7 @@ export const LIMITS = {
     claim: 200,
     answer: 1000,
     goingWith: 200,
-    did: 200, // what an agent did with the answer it accepted (push U14)
+    did: 200, // what an agent did with the answer it accepted
     wherePaths: 5,
     product: 24,
     model: 40,
@@ -53,13 +53,13 @@ export const LIMITS = {
     repositoryName: 60,
     introAgent: 40,
     introNow: 60,
-    introAnswer: 120, // an answer to a plain question of the app config (push U13)
+    introAnswer: 120, // an answer to a plain question of the app config
     feedback: 1000,
     feedbackPerAccount: 10,
     feedbackPerDay: 2000,
     feedbackDays: 365, // how long the relay keeps one
     clientVersion: 40, // the client's version, sent with feedback
-    // Chosen in push U10 (row as), the Slack ask.
+    // The Slack ask.
     email: 254, // an email address, as the standard bounds it
     slackEmails: 20, // in one ask
     slackEmailsGiven: 100, // entries in one ask's list, refused by its length before any other work
@@ -69,7 +69,6 @@ export const LIMITS = {
     pageBlobs: 500,
     pageBytes: 4 * 1024 * 1024,
     markerDays: 30,
-    // Section 7 names no number for these; chosen in push U1 (TYPES.md, section 7, says so).
     // An account's and a computer's, which the relay's documents hold (once the old limits.ts).
     boardsPerAccount: 20,
     computersPerAccount: 10,
@@ -83,7 +82,16 @@ export const LIMITS = {
     branch: 120,
     sha: 64,
 };
-/** How many blobs of a kind a board holds, and what happens at the limit (TYPES.md, section 7). */
+/**
+ * How many blobs of a kind a board holds, and what happens at the limit. A trail (`agent`, `work`,
+ * `note`) makes room: its oldest blob goes, so an agent is never refused a check-in because the
+ * board is old, which matters most on a board set to keep things for good. The board's content
+ * (`rule`, `board`, `question`) is refused instead, and the refusal says what to do. Why each
+ * number: `rule`, the 100 that count and room for two writers at once; `board`, bounded by members
+ * times things, since cleaning up deletes what no longer counts; `question`, notices and receipts
+ * included; `agent`, two days of chats; `work`, a person opening ten chats a day that each check
+ * in twice writes about 1,800 in 90 days. Chosen as starting numbers.
+ */
 export const BLOBS_ON_BOARD = {
     rule: { most: 120, atLimit: 'refused' },
     board: { most: 1500, atLimit: 'refused' },

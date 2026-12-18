@@ -1,5 +1,5 @@
-// What an agent product hands Align and takes from it, as one shape (CLIENT-STATE.md, sections 2 and
-// 3, rule 9), and the settings Align's two optional adapters, its tools and its hooks, add to it.
+// What an agent product hands Align and takes from it, as one shape,
+// and the settings Align's two optional adapters, its tools and its hooks, add to it.
 // Each product's knowledge is in its own file under products/, and nowhere else; which product runs a
 // process is chat.ts's `productOf`. An agent Align cannot tell gets the plain path. Here: the shape,
 // and what every product's settings share (what ~/.align/adapters keeps, and changing a JSON
@@ -13,7 +13,7 @@
 import { realpathSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BROKEN, DEFAULT_RELAY, MISSING, Problem, readJson, writeJson } from './home.js';
+import { BROKEN, DEFAULT_RELAY, MISSING, Problem, readJson, withLock, writeJson } from './home.js';
 import { isObject, readSettings, writeSettings } from './settings-file.js';
 /** The products Align can tell and set up. */
 export const KNOWN = ['claude-code', 'codex', 'antigravity'];
@@ -39,6 +39,36 @@ export function environment({ relay }, client) {
 /** A word as a shell reads it, quoted only where it must be. */
 export const shellWord = (text) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`);
 /** Cuts words to fit `most` characters, at a line where it can, and says that it cut. */
+/**
+ * The hook input and output that Claude Code and Codex share: `hook_event_name`, `session_id`,
+ * `stop_hook_active`; at a turn end `{"decision":"block","reason"}`, else `additionalContext` (plain
+ * words at session start). `most`: how many characters of it reach the chat whole.
+ */
+export function claudeShapedHooks(most) {
+    const events = { SessionStart: 'session-start', PostToolUse: 'after-step', SessionEnd: 'session-end', Stop: 'turn-end' };
+    const names = { 'session-start': 'SessionStart', 'after-step': 'PostToolUse', 'session-end': 'SessionEnd', 'turn-end': 'Stop' };
+    return {
+        readHook: (input) => ({
+            event: events[field(input, 'hook_event_name') ?? ''] ?? null,
+            chat: field(input, 'session_id'),
+            source: field(input, 'source'),
+            model: field(input, 'model'),
+            reason: field(input, 'reason'),
+            cwd: field(input, 'cwd'),
+            subagent: field(input, 'agent_id'),
+            kept: input?.stop_hook_active === true,
+        }),
+        hookOutput: (event, text) => {
+            if (text === '' || event === 'session-end')
+                return '';
+            const words = cutTo(text, most);
+            // At a turn's end the only words that reach the agent are a reason to go on: the turn continues with them.
+            if (event === 'turn-end')
+                return JSON.stringify({ decision: 'block', reason: words });
+            return event === 'session-start' ? words : JSON.stringify({ hookSpecificOutput: { hookEventName: names[event], additionalContext: words } });
+        },
+    };
+}
 export function cutTo(text, most) {
     if (text.length <= most)
         return text;
@@ -78,8 +108,14 @@ export function adapterState(config) {
         ...(codexEnd === 'missing' || codexEnd === 'empty' || codexEnd === 'newline' || codexEnd === 'no-newline' ? { codexEnd } : {}),
     };
 }
+/** Read, change and write ~/.align/adapters under its lock, so that two setups at once lose neither's change. */
 export function changeState(config, change) {
-    writeJson(join(config.home, 'adapters'), change(adapterState(config)));
+    const path = join(config.home, 'adapters');
+    withLock(path, (held) => {
+        const next = change(adapterState(config));
+        held.guard();
+        writeJson(path, next);
+    });
 }
 export const turnedOff = (config, product, part) => adapterState(config).off[product]?.[part] === true;
 /** What marks an entry in an agent's JSON settings as Align's: a tool allowed by name, or the hook's command, whichever copy of align wrote it. */

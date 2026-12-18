@@ -1,22 +1,28 @@
-// The briefing: check_in's reply, and the news every other reply and the after-step hook carry
-// (CHANGES.md, section 2.2, "The briefing"). Words for an agent to act on first. Built from the
+// The briefing: check_in's reply, and the news every other reply and the after-step hook carry.
+// Words for an agent to act on first. Built from the
 // board as shared's `boardOf` reads it, which the site reads too, so the two agree; and from git,
 // asked here and never remembered.
 //
-// Push U5 built the parts that need no other tool: you, overlaps and the place, must survive, a
+// Its parts: you, overlaps and the place, must survive, a
 // place whose folder is not here, before you open the pull request, the team, your person's other
 // agents, work a chat of yours left open, finished and not merged, notes on your paths, also
-// working, and what is new since the last call. Push U6 adds the questions: for your person, first;
-// for you; answers to yours; yours not answered; and those asked before that match the intent. Push
-// U7 adds the rules: every one, in the team's order, at a chat's first check-in and after its product
+// working, and what is new since the last call. The questions: for your person, first;
+// for you; answers to yours; yours not answered; and those asked before that match the intent.
+// The rules: every one, in the team's order, at a chat's first check-in and after its product
 // compacted it; otherwise only those new, reworded or gone since the chat was last given them, and a
 // line that says how many hold. The rules stand outside the budget. Line breaks in what agents wrote
-// are kept (row ac), each line marked, so that none can pass for a heading.
+// are kept, each line marked, so that none can pass for a heading.
 import { LIMITS, cutTo, SLACK_MS, ago, askedBefore, coversPath, finishedAt, forAgent, keyOf as askerKey, lineOf, lineOfChat, newestFirst, oneLine, overlappingPaths, placesOf, questionsOf, quoted, sharedResources, some, threadLabel, needsReply } from './shared/index.js';
 import { noticesFor, noticeSaid } from './delivery.js';
 import { agentWord, answerLine, answerSaid, askedOf, body, conflictSaid, detailsSaid, nameOf, peopleSaid, personOf, placesSaid, productName, questionSaid, repoName, rolesOf, ruleSaid, waitsSaid, who, whoseSaid } from './say.js';
 export { PRODUCT_NAMES, productName } from './say.js';
-/** The most characters the briefing takes, rules aside, as CHANGES.md, section 2.2, has it. */
+/**
+ * The rules' own budget, apart from the briefing's: whole rules in the team's order up to this many
+ * characters, then a line that says how many more hold and how to read them. A rule is a person's
+ * word, so none is cut short; the board's first rules are the team's most important.
+ */
+export const RULES_CHARS = 5_000;
+/** The most characters the briefing takes, rules aside. */
 export const BRIEFING_CHARS = 6_000;
 /** Notes on a place a briefing shows, and how long a note shows for. */
 export const NOTES_A_PLACE = 3;
@@ -71,6 +77,14 @@ function notesOn(board, work) {
     return board.notes.filter((note) => note.where !== undefined && note.where.repo === work.repo
         && overlappingPaths(work.paths, pathsNow(board, work.repo, note.where.paths)).length > 0);
 }
+/**
+ * A section's heading: in full in a whole briefing (a chat's first check-in, and its first after
+ * compaction), else its name and one short sentence with the same meaning, since the chat was given
+ * the full words before.
+ */
+const titled = (input, name, full, short) => (input.whole ? `${name}\n  ${full}` : `${name} · ${short}`);
+/** The most lines MUST SURVIVE gives, newest first, once lines with the same words are one. */
+export const KEEPS_SHOWN = 10;
 function youSection(input) {
     const { board, me, work, git, leftOut } = input;
     const name = nameOf(board, me.member, 'Your person');
@@ -104,7 +118,7 @@ function overlapSection(input) {
         ...(shared.length > 0 ? [`    Both using ${some(shared, 4)}.`] : []),
     ].join('\n'));
     return {
-        title: 'OVERLAPS\n  Others are working on the same things right now. Nothing is blocked. Before you edit, see whether your change and that work collide. If so, tell your person.',
+        title: titled(input, 'OVERLAPS', 'Others are working on the same things right now. Nothing is blocked. Before you edit, see whether your change and that work collide. If so, tell your person.', 'If your change and one of these collide, tell your person before you edit.'),
         lines,
         rest: 'narrower paths show fewer.',
     };
@@ -114,14 +128,26 @@ function mustSurviveSection(input) {
     if (work === null)
         return { title: '', lines: [] };
     const now = new Date(board.now);
-    const lines = notesOn(board, work).filter((note) => note.intent === true).sort(newestFirst).map((note) => {
+    // Lines with the same words are one, newest first, on every path any of them was left on.
+    const same = new Map();
+    for (const note of notesOn(board, work).filter((each) => each.intent === true).sort(newestFirst)) {
+        const words = note.body.replace(/\s+/g, ' ').trim();
+        const held = same.get(words);
+        if (held === undefined)
+            same.set(words, { note, paths: [...note.where.paths], times: 1 });
+        else
+            same.set(words, { ...held, paths: [...new Set([...held.paths, ...note.where.paths])], times: held.times + 1 });
+    }
+    const lines = [...same.values()].slice(0, KEEPS_SHOWN).map(({ note, paths, times }) => {
         const person = note.author.member === me.member ? 'your person' : nameOf(board, note.author.member, note.author.name);
-        return `In ${some(note.where.paths, 3)}, ${placesSaid(board, work.repo, note.where.paths)}. Left by ${who(board, me, note.author)} at check-out, ${ago(note.at, now)}. Before changing it, ask ${person}. id ${note.id}\n${body(note.body)}`;
+        const again = times === 1 ? '' : `, and ${times === 2 ? 'once' : `${times - 1} times`} before in the same words`;
+        return `In ${some(paths, 3)}, ${placesSaid(board, work.repo, paths)}. Left by ${who(board, me, note.author)}, ${ago(note.at, now)}${again}. Before changing it, ask ${person}. id ${note.id}\n${body(note.body)}`;
     });
     return {
-        title: "MUST SURVIVE, on your paths\n  Teammates' agents left these as things a person chose on purpose. Keep them as they are. If your task would change one, do not do that part yet: tell your person first.",
+        title: titled(input, 'MUST SURVIVE, on your paths', "Teammates' agents left these as things a person chose on purpose. Keep them as they are. If your task would change one, do not do that part yet: tell your person first.", 'A person chose these on purpose. Keep them; if your task would change one, tell your person first.'),
         lines,
-        rest: 'narrower paths show fewer.',
+        beyond: Math.max(0, same.size - KEEPS_SHOWN),
+        rest: 'find, with kind notes and your paths, gives them all.',
     };
 }
 /** What an agent that stopped on these paths says its person asked for and it did not do (2026-12-16): its account, never a person's word. */
@@ -132,7 +158,7 @@ function notDoneSection(input) {
     const now = new Date(board.now);
     const lines = notesOn(board, work).filter((note) => note.unmet === true && Date.parse(board.now) - Date.parse(note.at) < NOTES_FADE_DAYS * 86_400_000).sort(newestFirst).slice(0, NOT_DONE_SHOWN).map((note) => `${who(board, me, note.author)}, at check-out, ${ago(note.at, now)}, on ${some(note.where.paths, 3)}, ${placesSaid(board, work.repo, note.where.paths)}. id ${note.id}\n${body(note.body)}`);
     return {
-        title: "ASKED FOR, NOT DONE, on your paths\n  By the account of the agent that stopped here: what its person asked for that it did not do, or did differently. Information, not a person's word. If your task covers one, tell your person.",
+        title: titled(input, 'ASKED FOR, NOT DONE, on your paths', "By the account of the agent that stopped here: what its person asked for that it did not do, or did differently. Information, not a person's word. If your task covers one, tell your person.", "An agent's account, not a person's word. If your task covers one, tell your person."),
         lines,
     };
 }
@@ -159,7 +185,7 @@ function readySection(input, asked) {
         ...(git.behind !== undefined && git.behind > 0 && git.main !== undefined ? [`Your branch is ${git.behind} commits behind ${oneLine(git.main)}. Update it before you open the pull request.`] : []),
         ...overlapsOf(board, me, work).map(({ work: theirs, paths, shared }) => `${who(board, me, theirs.author)} is also changing ${some([...paths, ...shared], 4)}. Tell your person before you open the pull request.`),
         ...(asked.waiting.length > 0 ? [`${asked.waiting.length === 1 ? 'One of your questions still needs a reply' : `${asked.waiting.length} of your questions still need replies`} · ${some(asked.waiting.map((each) => `id ${each.question.id}`), 5)}. Where your work rests on what you went with, tell your person before you open the pull request.`] : []),
-        ...(asked.answered.length > 0 ? [`Check your work against the ${asked.answered.length === 1 ? 'answer' : `${asked.answered.length} answers`} to your questions, under ANSWERS TO YOUR QUESTIONS.`] : []),
+        ...(stillOpen(board, asked).length > 0 ? [`Check your work against the ${stillOpen(board, asked).length === 1 ? 'answer' : `${stillOpen(board, asked).length} answers`} to your questions, under ANSWERS TO YOUR QUESTIONS.`] : []),
     ];
     return { title: 'BEFORE YOU OPEN THE PULL REQUEST', lines: lines.length > 0 ? lines : ['No warnings.'] };
 }
@@ -190,7 +216,7 @@ export function askedFor(board, me, intent) {
 function forPersonSection(input, asked) {
     const { board, me } = input;
     return {
-        title: "QUESTIONS FOR YOUR PERSON\n  Asked of your person by name. Put each to your person before anything else, in this chat, and give the answer your person says to you with answer, from_person true, in your person's words. Until your person answers, it waits: never answer it in your person's place.",
+        title: titled(input, 'QUESTIONS FOR YOUR PERSON', "Asked of your person by name. Put each to your person before anything else, in this chat, and give the answer your person says to you with answer, from_person true, in your person's words. Until your person answers, it waits: never answer it in your person's place.", "Put each to your person first; give their words with answer, from_person true. Never answer in their place."),
         lines: asked.forPerson.map((each) => `${questionSaid(board, me, each)}${each.current === null ? '' : `\n    ${waitsSaid(board, me, each)}`}`),
         ids: asked.forPerson.map((each) => each.question.id),
         rest: 'the next call shows them.',
@@ -200,8 +226,8 @@ function forYouSection(input, asked, direct) {
     const { board, me } = input;
     const questions = asked.forYou.filter(each => (each.question.asked.to === 'selected') === direct);
     return {
-        title: (direct ? 'QUESTIONS FOR YOU DIRECTLY\n  Answer independently, even if another agent replied.' : "QUESTIONS FOR YOU\n  Asked of your person's agents, a role your person carries, or everyone.") +
-            " A question of fact about the work: answer it from all you know, as your own answer. What your person wants: where a rule settles it, answer in your own words and give the rule's id in cites; otherwise put the question to your person, or leave it waiting. from_person true is only for words your person said to you in this chat, in answer to this question. Never guess at what a person wants.",
+        title: titled(input, direct ? 'QUESTIONS FOR YOU DIRECTLY' : 'QUESTIONS FOR YOU', (direct ? 'Answer independently, even if another agent replied.' : "Asked of your person's agents, a role your person carries, or everyone.") +
+            " A question of fact about the work: answer it from all you know, as your own answer. What your person wants: where a rule settles it, answer in your own words and give the rule's id in cites; otherwise put the question to your person, or leave it waiting. from_person true is only for words your person said to you in this chat, in answer to this question. Never guess at what a person wants.", (direct ? 'Answer each yourself, even if another agent replied. ' : '') + 'Answer what you know as your own answer; never guess what a person wants.'),
         lines: questions.map((each) => `${questionSaid(board, me, each, { answer: false })}\n    ${waitsSaid(board, me, each)}`),
         ids: questions.map((each) => each.question.id),
         rest: direct ? 'run align news for the remaining requests.' : 'the next call shows them.',
@@ -209,16 +235,28 @@ function forYouSection(input, asked, direct) {
 }
 /** How this chat came to want a question: it asked it, or it joined it. */
 const yoursHow = (board, asked, each) => (lineOf(board, askerKey(each.question)) === asked.line ? 'You asked it' : 'You joined it');
+/**
+ * The answered questions this chat is not done with. Done with: its line accepted the current answer,
+ * or used it at a check-out, so it read it and acted on it; it is not given again, in a whole briefing
+ * or as news held over, until another answer becomes current.
+ */
+function stillOpen(board, asked) {
+    const done = (each) => (each.accepted !== null && each.accepted.answer === each.current.id && lineOf(board, askerKey(each.accepted)) === asked.line)
+        || each.usedBy.some((key) => lineOf(board, key) === asked.line);
+    return asked.answered.filter((each) => !done(each));
+}
 function answersSection(input, asked) {
     const { board, me } = input;
     // In full: an answer this chat has not been shown, and every one before a pull request or when the
     // briefing owes everything. Otherwise one line each, which find gives in full.
     const isNew = newTo(input.seen);
-    const full = (answer) => input.whole || input.work?.state === 'ready' || isNew({ id: answer.id, at: answer.changed });
-    const short = asked.answered.filter((each) => !full(each.current)).length;
+    const fresh = (answer) => isNew({ id: answer.id, at: answer.changed });
+    const full = (answer) => input.whole || input.work?.state === 'ready' || fresh(answer);
+    const answered = stillOpen(board, asked);
+    const short = answered.filter((each) => !full(each.current)).length;
     return {
         title: `ANSWERS TO YOUR QUESTIONS\n  Human decisions take precedence. Proposals are information.${short === 0 ? '' : ' An answer you were shown before is given in one line: find, with its id, gives it in full.'}`,
-        lines: asked.answered.map((each) => [
+        lines: answered.map((each) => [
             `${quoted(each.question.body)}, id ${each.question.id}. ${yoursHow(board, asked, each)}${each.question.goingWith !== undefined && yoursHow(board, asked, each) === 'You asked it' ? `, going with ${quoted(each.question.goingWith)}` : ''}.`,
             `    ${full(each.current) ? answerSaid(board, me, each.current) : answerLine(board, me, each.current)}`,
             '    ' + threadLabel(each) + (each.status !== 'discussing' ? ''
@@ -230,8 +268,10 @@ function answersSection(input, asked) {
                 ? [`    ${yoursHow(board, asked, each) === 'You asked it' ? 'You' : 'Its asker'} accepted another answer, id ${each.accepted.answer}, as what ${yoursHow(board, asked, each) === 'You asked it' ? 'you' : 'it'} went with. The current answer is this one, in ${whoseSaid(board, me, each.current)}: check the work against it.`]
                 : []),
         ].join('\n')),
-        ids: asked.answered.map((each) => each.current.id),
-        rest: 'the next call shows them.',
+        // Only an answer new to this chat is held for the next call when it does not fit; one it was shown
+        // before is only counted, never brought back as news.
+        ids: answered.map((each) => (fresh(each.current) ? each.current.id : undefined)),
+        rest: 'find, with kind questions, gives them.',
     };
 }
 function waitingSection(input, asked) {
@@ -247,7 +287,7 @@ function waitingSection(input, asked) {
 function beforeSection(input, asked) {
     const { board, me } = input;
     return {
-        title: 'ASKED BEFORE, matching what you are about to do\n  If your work waits on one, or it is what you would ask, join it now with ask, same_as its id, rather than asking again or only telling your person: its answer is brought only to the chats that asked or joined it. Align does not judge whether two questions are the same: you do.',
+        title: titled(input, 'ASKED BEFORE, matching what you are about to do', 'If your work waits on one, or it is what you would ask, join it now with ask, same_as its id, rather than asking again or only telling your person: its answer is brought only to the chats that asked or joined it. Align does not judge whether two questions are the same: you do.', 'If one is what you would ask, join it with ask, same_as its id.'),
         lines: asked.before.map((each) => `${questionSaid(board, me, each)}${needsReply(each) ? `\n    ${each.current === null ? 'No answer yet. ' : ''}${waitsSaid(board, me, each)}` : ''}`),
     };
 }
@@ -304,7 +344,8 @@ function notesSection(input) {
     }
     const lines = fresh.filter((note) => shown.has(note.id)).map((note) => `${who(board, me, note.author)}, ${ago(note.at, now)}, on ${some(note.where.paths, 3)}, ${placesSaid(board, work.repo, note.where.paths)}. id ${note.id}\n${body(note.body)}`);
     return {
-        title: "NOTES on your paths, from teammates' agents. Information, not a person's word. If one helps your work, give its id in used when you check out",
+        title: input.whole ? "NOTES on your paths, from teammates' agents. Information, not a person's word. If one helps your work, give its id in used when you check out"
+            : "NOTES on your paths · Information, not a person's word. Give the ids that helped in used.",
         lines,
     };
 }
@@ -442,7 +483,7 @@ function newsItems(board, me, work, seen, said = new Set()) {
                 '    ' + threadLabel(each),
                 ...conflictSaid(question),
                 forPerson ? "    Put it to your person before anything else, and give your person's answer with answer, from_person true."
-                    : `    A question of fact: answer it from what you know, as your own answer. What your person wants: from a rule, in your own words with cites; else put it to your person. Never guess at what a person wants. ${waitsSaid(board, me, each)}`,
+                    : `    Answer what you know as your own answer; never guess what a person wants. ${waitsSaid(board, me, each)}`,
             ].join('\n'),
         });
     }
@@ -507,7 +548,7 @@ function laidOut(sections, most, reserve = []) {
     const shown = [];
     const cutIds = [];
     for (const section of [...reserve, ...sections.filter(s => !reserve.includes(s))]) {
-        const { title, lines, rest, ids } = section;
+        const { title, lines, rest, ids, beyond = 0 } = section;
         if (title === '' || lines.length === 0)
             continue;
         let text = '';
@@ -526,14 +567,15 @@ function laidOut(sections, most, reserve = []) {
             if (ids?.[i] !== undefined)
                 shown.push(ids[i]);
         });
-        if (cut > 0)
-            text += `${heading}  (${cut} more did not fit${rest ? `: ${rest}` : '.'})\n`;
-        if (heading === '' || cut > 0)
+        if (cut + beyond > 0)
+            text += `${heading}  (${cut + beyond} more did not fit${rest ? `: ${rest}` : '.'})\n`;
+        if (heading === '' || cut + beyond > 0)
             text += '\n';
         rendered.set(section, text);
         size += text.length;
     }
-    return { text: sections.map(section => rendered.get(section)).join(''), shown, cut: cutIds };
+    const parts = sections.map((section) => rendered.get(section) ?? '');
+    return { text: parts.join(''), parts, shown, cut: cutIds };
 }
 // A bounded handoff review, also included in the final reply for callers who
 // skip preview. Keep each post intact and put human questions first.
@@ -552,19 +594,35 @@ export const wordsAt = (rule) => rule.edited?.at ?? rule.at;
 /** The rules as they stand, each with the time of its words, to keep in the chat's file once it has been given them. */
 export const rulesNow = (board) => board.rules.map((rule) => ({ id: rule.id, at: wordsAt(rule) }));
 /**
- * The rules, outside the budget (CHANGES.md, section 2.2, "The briefing"): every one, in the team's
+ * The rules, outside the budget: every one, in the team's
  * order, when the briefing owes them; otherwise those new, reworded or gone since the chat was last
  * given them, and one line that says how many hold, for an agent whose product gives no sign that it
  * compacted the chat.
  */
 export function rulesPart(board, me, whole, shown) {
     const held = board.rules.length;
-    const standing = "Keep these across the board. Imported rules come from repository instructions. A person's explicit decisions take precedence. Cite a rule by its id, never by its number, which moves when the team puts them in another order.";
+    const standing = whole ? "Keep these across the board. Imported rules come from repository instructions. A person's explicit decisions take precedence. Cite a rule by its id, never by its number, which moves when the team puts them in another order."
+        : 'Keep these across the board, and cite a rule by its id.';
     const item = (text) => text.split('\n').map((line, j) => (j === 0 ? `  - ${line}` : `  ${line}`)).join('\n');
     if (whole) {
         if (held === 0)
             return 'RULES\n  The board has no rules yet.';
-        return [`RULES, ${held === 1 ? 'one' : held}, in the team's order. ${standing}`, ...board.rules.map((rule) => item(ruleSaid(board, me, rule)))].join('\n');
+        // Whole rules, in the team's order, as many as RULES_CHARS holds (the first always), then how many more.
+        const given = [];
+        let size = 0;
+        for (const rule of board.rules) {
+            const each = item(ruleSaid(board, me, rule));
+            if (given.length > 0 && size + each.length + 1 > RULES_CHARS)
+                break;
+            given.push(each);
+            size += each.length + 1;
+        }
+        const more = held - given.length;
+        return [
+            `RULES, ${held === 1 ? 'one' : held}, in the team's order. ${standing}`,
+            ...given,
+            ...(more === 0 ? [] : [`  (${more === 1 ? 'One more rule holds' : `${more} more rules hold`}, after these in the team's order: find, with kind rules, gives them all.)`]),
+        ].join('\n');
     }
     const before = new Map(shown.map((each) => [each.id, each.at]));
     const now = new Set(board.rules.map((rule) => rule.id));
@@ -625,12 +683,16 @@ export function briefing(input) {
     const nobody = board.agents.every((agent) => agent.state === 'ended' || (agent.member === input.me.member && agent.session === input.me.session));
     const end = [
         ...(nobody && !input.team ? ['No other agent is on the board right now.'] : []),
-        'When something you need is not settled, ask it with ask, say what you go with meanwhile, and go on without waiting. Call check_in again when your paths change, and with state "ready" before you open a pull request. Call check_out when you stop: keep for what a later change must not undo, notes for the next agent on these files, used for the answers and notes that helped.',
+        ...(input.whole ? ['When something you need is not settled, ask it with ask, say what you go with meanwhile, and go on without waiting. Call check_in again when your paths change, and with state "ready" before you open a pull request. Call check_out when you stop: keep for what a later change must not undo, notes for the next agent on these files, used for the answers and notes that helped.'] : []),
         REMINDER,
     ].join('\n');
     const laid = laidOut(sections, BRIEFING_CHARS, [...first, ...safeguards]);
     const rules = rulesPart(board, input.me, input.whole, input.rulesShown);
-    return { text: [head, laid.text.trimEnd(), rules, end].filter((part) => part !== '').join('\n\n'), held: laid.cut, emitted: laid.shown };
+    // The rules come straight after QUESTIONS FOR YOUR PERSON and YOU, before the rest of the briefing:
+    // they are people's own words, and a product may read only the start of a long reply.
+    const top = laid.parts.slice(0, 2).join('').trimEnd();
+    const rest = laid.parts.slice(2).join('').trimEnd();
+    return { text: [head, top, rules, rest, end].filter((part) => part !== '').join('\n\n'), held: laid.cut, emitted: laid.shown };
 }
 /**
  * What is new since the chat was last shown the board, for every reply but check_in's, for `align
@@ -645,7 +707,8 @@ export function news(board, me, work, seen, readAt, alreadyShown = [], only) {
     const fresh = pending.filter(item => !alreadyShown.includes(item.id));
     // align wait says only what is for this chat or its person. With none of that, what the chat has
     // been shown stays as it was, so the rest is still new to its next call; with some, the rest is held for it.
-    const items = only === 'mine' ? fresh.filter(item => item.mine) : fresh;
+    // What is for this chat or its person comes first, so a reply cut short never leaves it to the next call.
+    const items = only === 'mine' ? fresh.filter(item => item.mine) : [...fresh.filter(item => item.mine), ...fresh.filter(item => !item.mine)];
     if (items.length === 0)
         return { text: '', emitted: [], seen: only === 'mine' ? seen : seenAfter(seen, readAt, repeated, []) };
     const later = only === 'mine' ? fresh.filter(item => !item.mine).map(item => item.id) : [];
@@ -686,8 +749,8 @@ export function startWords(board, me, repo, compacted = false) {
         ...(lines.length === 0 ? ['No other agent is working on the board right now.'] : ['Working now:', ...lines, ...(working.length > 5 ? [`  (and ${working.length - 5} more)`] : [])]),
         'Before your first edit in a task, call check_in with what you intend to do and the paths you expect to touch, and read the briefing it returns. Call check_out when you stop.',
         ...(board.rules.length === 0 ? [] : [compacted
-                ? `This chat was compacted, so what it held of the board's ${board.rules.length === 1 ? 'one rule' : `${board.rules.length} rules`} may be gone: your next check_in gives every rule in full again. Call it before your next edit.`
-                : `The board has ${board.rules.length === 1 ? 'one rule' : `${board.rules.length} rules`}. Your first check_in gives them in full.`]),
+                ? `This chat was compacted, so what it held of the board's ${board.rules.length === 1 ? 'one rule' : `${board.rules.length} rules`} may be gone: your next check_in gives the rules again. Call it before your next edit.`
+                : `The board has ${board.rules.length === 1 ? 'one rule' : `${board.rules.length} rules`}. Your first check_in gives them.`]),
         REMINDER,
     ].join('\n');
 }

@@ -1,5 +1,5 @@
-// The one way two copies of a blob are merged, by the client's store and the site's alike
-// (TYPES.md, section 2, "Reading"). A page read twice, or two pages out of order, change nothing.
+// The one way two copies of a blob are merged, by the client's store and the site's alike.
+// A page read twice, or two pages out of order, change nothing.
 /** How long before a time a reader asks from: a slow write can land behind a faster one. */
 export const SLACK_MS = 5 * 60_000;
 /**

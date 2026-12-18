@@ -25,6 +25,11 @@ export const CLIENT_SETTINGS = {
         /** How long one wait lasts at most when nothing new arrives, in minutes; then the agent is woken to say so. */
         longestMinutes: { default: 480, min: 10, max: 720 },
     },
+    /** Idle wake. */
+    wake: {
+        /** How often this computer reads a board for a question sent to one of its open chats. One read serves every chat on that board. Never under the listeners' own 30-second step. */
+        everySeconds: { default: 30, min: 30, max: 300 },
+    },
 };
 /** A version as the client's are numbered: three whole numbers, none with a leading zero, each at most four digits. */
 const VERSION = /^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$/;

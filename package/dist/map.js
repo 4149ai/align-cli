@@ -1,4 +1,4 @@
-// map: "What the board is." (CHANGES.md, section 2.2; TYPES.md, section 3, "Places").
+// map: "What the board is."
 // With nothing, it reads the map back: the board's name and about line, and each repository with its
 // places, each with its id. Given any of name, about, places or remove, it checks all of it first, and
 // a problem anywhere saves nothing. Then it writes one change at a time (the board's name and about
@@ -224,7 +224,7 @@ function partOf(entry) {
     return t === 'board-name' || t === 'board-about' ? 'board' : 'places';
 }
 /**
- * The steps of an introduction a map call says, from what the board shows after it (push U9): a part the
+ * The steps of an introduction a map call says, from what the board shows after it: a part the
  * call was given is said once every write of it is on the board, so a call given again after it stopped
  * partway says it then. `board` once the board has a name; `places` once this repository has a place.
  */
@@ -237,13 +237,13 @@ function stepsOf(input, plan, wrote, after, repo) {
         steps.push({ step: 'places', repo });
     return steps;
 }
-export async function map(given, { product, handed, cwd, from }) {
+export async function map(given, { product, handed, cwd, from, ready }) {
     const read = readGiven(TOOL, given);
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
     const writing = ['name', 'about', 'places', 'remove'].some((field) => input[field] !== undefined);
-    const call = await openCall({ tool: 'map', product, cwd, from, ...(handed === undefined ? {} : { handed }) });
+    const call = await openCall({ tool: 'map', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
     const got = await readBoard('map', call);

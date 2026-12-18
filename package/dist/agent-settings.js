@@ -37,7 +37,7 @@ export const SUGGEST_ALIGN = 'Later, if you work on a team where others own part
 /**
  * Printed last by align init and align join when they did not add the tools themselves: run by an
  * agent they cannot tell, with --no-tools, or where adding them failed (adapters.ts). The agent asks its person once whether to add Align's
- * tools for next time (board H2Agent, 2026-12-11), in place of telling them to start a new session:
+ * tools for next time (2026-12-11), in place of telling them to start a new session:
  * this session goes on with the align commands. Asked alone and waited for, before what to put on
  * the board: in the owner's first onboarding the question was buried in a long message and never
  * answered (2026-12-12).

@@ -1,5 +1,5 @@
-// check_in: "I am starting this, in these files." (CHANGES.md, section 2.2; TYPES.md, section 3,
-// "Agents and work"). One `work` entry for each repository of the board the paths are in, rewritten
+// check_in: "I am starting this, in these files."
+// One `work` entry for each repository of the board the paths are in, rewritten
 // while it is open; the chat's `agent` entry kept up; and the briefing as the reply.
 //
 // What else a check-in does, by ids the client holds and never by guessing from words:
@@ -11,7 +11,7 @@
 //
 // The same check-in again, straight after (`lastCall`, a keyed hash of what it was given), brings the
 // whole briefing once more, since the reply may have been lost; after that, while nothing of this
-// chat's changes, it brings a short reply and only what is new (push U6).
+// chat's changes, it brings a short reply and only what is new.
 import { recordShown } from './delivery.js';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -48,11 +48,11 @@ export function movedPlaces(board, repo, root) {
     return out;
 }
 /**
- * The edit that keeps a repository's name and address as this clone's remote says them (row k;
- * TYPES.md, section 3, "Paths and repositories"), or null when they are as stored. Only from a remote:
+ * The edit that keeps a repository's name and address as this clone's remote says them,
+ * or null when they are as stored. Only from a remote:
  * two clones with no remote, in folders of different names, would rewrite each other's. An address
  * that is another address than the one stored is not changed here: the repository moved, or the file
- * was copied into another, which is put to the person (CLIENT-STATE.md, section 6; push U8).
+ * was copied into another, which is put to the person.
  */
 export function repositoryKeptCurrent(board, entries, repo, root, author) {
     const repository = board.repositories.find((each) => each.id === repo);
@@ -105,12 +105,12 @@ export function repositoryOf(call, board, named) {
     }
     return `This repository is not on the board yet, or its ${BOARD_FILE} does not say which one it is. Tell your person; on their say, ${setUpWords(call.from, here.conn.boardId)} in this repository, which puts it on the board.`;
 }
-export async function checkIn(given, { product, handed, cwd, from }) {
+export async function checkIn(given, { product, handed, cwd, from, ready }) {
     const read = readGiven(TOOL, given);
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
-    const call = await openCall({ tool: 'check_in', product, cwd, from, ...(handed === undefined ? {} : { handed }) });
+    const call = await openCall({ tool: 'check_in', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
     const { here, chat, chats, file } = call;
@@ -231,7 +231,7 @@ export async function checkIn(given, { product, handed, cwd, from }) {
     }
     const after_ = boardOf(withWritten(got.entries, written), members, now);
     // Introducing itself, the chat's first check-in says the step now, from its intent cut to the blank;
-    // the work keeps the intent whole (push U9).
+    // the work keeps the intent whole.
     let introduced = '';
     const introducing = await introducingChat(call);
     const nowSaid = introducing !== null && after_.intros.some((each) => each.step === 'now' && each.unknown !== true && each.author.member === here.member && each.author.agent.session === introducing.chat);
@@ -282,7 +282,7 @@ export async function checkIn(given, { product, handed, cwd, from }) {
     return { text: withOwed(after_, me, [...once, told.text, ...(introduced === '' ? [] : [introduced]), ...(newer === null ? [] : [newer])].join('\n\n')), ok: true };
 }
 /**
- * What a repository's `.align-board` needs from a person (CLIENT-STATE.md, section 6), said once for
+ * What a repository's `.align-board` needs from a person, said once for
  * each repository and board on this computer: the file names a board this computer has not joined, and
  * another is used; the file is missing, or cannot be read, and what this computer noted is used; the
  * file names a repository of the board whose address is another than this clone's.

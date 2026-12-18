@@ -1,7 +1,7 @@
-// Cleaning up (TYPES.md, section 3, "Cleaning up"): the blobs that no longer count, which their
+// Cleaning up: the blobs that no longer count, which their
 // writer, or the board's owner, deletes so that what is kept for good does not grow with edits and
-// removals. One list for every reader that cleans up: the client (push U7) and the site. The site's
-// own copy (`web/src/logic/clean-up.ts`, push S0) reads the same and is to be replaced by this one by
+// removals. One list for every reader that cleans up: the client and the site. The site's
+// own copy (`web/src/logic/clean-up.ts`) reads the same and is to be replaced by this one by
 // an S push; a U push does not edit the site.
 //
 // Only a reader that holds the whole board may ask, with nothing in it that did not open: one that

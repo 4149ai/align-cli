@@ -1,4 +1,4 @@
-// Who this chat is (CLIENT-STATE.md, section 3): the product's own id for it, read the same way by the
+// Who this chat is: the product's own id for it, read the same way by the
 // server, the hooks and the shell commands; the small file the session-start hook writes for the
 // product's own process; and the chat's file under the board.
 //
@@ -19,36 +19,6 @@ import { basename, isAbsolute, join } from 'node:path';
 import { LIMITS } from './shared/index.js';
 import { Busy, namesIn, pruneLeftovers, readJson, where, withLock, writeJson } from './home.js';
 import { isProductId } from './product.js';
-import { antigravity } from './products/antigravity.js';
-import { claudeCode } from './products/claude-code.js';
-import { codex } from './products/codex.js';
-import { plain } from './products/plain.js';
-const BY_ID = {
-    'claude-code': claudeCode,
-    codex,
-    antigravity,
-};
-export const PRODUCTS = [claudeCode, codex, antigravity];
-/** One of the products Align can tell and set up, by its id. */
-export const productNamed = (id) => BY_ID[id];
-/**
- * The product that runs this process. A hook is told it: setup registers each hook as
- * `align hook <event> --product claude-code` (or `codex`), and that name comes first, so a hook never
- * guesses. Then the name a product's MCP client gave, where the server has one. Then the environment,
- * where exactly one product's signs are there. A name that is no product's, signs of both (Codex
- * started from a shell Claude Code opened) or of none: the plain path.
- */
-export function productOf(env, { named, clientName } = {}) {
-    if (named)
-        return PRODUCTS.find((product) => product.id === named) ?? plain;
-    if (clientName) {
-        const found = PRODUCTS.find((product) => product.isClient(clientName));
-        if (found !== undefined)
-            return found;
-    }
-    const running = PRODUCTS.filter((product) => product.runs(env));
-    return running.length === 1 ? running[0] : plain;
-}
 // ---- Processes
 /** When a process started, as an ISO time, or null where that cannot be found out (no `ps -o lstart`). Tells a process from a later one given its number. */
 export function processStart(pid) {
@@ -95,7 +65,7 @@ export function ancestors(ppid = process.ppid) {
  * The nearest process that outlives a command: its parent, or, past a shell or npm or npx started for
  * this one command, the first process above them (the walk `align wait` does). `LEVELS` steps at most.
  * For Claude Code this is the `claude` process, the parent of every hook, the server and the shell
- * when nothing stands between (P0, C8).
+ * when nothing stands between.
  */
 export function outliving(ppid = process.ppid) {
     let pid = ppid;
@@ -141,9 +111,9 @@ export const writeByProcess = (home, boardId, pid, file) => writeJson(join(where
  * A tool call that names its chat also leaves the file for the product's process where none is
  * (`keepCallChat`), so that the shell of a chat whose hooks have not run is still that chat.
  *
- * The product's variable in the environment (CLAUDE_CODE_SESSION_ID) is not read. No row of
- * P0-ANSWERS.md shows it right without the file for the server and the shell alike: C5 and C7 show the
- * server's wrong after /clear and on headless --continue, and the shell's alone (C4) would make the
+ * The product's variable in the environment (CLAUDE_CODE_SESSION_ID) is not read. No run of Claude
+ * Code showed it right without the file for the server and the shell alike (products/claude-code.ts): the
+ * server's is wrong after /clear and on headless --continue, and the shell's alone would make the
  * server and the shell of one chat two agents.
  */
 export function chatOf({ home, boardId, product, handed = {}, env = process.env, ppid = process.ppid }) {
@@ -242,6 +212,11 @@ export function readChatRepo(home, product, chat, now = Date.now()) {
         return null;
     return { root: value.root, board: value.board, repo: value.repo, at: value.at };
 }
+const readListen = (value) => {
+    const l = value;
+    return typeof l === 'object' && l !== null && typeof l.until === 'number' && isText(l.cwd) && isText(l.member)
+        ? { until: l.until, cwd: l.cwd, member: l.member } : null;
+};
 const readWritten = (value) => {
     const a = value;
     if (typeof a !== 'object' || a === null)
@@ -266,7 +241,7 @@ function readChat(value) {
     const pending = c.wake;
     const wake = Array.isArray(pending?.keys) && pending.keys.every(isText) && typeof pending.claimedAt === 'number' && (pending.state === 'claimed' || pending.state === 'queued' || pending.state === 'unknown')
         ? { keys: pending.keys, claimedAt: pending.claimedAt, state: pending.state } : null;
-    return ok ? { ...c, wake, introducing: isText(c.introducing) ? c.introducing : null, checkedIn: c.checkedIn === true, agent: readWritten(c.agent), shown: readShown(c.shown), rulesShown: readShown(c.rulesShown) } : null;
+    return ok ? { ...c, wake, turnEnd: Array.isArray(c.turnEnd) && c.turnEnd.every(isText) ? c.turnEnd : [], listen: readListen(c.listen), introducing: isText(c.introducing) ? c.introducing : null, checkedIn: c.checkedIn === true, agent: readWritten(c.agent), shown: readShown(c.shown), rulesShown: readShown(c.rulesShown) } : null;
 }
 /** A new chat's file: everything owed, nothing shown. */
 export const newChat = (chat, product, now = new Date().toISOString()) => ({
@@ -297,9 +272,17 @@ export function chatsOf(home, sealer) {
         },
     };
 }
-// ---- Pruning (CLIENT-STATE.md, section 5), once a day at most, by whichever call comes first
+/** The files of a board's chats that have a wake registration still running, read without the board's key (wake.ts). */
+export function listeningChats(home, boardId, now = Date.now()) {
+    const chats = where(home).chats(boardId);
+    return namesIn(chats).filter((name) => name.endsWith('.json')).flatMap((name) => {
+        const file = readChat(readJson(join(chats, name)));
+        return file?.listen && file.listen.until > now && file.endedAt === null ? [file] : [];
+    });
+}
+// ---- Pruning, once a day at most, by whichever call comes first
 const DAY = 24 * 60 * 60 * 1000;
-// ---- Introducing itself (push U9)
+// ---- Introducing itself
 /** An introduction a chat never finished lapses a day after setup printed it, so later calls stop carrying it. */
 export const INTRODUCING_MS = DAY;
 export const isIntroducing = (file, now = Date.now()) => file !== null && file.introducing !== null && now - Date.parse(file.introducing) < INTRODUCING_MS;

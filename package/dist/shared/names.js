@@ -1,10 +1,10 @@
-// A person's name is looked up when it is shown, never fixed when an entry is opened (TYPES.md,
-// section 3). Without it a member could write under a teammate's name.
+// A person's name is looked up when it is shown, never fixed when an entry is opened.
+// Without it a member could write under a teammate's name.
 /** Two names compared as people read them: in one Unicode form, case and outer spaces aside. */
 const sameName = (a, b) => a.normalize('NFC').trim().toLowerCase() === b.normalize('NFC').trim().toLowerCase();
 /**
  * The name a person who is not on the member list kept, or null where it would pass for someone who
- * is: a name that matches a listed member's name or email (second review of U1).
+ * is: a name that matches a listed member's name or email.
  */
 export function keptName(person, members) {
     const taken = members.some((each) => (each.name !== null && sameName(each.name, person.name)) || (each.email !== null && sameName(each.email, person.name)));

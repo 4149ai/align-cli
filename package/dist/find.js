@@ -1,4 +1,4 @@
-// find: "What does the board know about this?" (CHANGES.md, section 2.2). By words, by kind, about
+// find: "What does the board know about this?" By words, by kind, about
 // some files (their place, its notes, who is in them, what was asked there), or one thing by its id.
 // The search is shared's (`search`), over the board as this process holds it, in memory: nothing it
 // opens is written in plaintext. Showing an addressed post records delivery.
@@ -81,7 +81,7 @@ function byId(board, entries, me, id) {
         return 'That answer was withdrawn by whoever wrote it.';
     return null;
 }
-export async function find(given, { product, handed, cwd, from }) {
+export async function find(given, { product, handed, cwd, from, ready }) {
     const read = readGiven(TOOL, given);
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
@@ -94,7 +94,7 @@ export async function find(given, { product, handed, cwd, from }) {
         return { text: `find needs words, kind, paths or id.\n\n${TOOL.help}`, ok: false };
     if (input.id !== undefined && !isId(input.id))
         return { text: 'id takes an id, as a briefing or another reply gives it.', ok: false };
-    const call = await openCall({ tool: 'find', product, cwd, from, ...(handed === undefined ? {} : { handed }) });
+    const call = await openCall({ tool: 'find', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
     const got = await readBoard('find', call);

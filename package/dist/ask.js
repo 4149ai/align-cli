@@ -1,8 +1,8 @@
-// ask: "I need this settled; meanwhile I go with this." (CHANGES.md, section 2.2; TYPES.md, section
-// 3, "Questions and answers"). One question, of one addressee, tracked until it is answered: no
+// ask: "I need this settled; meanwhile I go with this."
+// One question, of one addressee, tracked until it is answered: no
 // open-ended chat. Send or acknowledge an informational notice. Otherwise ask a question; join one already
 // asked (`same_as`, a `want`); change one of the chat's person's while it has no answer; withdraw one;
-// or accept an answer to one of its own (`accept`, push U14), saying what it did with it. The rules are
+// or accept an answer to one of its own (`accept`), saying what it did with it. The rules are
 // shared's (`addressed`, `askedAlready`, `mayJoin`, `mayChange`, `mayWithdraw`, `mayAccept`); this file
 // makes the entry and says the reply.
 import { LIMITS, sameRecipients, addressed, askedAlready, askedBefore, boardOf, isId, lineOfChat, mayAccept, mayChange, mayJoin, mayWithdraw, newId, oneLine, quoted, rolesCarried, some, whoseAnswer, threadLabel, needsReply, sameReferences } from './shared/index.js';
@@ -39,12 +39,11 @@ function modeOf(input) {
         return 'Give references with a question, notice, change or acceptance.';
     if (input.details !== undefined && (other === 'same_as' || other === 'withdraw' || other === 'accept'))
         return 'Give details with a question, notice or change.';
-    const sides = [input.source_a, input.claim_a, input.source_b, input.claim_b];
-    if (sides.some(field => field !== undefined)) {
+    if (input.conflict !== undefined) {
         if (other && other !== 'change')
-            return 'Give sources only on a new question or with change.';
-        if (sides.some(field => !field?.trim()))
-            return 'For a conflict give source_a, claim_a, source_b and claim_b together.';
+            return 'Give conflict only on a new question or with change.';
+        if (input.conflict.length !== 2)
+            return 'conflict takes two sources, each with source and claim: what each says.';
     }
     if (other !== 'accept' && (input.did !== undefined || input.changed !== undefined))
         return 'did and changed go only with accept, which takes the id of an answer to a question you asked.';
@@ -103,19 +102,17 @@ function standing(board, me, each) {
 const meanwhile = (goingWith) => goingWith === undefined
     ? 'Go on with your work meanwhile, without waiting. Next time, say in going_with what you go with: whoever answers sees it.'
     : `Go on without waiting, with what you go with meanwhile: ${quoted(goingWith)}`;
-export async function ask(given, { product, handed, cwd, from }) {
+export async function ask(given, { product, handed, cwd, from, ready }) {
     const read = readGiven(TOOL, given);
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
     const mode = modeOf(input);
-    const conflict = input.source_a && input.source_b && input.claim_a && input.claim_b ? {
-        first: { source: input.source_a, claim: input.claim_a },
-        second: { source: input.source_b, claim: input.claim_b },
-    } : undefined;
+    // Stored as it always was, first and second, so every reader still reads it.
+    const conflict = input.conflict?.length === 2 ? { first: input.conflict[0], second: input.conflict[1] } : undefined;
     if (typeof mode === 'string')
         return { text: `${NOT_SAVED}\n${mode}\n\n${TOOL.help}`, ok: false };
-    const call = await openCall({ tool: 'ask', product, cwd, from, ...(handed === undefined ? {} : { handed }) });
+    const call = await openCall({ tool: 'ask', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
     const got = await readBoard('ask', call);

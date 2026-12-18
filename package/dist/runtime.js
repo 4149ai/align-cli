@@ -5,7 +5,7 @@ import { parentPort } from 'node:worker_threads';
 import { runTool, endChat } from './mcp-tools.js';
 import { registration, pollWake, wakeAllowed } from './wake.js';
 import { ownVersion } from './version.js';
-import { productOf } from './chat.js';
+import { productOf } from './products/index.js';
 import { openCall, isReply } from './call.js';
 import { newsFor } from './news-wait.js';
 import { LISTED } from './tools.js';
@@ -31,7 +31,7 @@ export async function perform(work, version, roots) {
             if (call.chat !== chat || call.here.member !== member || call.here.conn.boardId !== board) {
                 return { kind: work.kind, found: { ok: false, text: 'The original Align session changed. Wait stopped.' } };
             }
-            return { kind: work.kind, found: await newsFor(work.signal ? 'signal' : 'wait', call) };
+            return { kind: work.kind, found: await newsFor('wait', call) };
         }
         case 'poll':
             return { kind: work.kind, ...await pollWake(work.sweep, version) };

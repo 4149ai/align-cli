@@ -3,7 +3,7 @@
 // the computer's token (relay.ts), whatever ALIGN_RELAY says.
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
-import { PRODUCTS } from './chat.js';
+import { PRODUCTS } from './products/index.js';
 import { DEFAULT_RELAY, Problem } from './home.js';
 export { DEFAULT_RELAY, Problem };
 export const shown = (text, max) => text.trim().slice(0, max).replace(/\p{C}/gu, '');
@@ -24,12 +24,12 @@ export function readConfig(env, interactive) {
     // An agent may run commands in a terminal of its own, which looks like a person's. It is taken at its word.
     const person = interactive && signs.length === 0;
     // An agent's command is stopped after two minutes by default in Claude Code. The wait fits inside that; then the command is run again.
-    const seconds = Number(env.ALIGN_WAIT_SECONDS || (person ? 600 : 60));
+    const seconds = person ? 600 : 60;
     return {
         relay: url.origin,
         home: join(homedir(), '.align'),
         label: shown(hostname().replace(/\.local$/, ''), 60) || 'computer',
-        waitMs: (Number.isFinite(seconds) && seconds >= 0 ? seconds : 60) * 1000,
+        waitMs: seconds * 1000,
         interactive: person,
         runningUnder: signs.length === 1 ? signs[0] : null,
         agentUnclear: signs.length > 1,

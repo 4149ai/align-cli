@@ -103,7 +103,7 @@ function askedOfOther(board, me, answer) {
     const asked = question.asked.person.member;
     return `, though it was asked of ${asked === me.member ? 'your person' : nameOf(board, asked, question.asked.person.name)}`;
 }
-/** The accept that counts on an answer's question, where it names this answer (push U14). */
+/** The accept that counts on an answer's question, where it names this answer. */
 const acceptOn = (board, answer) => {
     const accepted = board.questions.find((each) => each.question.id === answer.parent)?.accepted ?? null;
     return accepted !== null && accepted.answer === answer.id ? accepted : null;
@@ -171,7 +171,7 @@ export function questionSaid(board, me, each, { answer = true } = {}) {
 // ---- Rules
 /**
  * How a rule came to be, for an agent to read as exactly that: who settled it and how (on the site, or
- * said to an agent), who reworded it, and where its words began (TYPES.md, section 3, "Rules"). Who
+ * said to an agent), who reworded it, and where its words began. Who
  * settled it is always the rule's first entry's: an edit never changes it.
  */
 export function ruleHow(board, me, rule) {

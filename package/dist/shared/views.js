@@ -1,5 +1,5 @@
-// What the site draws and the briefing says, worked out from the board as it reads now (TYPES.md,
-// section 4; CHANGES.md, "What the site works out in the browser"): the count on the Questions tab
+// What the site draws and the briefing says, worked out from the board as it reads now:
+// the count on the Questions tab
 // and the order of "Waiting on you"; the filters over "Latest"; a place's card and its foot line;
 // which waiting questions a briefing gives an agent; which answers are news to a chat.
 import { newestFirst } from './board.js';
@@ -64,7 +64,7 @@ export function providerOf(url) {
  * The waiting questions a briefing gives an agent. Asked of its person by name: "for your person", to
  * be put to them now. Asked of its person's agents, of a role its person carries, or of everyone (and
  * one that names nobody who is there): "for you", to answer from what is settled or known. Never its
- * own question, nor one asked by a chat in its line (second review of U1).
+ * own question, nor one asked by a chat in its line.
  */
 export function forAgent(board, agent) {
     const mine = lineOf(board, agentKey(agent.member, agent.session));
@@ -86,5 +86,3 @@ export function newsFor(board, agent, since) {
         .filter((answer) => answer.changed > since && !(answer.author.member === agent.member && answer.author.agent?.session === agent.session))
         .sort(newestFirst);
 }
-/** An ended agent's dialog, once its `agent` entry is gone: when it began and when it was last heard from. */
-export const spanOf = (agent) => ({ began: agent.began, ended: agent.last });

@@ -5,14 +5,14 @@
 // introduction not whole, shows the board it waits on its person (2026-12-14). On by default since 2026-12-12: setup turns them
 // on for the agent product that runs it (adapters.ts). They go in each product's settings for every
 // folder the person works in (product.ts); in a folder with no Align board they print nothing
-// and reach nothing. Each hook is told its product, so it never guesses (CLIENT-STATE.md, section 3).
+// and reach nothing. Each hook is told its product, so it never guesses.
 //
 // Claude Code and Codex both read hooks from a JSON file with the same shape (checked against their
 // documentation on 2026-12-11; links in PLAN.md): { "hooks": { "<Event>": [ { "matcher"?, "hooks":
 // [ { "type": "command", "command", "timeout" } ] } ] } }. What each product's entries are, and what
 // each takes back, is in products/.
 import { existsSync } from 'node:fs';
-import { productNamed } from './chat.js';
+import { productNamed } from './products/index.js';
 import { ALIGN_HOOK, KNOWN, changeSettings, hookCommand, hookPathsIn, isKnown, thisProgram } from './product.js';
 export { hookCommand };
 import { isObject, readSettings, withKey } from './settings-file.js';

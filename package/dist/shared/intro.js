@@ -1,8 +1,8 @@
-// The agent's introduction (TYPES.md, section 3, "Notes and the introduction"; CHANGES.md, row y): one
+// The agent's introduction: one
 // sentence in the agent's voice, which its person watches being written a blank at a time on the
 // welcome page. Six steps, each an `intro` entry; four of the blanks are read off the board, so the
 // sentence and the board cannot say different things. The client (what setup tells its agent) and the
-// site (the welcome page, push S12) both make the sentence here, from the same function.
+// site (the welcome page) both make the sentence here, from the same function.
 //
 //   I'm Claude Code on Fable 5.2, working with Ada. Ada works in engineering and product. I see
 //   the app and server repositories as eleven places. Lately we've been adding a member discount to
@@ -10,7 +10,7 @@
 //
 // The places blank counts the places of every repository the chat set down at setup (one `places`
 // step each, 2026-12-14: setup brings the team's other repositories onto the board too). The words are
-// the coordinating session's draft, for the owner to change (CHANGES.md, section 4.1).
+// the coordinating session's draft, for the owner to change.
 import { newestFirst } from './board.js';
 import { fitTo, oneLine } from './text.js';
 import { BUILT_IN_SCRIPT, stepKey } from './app-config.js';
@@ -23,7 +23,7 @@ export const counted = (n, one, many = `${one}s`) => `${numberWord(n)} ${n === 1
 /** "a, b and c" */
 const listed = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
 /** What the sentence calls a person: the first word of their name, or the part of an address before the @. */
-export function callName(name) {
+function callName(name) {
     const one = oneLine(name);
     if (!one.includes(' ') && one.includes('@'))
         return one.slice(0, one.indexOf('@')) || one;
@@ -31,7 +31,7 @@ export function callName(name) {
 }
 const isChat = (agent) => (each) => each.author.member === agent.member && each.author.agent.session === agent.session;
 /**
- * What a chat's introduction was asked with: the script it keeps on the board (push U13), the newest
+ * What a chat's introduction was asked with: the script it keeps on the board, the newest
  * where there are several, else the client's built-in steps and wording. A script is held to the
  * reader's own check (validate.ts, `checkScript`): one a newer client wrote, under rules this reader does
  * not know (a kind it lacks, a wider alphabet), fails it, and the introduction reads in the built-in

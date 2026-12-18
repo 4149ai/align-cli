@@ -1,11 +1,11 @@
-// Every call the new client makes to the relay (CLIENT-STATE.md, section 4), and nothing else calls it.
+// Every call the client makes to the relay, and nothing else calls it.
 // It is given the computer's token and the board's access token, which is made from the join link's
 // secret and opens nothing; never the join link, the secret or the content key. What it sends of a
 // board is ciphertext that seal.ts made. The one readable thing, feedback, is built and sent by
 // feedback-call.ts, through `feedbackCall` below.
 //
-// The relay counts an account's calls and refuses with `too-many-calls` and a `retryAfter` in seconds
-// (TYPES.md, section 2, "Built in push U3"). A refusal of up to thirty seconds is waited out here and
+// The relay counts an account's calls and refuses with `too-many-calls` and a `retryAfter` in seconds.
+// A refusal of up to thirty seconds is waited out here and
 // the call made again, once, without the agent being told; a longer one, or one that would run past
 // the caller's own time, is handed back in the relay's words.
 //
@@ -13,11 +13,39 @@
 // token when the computer is linked): ALIGN_RELAY can be set by a repository's committed agent settings,
 // and must not send the account's token to a host of the repository's choosing. And only over https,
 // but to this computer's own addresses, as today's config.ts has it.
+//
+// The client's other network calls are here too, so that this file is the one to read: public npm's
+// latest version, and Antigravity's language server on this computer for the idle wake.
 import { oneLine, versionOf } from './shared/index.js';
 import { REGISTRY } from './npmrc.js';
 import { PACKAGE } from './version.js';
+/**
+ * Antigravity's own language server, on this computer only (`products/antigravity.ts`): one
+ * conversation's state, for the idle wake. It is sent the conversation's id and the token Antigravity
+ * gave the server, nothing of a board, and only to a loopback `host:port`; redirects are refused.
+ * Null when it cannot be read.
+ */
+export async function antigravityConversation(address, token, id) {
+    if (!/^(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/i.test(address))
+        return null;
+    try {
+        const response = await fetch(`http://${address}/product.v1.ConversationService/GetConversation`, {
+            method: 'POST',
+            redirect: 'error',
+            headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-antigravity-csrf-token': token },
+            body: JSON.stringify({ conversationId: id }),
+            signal: AbortSignal.timeout(5_000),
+        });
+        return { status: response.status, body: await response.json().catch(() => null) };
+    }
+    catch {
+        return null;
+    }
+}
 /** Shared by align update and the private release script. No caller-supplied arguments,
- * no relay credentials and no board or local version in the request. */
+ * no relay credentials and no board or local version in the request. With the version, the worker
+ * protocol the release declares in its package.json (`alignWorkerProtocol`): absent means 1, as in
+ * every release before the field; a value that is not a whole number is null. */
 export async function publishedClientVersion() {
     try {
         const response = await fetch(`${REGISTRY}/${PACKAGE.replace('/', '%2f')}/latest`, {
@@ -26,8 +54,10 @@ export async function publishedClientVersion() {
         if (response.ok) {
             const data = await response.json();
             const version = versionOf(data.version);
+            const declared = data.alignWorkerProtocol;
+            const protocol = declared === undefined ? 1 : Number.isSafeInteger(declared) ? declared : null;
             if (data.name === PACKAGE && version)
-                return version;
+                return { version, protocol };
         }
     }
     catch { /* Same action for an unavailable registry and an unreadable response. */ }
@@ -155,7 +185,7 @@ async function call(conn, asked, { deadline } = {}) {
 }
 /**
  * The account's two calls about feedback, for `feedback-call.ts` alone: the one file that sends words
- * Align can read (CLIENT-STATE.md, section 2, rule 7). The paths are fixed here, and the privacy test
+ * Align can read. The paths are fixed here, and the privacy test
  * (test/feedback.test.ts) holds that no other file imports this.
  */
 export const feedbackCall = (account, asked, options) => call(account, asked.path === 'feedback' ? { ...asked, once: true } : asked, options);

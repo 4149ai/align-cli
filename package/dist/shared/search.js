@@ -1,9 +1,9 @@
-// Searching a board, in memory (CHANGES.md, section 2.2, `find` and "asked before"). `find` finds
+// Searching a board, in memory. `find` finds
 // what holds every word asked for, as written or inside a longer word, case aside; words such as
 // "the" and "how" are left out of what is asked, so that a question in plain words still finds.
 // "Asked before" ranks earlier questions by how many of an intent's words they share (the
 // coordinating session's reading 4, 2026-12-14): at least two, up to three. Align does not judge
-// likeness: the agent decides whether one is the same. Push U6.
+// likeness: the agent decides whether one is the same.
 //
 // One pass over what the board holds, words split once each: fast on thousands of entries, and
 // nothing of it is written anywhere.
@@ -27,7 +27,7 @@ export function wordsOf(text) {
 /** A word without a plural ending, so that "invoices" and "invoice" are one word to "asked before". */
 const stem = (word) => (word.length > 4 && word.endsWith('ies') ? `${word.slice(0, -3)}y` : word.length > 3 && word.endsWith('es') && /(s|x|z|ch|sh)es$/.test(word) ? word.slice(0, -2) : word.length > 3 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word);
 /** Whether every word asked for is in the text, as written or inside a longer word, case aside. */
-export function hasEvery(text, words) {
+function hasEvery(text, words) {
     const lower = text.normalize('NFC').toLowerCase();
     return words.every((word) => lower.includes(word));
 }

@@ -1,5 +1,5 @@
-// boards: lists the person's boards, makes one for this repository, or joins one (row ad; CHANGES.md,
-// section 2.2; CLIENT-STATE.md, section 8). The one tool that works where there is no board. `create`
+// boards: lists the person's boards, makes one for this repository, or joins one.
+// The one tool that works where there is no board. `create`
 // and `join` run `align init` and `align join` (setup.ts), through the same code, and the reply carries
 // on into setup as theirs does. Linking from a tool is as from the shell: the reply gives the code, and
 // the agent calls again with the same arguments, which waits for the approval. Deleting a board stays a

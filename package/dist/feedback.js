@@ -1,5 +1,5 @@
 // feedback: tells Align's makers what got in the agent's way, or what would make Align better for its
-// work (CHANGES.md, section 2.2, row ae). The agent sends its own when it has some, without asking its
+// work. The agent sends its own when it has some, without asking its
 // person; its person's words only on their yes, with from_person. Like boards, it works where there is
 // no board: it needs only a linked computer. What leaves is said back word for word, and the agent is
 // told to say in one line to its person that it sent feedback and what it was about (the coordinating

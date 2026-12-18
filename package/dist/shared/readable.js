@@ -1,4 +1,4 @@
-// The two things Align can read, on purpose (push U10; CHANGES.md, rows ae and as; docs/THREAT-MODEL.md):
+// The two things Align can read, on purpose (docs/THREAT-MODEL.md):
 // feedback an agent sends to Align's makers, and the email addresses a person asks to have invited to
 // Align's Slack. Neither belongs to a board or carries anything of one. What a client may send for each,
 // and what the relay stores, is checked here, field by field, and nothing else is let through: an
@@ -38,7 +38,7 @@ export function validateDayCountDoc(value) {
  * encoded international name). Quoted local parts, addresses at an IP and unencoded international
  * names are not taken: a person who has one is told it is not an address, and can write it another way.
  */
-export function isEmail(value) {
+function isEmail(value) {
     if (value.length > LIMITS.email)
         return false;
     const at = value.lastIndexOf('@');

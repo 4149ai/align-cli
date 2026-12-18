@@ -1,7 +1,7 @@
-// The validators of TYPES.md, section 8: one for each entry type, written by hand on check.ts, as
+// The validators: one for each entry type, written by hand on check.ts, as
 // shared's validators are. Each refuses a field that belongs to another arm of its type (a summary
 // on open work, words on a step read off the board, an agent's voice on an answer typed on the site) and what
-// the prose forbids that no type can say (a folder that is a pattern, a path that is absolute or
+// types.ts's comments forbid that no type can say (a folder that is a pattern, a path that is absolute or
 // climbs out, an address that is not https).
 // A field nobody knows, from a newer client, is dropped at every depth, as today; a field of another
 // arm of the same union is refused.
@@ -17,18 +17,18 @@ import { AVATAR_STYLES, ENTRY_TYPES, INTRO_STEPS, RULE_FILES, KIND_OF } from './
 /**
  * Text holds no control character and no half of a surrogate pair; Markdown may hold line breaks and
  * tabs. This is also what bounds a blob: with these refused, no character of an entry takes more
- * than three bytes in its JSON (TYPES.md, section 2, "The kinds").
+ * than three bytes in its JSON.
  */
 const line = (max) => (value) => text(max)(value) ?? (/[\p{Cc}\p{Cs}]/u.test(value) ? 'must be one line, with no control characters' : null);
 const markdown = (max) => (value) => text(max)(value) ?? (/[\p{Cs}]|(?![\n\r\t])\p{Cc}/u.test(value) ? 'must hold no control characters but line breaks' : null);
-/** What a rule, a question, an answer or a note says: Markdown with something in it, not only white space (second review of U1). */
+/** What a rule, a question, an answer or a note says: Markdown with something in it, not only white space. */
 const said = (most) => (value) => markdown(most)(value) ?? (value.trim() === '' ? 'must say something' : null);
 const ref = matching(isId, 'an id');
 const yes = oneOf(true);
 /** An agent's product: a short word in lower case, and never `site`, which is what no agent means. */
 const product = (value) => typeof value !== 'string' || value.length > LIMITS.product || !/^[a-z][a-z0-9-]*$/.test(value) ? 'must be a short word in lower case'
     : value === 'site' ? 'must not be "site": an entry typed on the site names no agent' : null;
-/** https only, with no user name or token in it (TYPES.md, section 3, row k). */
+/** https only, with no user name or token in it. */
 const url = (max) => (value) => {
     const problem = line(max)(value);
     if (problem)
@@ -53,7 +53,7 @@ const url = (max) => (value) => {
 export const PATTERN = /[*?]/;
 /**
  * A path relative to its repository's root: `/` between names, no leading `./`, no trailing `/`, never
- * absolute, never climbing out (TYPES.md, section 3, "Paths and repositories"). A folder of a place is
+ * absolute, never climbing out. A folder of a place is
  * never a pattern (no `*` or `?`); a piece of work's paths may be.
  */
 const path = (patterns) => (value) => {
@@ -125,7 +125,7 @@ function arms(tag, given, missing, inner = {}) {
         },
     };
 }
-/** Some paths: a `where` with none is left out instead (second review of U1). */
+/** Some paths: a `where` with none is left out instead. */
 const somePaths = (value) => list(pattern, LIMITS.wherePaths)(value) ?? (value.length === 0 ? 'must have a path; leave where out instead' : null);
 const where = nested({ repo: required(ref), paths: required(somePaths) });
 /** A person: the one way to point at a member (the owner, 2026-12-13). */
@@ -133,7 +133,7 @@ const person = nested({ member: required(member), name: required(line(LIMITS.mem
 const agentRef = nested({ client: required(product), session: required(line(LIMITS.session)) });
 /** Who wrote an entry: a person, and their agent when an agent wrote it. */
 const author = nested({ ...{ member: required(member), name: required(line(LIMITS.memberName)) }, agent: optional(agentRef.check) }, { agent: agentRef });
-/** A profile's roles: each once, whatever its case (second review of U1), as roles are matched. */
+/** A profile's roles: each once, whatever its case, as roles are matched. */
 const roles = (value) => {
     const problem = list(role, LIMITS.roles)(value);
     if (problem)
@@ -163,7 +163,7 @@ const BASE = {
     id: required(ref),
     author: required(author.check),
 };
-/** The core of what people and agents say (TYPES.md, section 3, "Post"): a Markdown body. */
+/** The core of what people and agents say: a Markdown body. */
 const saying = (most) => ({ body: required(said(most)) });
 /**
  * A post with details (2026-12-16): its line, in `body` (or a work's `summary`), is one line of
@@ -203,7 +203,7 @@ const from = (() => {
         const [spec, other] = fields.answer !== undefined ? [FROM_ANSWER, FROM_NOTE] : fields.note !== undefined ? [FROM_NOTE, FROM_ANSWER] : [null, null];
         if (spec === null)
             return 'must point at an answer or at a note';
-        // A field of the other pointer is refused, as for every union (review of U1, item 15).
+        // A field of the other pointer is refused, as for every union.
         const stray = Object.keys(other).find((field) => fields[field] !== undefined);
         return stray === undefined ? nested(spec) : `${stray} does not belong beside ${spec === FROM_NOTE ? 'note' : 'answer'}`;
     };
@@ -261,7 +261,7 @@ const OWN = {
     'board-avatars': () => ({ spec: { style: required(oneOf(...AVATAR_STYLES)) } }),
     'board-colour': () => ({ spec: { colour: required(oneOf(...BOARD_COLOUR_IDS)) } }),
     resource: () => ({ spec: EDIT_ARMS.resource }),
-    // Written on the site (no agent): the person's own, so never marked as an agent's (TYPES.md, section 3).
+    // Written on the site (no agent): the person's own, so never marked as an agent's.
     member: (value) => ({ spec: { roles: required(roles), voice: optional(byAgent(value) ? oneOf('person', 'agent') : oneOf('person')) } }),
     place: () => ({
         spec: { name: EDIT_ARMS.place.name, about: EDIT_ARMS.place.about, repo: required(ref), paths: EDIT_ARMS.place.paths },
@@ -294,7 +294,7 @@ const OWN = {
             ...detailed(value, LIMITS.answerDetails),
             cites: required(list(ref, LIMITS.cites)),
             withdrawn: optional(yes),
-            // Typed on the site (no agent): always the person's (TYPES.md, section 8).
+            // Typed on the site (no agent): always the person's.
             voice: required(byAgent(value) ? oneOf('person', 'agent') : oneOf('person')),
         },
     }),

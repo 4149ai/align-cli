@@ -1,9 +1,9 @@
-// rule: "My person settled this, for the whole board." (CHANGES.md, section 2.2; TYPES.md, section 3,
-// "Rules"; rows a to d). A rule is a person's word, its writer's: an agent writes one only as its
+// rule: "My person settled this, for the whole board."
+// A rule is a person's word, its writer's: an agent writes one only as its
 // person said, and says it back first. Any member may write one; only its writer and the board's owner
 // change or remove it. A change is an edit, which never alters who settled the rule or how. Removing is
 // the deleting of its blob, which from a computer only its writer can do: the board's owner removes
-// someone else's rule on the site (the relay's `browser-only`, push U2). At most 100 rules count.
+// someone else's rule on the site (the relay's `browser-only`). At most 100 rules count.
 //
 // Three ways to call it, one at a time: add (`text`, and `from` where its words began as an answer or
 // a note), `change`, `remove`.
@@ -54,7 +54,7 @@ function fromOf(got, member, id) {
         const question = board.questions.find((each) => each.question.id === answer.parent);
         if (question === undefined || answer.withdrawn)
             return 'That answer was withdrawn, or its question is no longer on the board, so a rule is not made from it. Save the rule from your person\'s words without from.';
-        // An answer becomes a rule only when its writer says so (TYPES.md, section 3): a rule points at its writer's own answer.
+        // An answer becomes a rule only when its writer says so: a rule points at its writer's own answer.
         if (answer.author.member !== member)
             return `That answer is ${nameOf(board, answer.author.member, answer.author.name)}'s, not your person's: a rule is made only from its writer's own answer. If your person wants it to hold, save the rule in your person's words without from.`;
         return { answer: answer.id, question: question.question.id, asked: question.question.body, words: whoseAnswer(answer) };
@@ -63,7 +63,7 @@ function fromOf(got, member, id) {
         return { note: id };
     return `No answer or note with id ${id} is on the board. find gives the ids of both.`;
 }
-export async function rule(given, { product, handed, cwd, from }) {
+export async function rule(given, { product, handed, cwd, from, ready }) {
     const read = readGiven(TOOL, given);
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
@@ -71,7 +71,7 @@ export async function rule(given, { product, handed, cwd, from }) {
     const mode = modeOf(input);
     if (typeof mode === 'string')
         return { text: `${NOT_SAVED}\n${mode}\n\n${TOOL.help}`, ok: false };
-    const call = await openCall({ tool: 'rule', product, cwd, from, ...(handed === undefined ? {} : { handed }) });
+    const call = await openCall({ tool: 'rule', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
     const got = await readBoard('rule', call);

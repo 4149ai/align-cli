@@ -1,4 +1,4 @@
-// What the relay stores of a board, checked before it is stored (TYPES.md, section 2): the board's
+// What the relay stores of a board, checked before it is stored: the board's
 // document, a blob, and what a client sends to write one. Only the relay calls these.
 import { checkObject, count, matching, nullOr, oneOf, required, text } from './check.js';
 import { isBytes32 } from './ids.js';
@@ -72,7 +72,7 @@ export function validateBlobDoc(value) {
 }
 /**
  * What a client sends. `tooLarge` is set when the ciphertext is well formed but larger than its kind
- * allows, so that the relay can answer that in words of its own (TYPES.md, section 7).
+ * allows, so that the relay can answer that in words of its own.
  */
 export function validatePutBlob(value) {
     const checked = checkObject({ kind: required(kind), v: required(oneOf(1)), ciphertext: required((given) => text(Number.MAX_SAFE_INTEGER)(given) ?? sealed(given)) }, value, 'drop');

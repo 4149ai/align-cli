@@ -1,8 +1,18 @@
-// The stored types of the board, as docs/design/board-streamline/TYPES.md, sections 2 and 3, write
-// them. What the relay stores and can read (section 2), then what is inside the ciphertext
-// (section 3). The validators are in validate.ts; what a reader works out from these is in the
+// The stored types of the board: what the relay stores and can read (docs/THREAT-MODEL.md, "What
+// the relay can and cannot see"), then what is inside the ciphertext.
+// The validators are in validate.ts; what a reader works out from these is in the
 // files beside it.
-// ---- Section 2: what the relay stores, and can read
+//
+// Adding to an entry: older clients stay in use (automatic updates can be off), and they drop a field
+// they do not know, skip a whole entry of a type or with a value they do not know, and rewrite their
+// own entries (agent, work, member) from the fields they know. Safe without a version step: a new
+// entry type, or a new optional field that every reader does without and whose loss on an older
+// client's rewrite harms nothing. Not safe: a required field, a new value of an existing field, a
+// tighter limit, a changed meaning, or a field that must survive a rewrite (anything saying whose
+// words another field holds). Those need the readers deployed first and `minimumSupported` raised
+// (docs/DEPLOY.md), or a new entry type. Unknown fields are not carried through a rewrite on purpose:
+// an older client would keep them unchanged beside a field it changed. docs/PLAN.md, "The board".
+// ---- What the relay stores, and can read
 export const LEVELS = ['owner', 'member'];
 export const RELAY_KINDS = ['board', 'rule', 'question', 'agent', 'work', 'note'];
 export const AVATAR_STYLES = ['robots', 'star-puffs', 'jellies', 'prisms'];

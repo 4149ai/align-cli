@@ -1,4 +1,4 @@
-// Which place a path is in (TYPES.md, section 3, "Paths and repositories"), the folders places used to
+// Which place a path is in, the folders places used to
 // have included, so that work, notes and questions written before a folder was renamed stay in their
 // place and nothing stored is rewritten.
 import { PATTERN } from './validate.js';
@@ -9,7 +9,7 @@ const plain = (path) => path.normalize('NFC').toLowerCase();
  * neither, since only those two make a path a pattern (PATTERN, validate.ts). Null when nothing is
  * left, or when the path takes away (`!` first), as overlap.ts reads it.
  */
-export function plainStart(path) {
+function plainStart(path) {
     if (path.startsWith('!'))
         return null;
     const at = path.search(PATTERN);
@@ -55,8 +55,8 @@ function deepest(start, repo, places) {
  * nothing else (the owner, 2026-12-13: "I would rather have duplicates of the same agents … than just
  * having it in one place"). Each path gives the one place whose folder holds it, by `deepest`; a
  * pattern counts by its plain start, and one that starts with a pattern (`*.ts`, or `**` and then a
- * folder) has none and is in no place: a known limit. An exclusion (`!…`) is skipped (second review
- * of U1). The answer is those places in the order `places` gives them (the board's own order), then
+ * folder) has none and is in no place: a known limit. An exclusion (`!…`) is skipped.
+ * The answer is those places in the order `places` gives them (the board's own order), then
  * null, "Elsewhere", when a path is in no place, or there are no paths but exclusions, or none.
  */
 export function placesOf(where, places) {
@@ -81,7 +81,7 @@ export function placesOf(where, places) {
 }
 /**
  * Whether two repository addresses are one: compared without scheme, user, token, a trailing `.git`
- * or case (TYPES.md, section 3).
+ * or case.
  */
 export function sameAddress(a, b) {
     const bare = (address) => address.normalize('NFC').toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, '').replace(/^[^@/]*@/, '').replace(/\/+$/, '').replace(/\.git$/, '');

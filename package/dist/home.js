@@ -1,4 +1,4 @@
-// What the client keeps under ~/.align (CLIENT-STATE.md, section 5), and the two ways a file there is
+// What the client keeps under ~/.align, and the two ways a file there is
 // written: replaced whole, by a file written beside it and renamed over it; and, for a file that is
 // read, changed and written, under that file's lock, for the file work only. The lock's work is a
 // plain function. Board locks never span a network call. A separate update
@@ -19,10 +19,11 @@
 //   boards/{board}/store/      the board's blobs, as ciphertext (store.ts)
 //   boards/{board}/chats/      one file a chat (chat.ts)
 //   boards/{board}/by-process/ the chat's id for a product's process (chat.ts)
+//   boards/{board}.{id}.{time}.gone/  a board this computer was told to forget, set aside whole and deleted seven days on
 //
 // Every folder is 0700 and every file 0600. Nothing decrypted is ever written here.
 //
-// Until push U5 the old client keeps its own layout in the same folder ({board}/join, {board}/board,
+// The first client kept its own layout in the same folder ({board}/join, {board}/board,
 // {board}/sessions); this one is under boards/, so the two never touch.
 import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, chmodSync, writeFileSync, writeSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -247,7 +248,7 @@ export function withLock(path, work, { waitMs = 2000, deadline, staleMs = STALE_
             rmSync(lock, { force: true });
     }
 }
-/** Files left beside by a write that stopped, in a folder: removed (pruning, section 5). A lock is never touched here: only `withLock` takes one over. */
+/** Files left beside by a write that stopped, in a folder: removed (pruning). A lock is never touched here: only `withLock` takes one over. */
 export function pruneLeftovers(path) {
     for (const name of namesIn(path)) {
         if (!/\.(new|old)$|\.lock\.[\w-]+$/.test(name))
@@ -287,9 +288,9 @@ export const joinLinkOf = (home, boardId) => readText(where(home).join(boardId))
 /** Keeps a board's join link, flushed to the disk before the rename. */
 export const saveJoinLink = (home, boardId, joinLink) => writeWhole(where(home).join(boardId), `${joinLink}\n`, { sync: true });
 /**
- * The join links a setup waiting on its person keeps in `waiting` (setup.ts): a teammate's, for a join
- * (push U11), and the board made here before linking, so that the welcome page's link can hold its key
- * (`made`, push U12). For what must never leave: the key check and feedback.
+ * The join links a setup waiting on its person keeps in `waiting` (setup.ts): a teammate's, for a join,
+ * and the board made here before linking, so that the welcome page's link can hold its key
+ * (`made`). For what must never leave: the key check and feedback.
  */
 export function linksWaiting(home) {
     const value = readJson(where(home).waiting);
@@ -299,21 +300,48 @@ export function linksWaiting(home) {
 }
 /** The boards this computer holds a key for. */
 export const boardsHeld = (home) => namesIn(where(home).boards).filter((name) => isId(name) && joinLinkOf(home, name) !== null);
+/** How long a forgotten board's folder is kept set aside before it is deleted. */
+export const FORGOTTEN_MS = 7 * 24 * 60 * 60 * 1000;
+/** A folder set aside by `forgetBoard`, with the time it was set aside. One without a time is an older client's, which meant to delete it at once. */
+const SET_ASIDE = /^[\w-]+\.[\w-]+(?:\.(\d+))?\.gone$/;
 /**
- * Forgets a board: its folder, with the join link, the store, the chats and their by-process files
- * (THREAT-MODEL.md: when the relay says the board is gone or the account is not in it). Renamed aside
- * first, so no process finds half a board, then removed.
+ * Forgets a board (THREAT-MODEL.md: when the relay says the board is gone or the account is not in
+ * it): its folder, with the join link, the store, the chats and their by-process files, is renamed
+ * aside in one step, so no process finds half a board and the board stops working here at once: no
+ * call finds its key again. The folder set aside is kept seven days and then deleted by a later call
+ * (`sweepForgotten`), so that one wrong answer from the relay does not destroy the only copy of a key.
+ * Until then a person can put it back by hand, by renaming it to the board's id.
  */
-export function forgetBoard(home, boardId) {
+export function forgetBoard(home, boardId, now = Date.now()) {
     const folderOf = where(home).board(boardId);
-    const aside = `${folderOf}.${newId()}.gone`;
+    sweepForgotten(home, now);
     try {
-        renameSync(folderOf, aside);
+        renameSync(folderOf, `${folderOf}.${newId()}.${now}.gone`);
     }
     catch (error) {
         if (error.code === 'ENOENT')
             return;
         throw error;
     }
-    rmSync(aside, { recursive: true, force: true });
+}
+/**
+ * Deletes the folders `forgetBoard` set aside seven days ago or more. Every call runs it (`hereFor`),
+ * whatever boards this computer still holds. A time further than seven days ahead is a clock that was
+ * wrong, and counts as due. A folder that cannot be deleted now is left for the next call.
+ */
+export function sweepForgotten(home, now = Date.now()) {
+    try {
+        const boards = where(home).boards;
+        for (const name of namesIn(boards)) {
+            const found = SET_ASIDE.exec(name);
+            if (found === null)
+                continue;
+            if (found[1] !== undefined && Math.abs(now - Number(found[1])) < FORGOTTEN_MS)
+                continue;
+            rmSync(join(boards, name), { recursive: true, force: true });
+        }
+    }
+    catch {
+        // A home that cannot be read or written just now: the next call tries again.
+    }
 }

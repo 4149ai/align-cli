@@ -1,10 +1,10 @@
-// answer: "Here is the answer, in these words." (CHANGES.md, section 2.2; TYPES.md, section 3,
-// "Whose words"). An agent's answer is saved as an agent's (`voice: 'agent'`); its person's words are
+// answer: "Here is the answer, in these words."
+// An agent's answer is saved as an agent's (`voice: 'agent'`); its person's words are
 // saved as the person's only when the agent says they are (`from_person`), and the reply says which
 // was saved, so that an agent's words never pass for a person's. A changed answer is a new answer;
 // withdrawing is the one rewrite. With `rule`, a person's answer becomes a rule too, on its writer's
 // say: the rule's words are given apart from the answer's, as they stand without the question, and the
-// rule points back at the answer (TYPES.md, section 3, "Rules").
+// rule points back at the answer.
 import { LIMITS, boardOf, isId, lineOfChat, newId, oneLine, ownAnswerCounts, quoted, some, whoseAnswer, threadLabel, needsReply, sameReferences } from './shared/index.js';
 import { failed, isReply, meOf, openCall, readBoard, readGiven, withNews } from './call.js';
 import { awaitingDelivery } from './delivery.js';
@@ -22,13 +22,13 @@ function problemOf(input) {
     if (input.withdraw !== undefined) {
         if (!isId(input.withdraw))
             return 'withdraw takes the id of an answer of yours, as the reply that saved it or find gives it.';
-        return input.references !== undefined || input.question !== undefined || input.answer !== undefined || input.details !== undefined || input.from_person !== undefined || input.cites !== undefined || input.rule !== undefined
+        return input.references !== undefined || input.question_id !== undefined || input.answer !== undefined || input.details !== undefined || input.from_person !== undefined || input.cites !== undefined || input.rule !== undefined
             ? 'withdraw takes nothing else: it takes back the answer whose id it is given.' : null;
     }
-    if (input.question === undefined || input.answer === undefined)
-        return 'answer needs question (its id) and answer (the words). Or withdraw, with the id of an answer of yours.';
-    if (!isId(input.question))
-        return 'question takes the id of a question, as the briefing or find gives it.';
+    if (input.question_id === undefined || input.answer === undefined)
+        return 'answer needs question_id (the question\'s id) and answer (the words). Or withdraw, with the id of an answer of yours.';
+    if (!isId(input.question_id))
+        return 'question_id takes the id of a question, as the briefing or find gives it.';
     if ((input.cites ?? []).some((id) => !isId(id)))
         return 'cites takes the ids of rules, as find with kind rules gives them.';
     // A person's words go on the board whole and alone: details would be the agent's words under the person's (2026-12-16).
@@ -54,7 +54,7 @@ function before(board, me, each) {
         return '';
     return `, over the one in ${whoseSaid(board, me, was)}, id ${was.id}${each.accepted?.answer === was.id ? ', which its asker had accepted as what it went with' : ''}`;
 }
-export async function answer(given, { product, handed, cwd, from }) {
+export async function answer(given, { product, handed, cwd, from, ready }) {
     const read = readGiven(TOOL, given);
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
@@ -62,7 +62,7 @@ export async function answer(given, { product, handed, cwd, from }) {
     const problem = problemOf(input);
     if (problem !== null)
         return { text: `${NOT_SAVED}\n${problem}\n\n${TOOL.help}`, ok: false };
-    const call = await openCall({ tool: 'answer', product, cwd, from, ...(handed === undefined ? {} : { handed }) });
+    const call = await openCall({ tool: 'answer', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
     const got = await readBoard('answer', call);
@@ -95,12 +95,12 @@ export async function answer(given, { product, handed, cwd, from }) {
                     : `${threadLabel(now)}. ${now.status === 'settled' ? 'The decision' : 'The latest suggestion'} is in ${whoseSaid(after, me, now.current)}, id ${now.current.id}.${needsReply(now) ? ` ${waitsSaid(after, me, now)}` : ''}`,
             ].join(' '), true, after);
         }
-        const each = board.questions.find((question) => question.question.id === input.question);
-        if (!each && board.notices.some(n => n.id === input.question)) {
+        const each = board.questions.find((question) => question.question.id === input.question_id);
+        if (!each && board.notices.some(n => n.id === input.question_id)) {
             return reply('A notice takes no answer. Use ask with acknowledge and its id to confirm receipt.', false);
         }
         if (each === undefined)
-            return reply(`${NOT_SAVED}\nNo question with id ${input.question} is on the board. find, with kind questions, lists those that are.`, false);
+            return reply(`${NOT_SAVED}\nNo question with id ${input.question_id} is on the board. find, with kind questions, lists those that are.`, false);
         if (each.status === 'withdrawn')
             return reply(`${NOT_SAVED}\nThat question was withdrawn by its asker, so it takes no answer.`, false);
         const voice = input.from_person === true ? 'person' : 'agent';

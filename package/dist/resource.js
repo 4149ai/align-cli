@@ -1,4 +1,4 @@
-// resource: "The team uses this." (CHANGES.md, section 2.2; row k). A link that is not a repository: a
+// resource: "The team uses this." A link that is not a repository: a
 // title and an https address, with when it was added and who added it, which the relay never reads.
 // Any member's agent adds, changes or removes one. A change is an edit; removing deletes its blob
 // where this account wrote it, and is a `removed` otherwise (things.ts). At most 50 count.
@@ -52,7 +52,7 @@ function modeOf(input) {
         return 'resource needs title and url to add one. Or change or remove, with a resource\'s id.';
     return { mode: 'add' };
 }
-export async function resource(given, { product, handed, cwd, from }) {
+export async function resource(given, { product, handed, cwd, from, ready }) {
     const read = readGiven(TOOL, given);
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
@@ -63,7 +63,7 @@ export async function resource(given, { product, handed, cwd, from }) {
     const problem = input.url === undefined ? null : addressProblem(input.url);
     if (problem !== null)
         return { text: `${NOT_SAVED}\n${problem}`, ok: false };
-    const call = await openCall({ tool: 'resource', product, cwd, from, ...(handed === undefined ? {} : { handed }) });
+    const call = await openCall({ tool: 'resource', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
     const got = await readBoard('resource', call);

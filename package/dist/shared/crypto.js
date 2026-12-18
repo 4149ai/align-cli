@@ -1,4 +1,4 @@
-// Keys and encryption, as PLAN.md section 6 specifies. Standard WebCrypto calls
+// Keys and encryption. Standard WebCrypto calls
 // only, so the same file runs in Node and in a browser.
 //
 //   board secret (32 random bytes, carried in the join link, never sent)

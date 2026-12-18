@@ -40,7 +40,7 @@ export function completionMessage(context, name, url, slack) {
             message.push('🎉 ' + fill(context.flow === 'create' ? lines.created : lines.joined), '🤝 ' + fill(lines.ready));
             break;
         case 'approval':
-            message.push('🔐 ' + lines.approval, 'In Codex, open Settings > Hooks (or /hooks in the terminal) and choose Trust for each Align hook.', '🤝 ' + fill(lines.afterApproval));
+            message.push('🔐 ' + lines.approval, ...(typeof context.trust === 'string' ? [context.trust] : []), '🤝 ' + fill(lines.afterApproval));
             break;
         case 'problem':
             message.push('⚠️ ' + lines.problem, 'Check your agent settings. I can still use the Align CLI.');
@@ -48,6 +48,8 @@ export function completionMessage(context, name, url, slack) {
         default:
             message.push('📋 ' + lines.manual, 'I can coordinate with your team’s agents on the ' + board + ' in Align when I check the board.');
     }
+    if (typeof context?.also === 'string' && context.state !== 'problem')
+        message.push('🔔 ' + oneLine(context.also));
     const files = SETUP_FILES.filter(file => Array.isArray(context?.files) && context.files.includes(file));
     if (files.length)
         message.push('Commit ' + files.map(file => '`' + file + '`').join(' and ') + ' so teammates can find this board.');

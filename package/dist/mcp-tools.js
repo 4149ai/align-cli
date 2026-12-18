@@ -15,9 +15,11 @@ import { rule } from './rule.js';
 import { hereFor, homeOf, isHere } from './context.js';
 import { joinLinkOf } from './home.js';
 import { repoAt, whichBoard } from './paths.js';
-import { chatOf, productOf, readChatRepo } from './chat.js';
+import { chatOf, readChatRepo } from './chat.js';
+import { PRODUCTS, productOf } from './products/index.js';
 import {} from './product.js';
 import { keepOnBoard } from './on-board.js';
+import { keepListening } from './wake.js';
 const WORKSPACE_STRING_KEYS = ['cwd', 'workspacePath', 'workspaceRoot', 'projectRoot', 'rootPath', 'workspaceUri', 'rootUri'];
 const WORKSPACE_LIST_KEYS = ['workspacePaths', 'workspaceUris', 'roots'];
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -58,7 +60,7 @@ function collectWorkspaces(input, out, depth = 0) {
     for (const [key, value] of Object.entries(input)) {
         if (!isRecord(value))
             continue;
-        if (key.startsWith('io.modelcontextprotocol/') || /antigravity|workspace|context|session/i.test(key)) {
+        if (key.startsWith('io.modelcontextprotocol/') || /workspace|context|session/i.test(key) || PRODUCTS.some((product) => product.metaKey?.test(key))) {
             collectWorkspaces(value, out, depth + 1);
         }
     }
@@ -181,17 +183,21 @@ export async function runTool({ cwd, clientName, name, given, meta, envelope }, 
         return { text: resolved.error, ok: false };
     const callCwd = resolved.cwd;
     const handed = { meta, envelope };
-    const context = { product, handed, cwd: callCwd, from: 'server' };
-    // The chat, as the tool will find it, kept for when the server is closed.
+    // The chat, as the tool will find it, kept for when the server is closed; and handed to the tool.
     const here = await hereFor({ home, folder: callCwd, product }).catch(() => null);
+    let identity = null;
     if (here && isHere(here)) {
-        const identity = chatOf({ home, boardId: here.conn.boardId, product, handed });
+        identity = chatOf({ home, boardId: here.conn.boardId, product, handed });
         if (identity.from !== 'missing') {
             remember({ chat: identity.chat, cwd: here.at.root, board: here.conn.boardId, member: here.member });
             if (identity.from === 'call' && product.wakeEnabled?.(process.env))
                 register(here, identity.chat);
+            // Where the wake runs apart from this server (Antigravity's sidecar), the chat file is how it finds the chat.
+            else if (identity.from === 'call' && product.wakeHost)
+                await keepListening(here, identity.chat).catch(() => { });
         }
     }
+    const context = { product, handed, cwd: callCwd, from: 'server', ...(here === null ? {} : { ready: { folder: callCwd, here, chat: identity } }) };
     if (name === 'check_in')
         return checkIn(given, context);
     if (name === 'check_out')

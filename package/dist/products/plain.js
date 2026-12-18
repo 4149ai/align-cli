@@ -17,6 +17,8 @@ export const plain = {
     hookBudgetMs: () => 0,
     hookEntries: () => ({}),
     hookFile: () => null,
+    toolsAllowed: () => null,
+    hooksAlso: null,
     hooksNeed: null,
     memoryHint: null,
     tools: null,

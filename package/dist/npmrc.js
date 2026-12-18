@@ -1,6 +1,6 @@
 // Align was on GitHub Packages for 0.1.0 and 0.1.1, which needed a line in ~/.npmrc. It is now on
 // the public npm registry, and that line keeps npm looking in the old place, where newer versions
-// are not. PLAN.md section 15.1.
+// are not.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readText as read } from './home.js';

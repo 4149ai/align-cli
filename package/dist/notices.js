@@ -2,7 +2,7 @@
 // own receipt. Repository reminders and the Slack invitation remain per home.
 import { readClientSettings, isLater, versionOf } from './shared/index.js';
 import { automatic, candidate, failed, globalInstall, takeSuccess } from './automatic.js';
-import { DEFAULT_RELAY, Busy, MISSING, isUnwritable, readJson, writeJson } from './home.js';
+import { DEFAULT_RELAY, Busy, MISSING, isUnwritable, readJson, withLock } from './home.js';
 import { join } from 'node:path';
 import { ownVersion } from './version.js';
 const MOST_SAID = 200;
@@ -16,22 +16,33 @@ function read(home) {
         said: Array.isArray(said) ? said.filter((each) => typeof each === 'string').slice(-MOST_SAID) : [],
     };
 }
-function write(home, notices) {
+/**
+ * Reads the file, changes it and writes it under its lock, so that two processes never write over
+ * each other's change. These are hints: when the lock stays held or the home cannot be written,
+ * nothing is written and `otherwise` is the answer.
+ */
+function change(home, work, otherwise) {
     try {
-        writeJson(pathOf(home), notices);
+        return withLock(pathOf(home), (lock) => {
+            const { next, result } = work(read(home));
+            if (next)
+                lock.writeJson(pathOf(home), next);
+            return result;
+        }, { waitMs: 500 });
     }
     catch (error) {
-        if (!isUnwritable(error))
-            throw error;
+        if (error instanceof Busy || isUnwritable(error))
+            return otherwise;
+        throw error;
     }
 }
 export function noteLatest(home, settings, relay) {
     const { latest, minimumSupported } = readClientSettings(settings);
-    const now = read(home);
     const official = relay === DEFAULT_RELAY ? latest : null;
-    if (latest !== now.latest || minimumSupported !== now.minimumSupported || official !== now.official) {
-        write(home, { ...now, latest, minimumSupported, official });
-    }
+    const now = read(home);
+    if (latest === now.latest && minimumSupported === now.minimumSupported && official === now.official)
+        return;
+    change(home, (now) => ({ next: { ...now, latest, minimumSupported, official }, result: undefined }), undefined);
 }
 function release(home) {
     const { latest, minimumSupported } = read(home);
@@ -108,15 +119,14 @@ export async function newerLine({ here, chat, chats, file }, options = {}) {
 }
 /** Forgets that this key was said, so that it is said again the next time it comes up. Writes only when it was there. */
 export function forgetSaid(home, key) {
-    const now = read(home);
-    if (now.said.includes(key))
-        write(home, { ...now, said: now.said.filter((each) => each !== key) });
+    if (!read(home).said.includes(key))
+        return;
+    change(home, (now) => ({ next: { ...now, said: now.said.filter((each) => each !== key) }, result: undefined }), undefined);
 }
 /** True the first time it is asked for this key, and never again on this computer. */
 export function firstTime(home, key) {
-    const now = read(home);
-    if (now.said.includes(key))
+    if (read(home).said.includes(key))
         return false;
-    write(home, { ...now, said: [...now.said, key].slice(-MOST_SAID) });
-    return true;
+    // Held by another process: not said now, so it comes up again next time.
+    return change(home, (now) => now.said.includes(key) ? { result: false } : { next: { ...now, said: [...now.said, key].slice(-MOST_SAID) }, result: true }, false);
 }

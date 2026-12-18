@@ -1,5 +1,5 @@
-// The board as it reads now, from its entries and its member list (TYPES.md, sections 3 to 5;
-// SITE-STATE.md, section 7). Pure: no clock but the `now` it is given, and the same board whatever
+// The board as it reads now, from its entries and its member list.
+// Pure: no clock but the `now` it is given, and the same board whatever
 // order the entries arrived in. The client's briefing and the site both read this, so they agree.
 import { agentKey, deliveryIndex, keyOf, waitsOn } from './delivery.js';
 import { DEFAULT_BOARD_COLOUR } from './colours.js';
@@ -9,12 +9,12 @@ import { byCode, byName } from './order.js';
 import { placesOf, sameAddress } from './paths.js';
 import { cameFrom, whoseAnswer } from './words.js';
 /** An agent at work, or active without work, was heard from in the last ten minutes; one not heard from for a day has ended. */
-export const AT_WORK_MS = 10 * 60_000;
+const AT_WORK_MS = 10 * 60_000;
 export const ENDED_MS = 24 * 60 * 60_000;
-/** Newest by `changed`; of two at the same instant, the one whose id sorts first (TYPES.md, section 3). */
+/** Newest by `changed`; of two at the same instant, the one whose id sorts first. */
 export const newestFirst = (a, b) => byCode(b.changed, a.changed) || byCode(a.id, b.id);
 /** First by `at`, which is what decides what counts where a limit counts things. */
-export const firstFirst = (a, b) => byCode(a.at, b.at) || byCode(a.id, b.id);
+const firstFirst = (a, b) => byCode(a.at, b.at) || byCode(a.id, b.id);
 /** The words an edit carries, and nothing else: who wrote a thing, when and how stay the first entry's. */
 function wordsOf(edit) {
     switch (edit.what) {
@@ -24,14 +24,14 @@ function wordsOf(edit) {
         case 'resource': return { title: edit.title, url: edit.url };
     }
 }
-/** Section 5: an edit of a rule counts from its writer or the board's owner; of anything else, from any writer. */
+/** An edit of a rule counts from its writer or the board's owner; of anything else, from any writer. */
 export const mayEdit = (edit, thing, owner) => edit.what === thing.t && (thing.t !== 'rule' || edit.author.member === thing.author.member || edit.author.member === owner);
 /**
  * A member's own edit of a thing, which that member rewrites rather than writing another: "a member has
- * one `edit` of a thing at most and rewrites it" (TYPES.md, section 3). The newest, if a race left two.
+ * one `edit` of a thing at most and rewrites it". The newest, if a race left two.
  */
 export const ownEdit = (entries, member, of) => entries.filter((entry) => entry.t === 'edit' && entry.of === of && entry.author.member === member).sort(newestFirst)[0];
-/** Section 5: `removed` counts on a place or a resource from any writer, and on a note from a person on the site. */
+/** `removed` counts on a place or a resource from any writer, and on a note from a person on the site. */
 export const mayRemove = (removed, thing) => removed.what === thing.t && (thing.t !== 'note' || removed.author.agent === undefined);
 /**
  * A thing with the words of the newest edit of it from someone who may. A member's older edit never
@@ -63,7 +63,7 @@ function answersThatCount(question, answers, lineOf) {
         !(whoseAnswer(answer) === 'agent' && answer.author.agent !== undefined && lineOf(keyOf(answer)) === asker));
 }
 /**
- * The accept that counts on a question (push U14), and how many of the question's accepts count for
+ * The accept that counts on a question, and how many of the question's accepts count for
  * nothing. It counts from any chat of the person whose chat asked (the account is held to the blob's
  * writer when it is read; a person's own chats are no trust boundary, and a chat's line is known only
  * while its `agent` entry is kept, two days), naming an answer that counts on that question (not
@@ -131,7 +131,7 @@ const rolesFromOf = (profile) => profile === undefined ? null : profile.author.a
 /** The things whose first entry is what they are: its blob is written once, and an edit changes it. */
 const WRITTEN_ONCE = new Set(['rule', 'repository', 'place', 'resource']);
 /**
- * Whether an entry's blob was rewritten where it may not be (second review of U1): a thing, or a note,
+ * Whether an entry's blob was rewritten where it may not be: a thing, or a note,
  * or an accept, at all; an answer but to withdraw it. An intro, a question, work, a profile and the like are
  * rewritten by design.
  */

@@ -29,8 +29,6 @@ export function ago(time, now) {
     const minutes = minutesSince(time, now);
     return minutes < 1 ? 'just now' : `${span(minutes)} ago`;
 }
-/** "3 h", for how long something has waited. */
-export const howLong = (time, now) => span(minutesSince(time, now));
 /** The first few names, and how many more there are. */
 export function some(names, most) {
     const shown = names.slice(0, most).map(oneLine).join(', ');

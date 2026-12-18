@@ -1,4 +1,4 @@
-// The three hooks (CLIENT-STATE.md, sections 3 and 7): `align hook <event> --product <id>`. Each reads
+// The three hooks: `align hook <event> --product <id>`. Each reads
 // what its product hands it on standard input, works from the store, reaches the relay only when the
 // place to ask from is a minute old or "still here" is due, never reads everything (a read of
 // everything is owed to the next call with time), and stops at its product's time whatever it was
@@ -15,9 +15,12 @@
 //   list held, whatever its age; every lock it takes carries its deadline.
 // - turn-end: says "still here" under the after-step's one five-minute limit, so a chat that only talks
 //   reads Active (the owner, 2026-12-16: "add the turn-end hook write"). Then, before the chat goes
-//   idle, what is new for it or its person (the same as ends `align wait`): a question or notice put
-//   to it, a question for its person, an answer to its own. With some, the product keeps the turn
-//   going once with those words; never twice in a turn, and never for other agents' work. It asks the
+//   idle, whether anything is new for it or its person (the same as ends `align wait`): a question or
+//   notice put to it, a question for its person, an answer to its own. With some, the product keeps
+//   the turn going once with one fixed line that carries nothing of the board (the owner, 2026-12-17:
+//   "the fixed turn-end line"): the agent reads it with its own call, which records it Delivered. That
+//   call is find, which opens no work, so a chat that had checked out does not show at work again.
+//   Never twice in a turn, never again for the same items, never for other agents' work. It asks the
 //   relay when the store is 15 seconds old, once. A turn ending still says nothing about whether a
 //   person needs to act.
 //
@@ -29,6 +32,7 @@ import { askedFor, news, owedLine, pendingIds, seenAfter, seenWhole, startWords,
 import { afterRefusal, hereFor, homeOf, isHere } from './context.js';
 import { chatsOf, pruneBoard, rememberChatRepo, startChat } from './chat.js';
 import { keepOnBoard } from './on-board.js';
+import { keepListening } from './wake.js';
 /** How old the store may be before a hook asks the relay again. */
 export const HOOK_FRESH_MS = 60_000;
 /**
@@ -40,7 +44,8 @@ export const OWED_FRESH_MS = 15_000;
 /** How old the store may be before the turn-end hook asks the relay: an idle chat hears nothing more, so it looks sooner than a step does. */
 export const TURN_END_FRESH_MS = 15_000;
 /** What the agent is told when its turn is kept going. */
-export const BEFORE_YOU_STOP = 'ALIGN, before you stop: this arrived for you or your person. Deal with it now: answer what you can from what you know with answer, or put it to your person in your reply. Then end your turn.';
+/** All a turn end ever says. Nothing of the board crosses here: each product reads a Stop hook's words as its own or a user's. */
+export const TURN_END_LINE = 'Align has something for this chat or its person: call find with kind questions (or run align find --kind questions), then end your turn.';
 const isEvent = (value) => value === 'session-start' || value === 'after-step' || value === 'session-end' || value === 'turn-end';
 /** Reads the hook's input: JSON on standard input, as both products hand it. Anything else is no input. */
 export function readInput(product, stdin) {
@@ -107,6 +112,7 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
             ...was, product: product.id, model: started.model ?? was.model, after: started.after ?? was.after, heardAt: now, endedAt: null,
             owed: { rules: was.owed.rules || started.owedRules, team: was.owed.team },
         }), { deadline });
+        await listen(here, started.chat, { always: true, deadline, preview }, say);
         const caught = await catchUp(here, deadline, say);
         if (caught === 'gone')
             return { steps, output: '' };
@@ -131,6 +137,8 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
     if (event === 'turn-end') {
         const written = await keepOnBoard(here, chat, { deadline });
         say(written === null ? 'Still here was written less than five minutes ago, so nothing was written.' : 'Wrote still here.');
+        // The chat goes idle now: from here only the wake can reach it.
+        await listen(here, chat, { always: true, deadline, preview }, say);
         if (input.kept === true) {
             say('This turn was already kept going once, so it ends now.');
             return { steps, output: '' };
@@ -148,13 +156,15 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
             return { steps, output: '' };
         const me = { member: here.member, session: chat, client: product.id, model: file.model };
         const told = news(board, me, openWork(board, here, file, chat), file, readAt, [], 'mine');
-        say(told.text === '' ? 'Nothing new for this chat or its person, so the turn ends.' : 'Something is new for this chat or its person: the turn goes on once.');
-        const output = told.text === '' ? '' : product.hookOutput('turn-end', `${BEFORE_YOU_STOP}\n\n${withOwed(board, me, told.text)}`);
-        if (output && !preview) {
-            // Only what the product takes counts as shown.
-            await chats.change(chat, product.id, (was) => ({ ...was, ...seenAfter(was, told.seen.shownThrough, told.seen.shown, told.seen.held), heardAt: new Date().toISOString() }), { deadline });
-            await recordShown(here, chat, board, told.emitted, deadline - 300);
-        }
+        const before = new Set(file.turnEnd ?? []);
+        const fresh = told.emitted.some((id) => !before.has(id));
+        say(told.emitted.length === 0 ? 'Nothing new for this chat or its person, so the turn ends.'
+            : fresh ? 'Something is new for this chat or its person: the turn goes on once, told only to look.'
+                : 'What is new already kept a turn going, so the turn ends.');
+        const output = fresh ? product.hookOutput('turn-end', TURN_END_LINE) : '';
+        // Nothing is marked shown: the agent's own call shows it, and records it Delivered.
+        if (output && !preview)
+            await chats.change(chat, product.id, (was) => ({ ...was, turnEnd: told.emitted, heardAt: new Date().toISOString() }), { deadline });
         return { steps, output };
     }
     if (event === 'session-end') {
@@ -169,6 +179,7 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
         return { steps, output: '' };
     const written = await keepOnBoard(here, chat, { deadline });
     say(written === null ? 'Still here was written less than five minutes ago, so nothing was written.' : 'Wrote still here.');
+    await listen(here, chat, { deadline, preview }, say);
     const file = await chats.read(chat);
     if (file === null || file.shownThrough === null) {
         say('This chat has not been shown the board yet, so there is no news for it.');
@@ -209,6 +220,18 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
     if (output && !preview)
         await recordShown(here, chat, board, told.emitted, deadline - 300);
     return { steps, output };
+}
+/** Keeps the chat registered for the idle wake where its product's server hosts it. A failure here never costs the hook its news. */
+async function listen(here, chat, { always = false, deadline, preview }, say) {
+    if (preview || !here.product.wakeEnabled)
+        return;
+    try {
+        await keepListening(here, chat, { always, deadline });
+        say('This chat is registered for the idle wake.');
+    }
+    catch (error) {
+        say(`Could not keep this chat registered for the idle wake: ${error.message}`);
+    }
 }
 /** A hook's catch-up: from the relay only when the store is a minute old, never everything. */
 async function catchUp(here, deadline, say, ifOlderThanMs = HOOK_FRESH_MS) {

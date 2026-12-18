@@ -1,5 +1,5 @@
 // Everything a reader of a board needs, the relay, the client and the site alike: what is stored, the
-// board's shapes and what every reader works out from them (TYPES.md), the keys and the ids.
+// board's shapes and what every reader works out from them, the keys and the ids.
 export * from './accounts.js';
 export * from './app-config.js';
 export * from './base64url.js';

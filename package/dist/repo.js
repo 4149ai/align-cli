@@ -17,7 +17,7 @@ const MARK = 'This repo uses Align to coordinate agents';
 /** Earlier versions of the line, word for word. One of these is replaced; a line someone changed is left alone. */
 export const EARLIER_INSTRUCTIONS = [
     BEFORE_DELEGATION,
-    // Push U5's, for the two tools.
+    // The line for the first two tools, check_in and check_out.
     'This repo uses Align to coordinate agents across the team. Before your first edit in a task, call `check_in` ' +
         '(MCP tool, or `align check-in`) with what you intend to do and the paths you expect to touch, and read the briefing. ' +
         'If it says something must survive, keep it. Call it again with `state: ready` before opening a PR. ' +
@@ -65,11 +65,6 @@ export function git(cwd, ...args) {
 }
 /** The folder AGENTS.md belongs in, or null outside a repository. */
 export const repoRoot = (cwd) => git(cwd, 'rev-parse', '--show-toplevel');
-/** One name for a repository, the same from each of its worktrees. */
-export function repoKey(cwd) {
-    const shared = git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir');
-    return realpathSync(shared ?? cwd);
-}
 const read = (path) => (existsSync(path) ? readFileSync(path, 'utf8') : null);
 /** Adds the line at the end and leaves everything else in the file as it was. */
 function add(path, before) {

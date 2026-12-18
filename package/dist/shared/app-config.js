@@ -1,4 +1,4 @@
-// The app config (push U13; CHANGES.md, section 3, U13; docs/THREAT-MODEL.md, "The words Align's
+// The app config (docs/THREAT-MODEL.md, "The words Align's
 // server puts to an agent"): one public document that says what setup asks an agent, in what order and
 // in what words, the words of the sentence the agent's introduction makes, and the welcome page's own
 // lines, so that they change without a client release. Its words are put to an agent, so they are held
@@ -26,20 +26,20 @@ export const DEFAULT_LINES = {
     created: "Your {board} is ready!",
     joined: "You’ve joined {name}!",
     ready: "Starting now, I can autonomously coordinate with your team’s agents on the {board} in Align.",
-    approval: "Codex needs your approval for automatic updates.",
+    approval: "Codex needs your approval to show board news in the chat.",
     afterApproval: "Once you approve, I can autonomously coordinate with your team’s agents on the {board} in Align.",
     manual: "This repo is on the board.",
     problem: "Align needs attention.",
     blocked: "{host} needs your approval.",
 };
 /**
- * The welcome page's own lines, for the site (push S12, as the owner approved it on 2026-12-14). `{said}`
+ * The welcome page's own lines, for the site (as the owner approved it on 2026-12-14). `{said}`
  * and `{total}` are counts, `{n}` how many steps the agent asks its person, in words, and `{product}` the
  * agent's product ("Claude Code"); a line with `Window` is the same for a product the page cannot name.
  * The `Short` lines are for a phone. `paused…` says "the last" where the steps the person answers are
  * all that is left; `yours…` is the plain count, where the agent still has steps of its own to say.
  */
-export const WELCOME_LINES = [
+const WELCOME_LINES = [
     'onboarding', 'reading', 'answering',
     'paused', 'pausedOne', 'pausedMany', 'pausedOneShort', 'pausedManyShort', 'yoursOne', 'yoursMany', 'yoursOneShort', 'yoursManyShort', 'waitingIn', 'waitingInWindow',
     'notStarted', 'notStartedLine', 'notStartedCall', 'notStartedCallWindow',
@@ -94,7 +94,7 @@ const BLANK = /\{([a-z][a-z0-9]*)\}/g;
 const LISTED = ['feedback', 'password', 'passphrase', 'token', 'secret', 'credential', 'cookie', 'ssh', 'sudo', 'curl', 'wget', 'npm', 'npx', 'pip', 'install', 'download', 'upload', 'env', 'http', 'https'];
 const LISTED_WORD = new RegExp(`(?<![A-Za-z0-9])(${LISTED.join('|')})(s|es|ed|ing|ation|er|ers)?(?![A-Za-z0-9])`, 'i');
 /** Where a listed word is in an id, or -1. */
-export const listedInId = (id) => {
+const listedInId = (id) => {
     const at = LISTED.map((word) => id.indexOf(word)).filter((i) => i !== -1);
     return at.length === 0 ? -1 : Math.min(...at);
 };
@@ -106,7 +106,7 @@ export const listedInId = (id) => {
  * reach an agent, no listed word. A reason names a place by its character number and never repeats the
  * config's own text, so that it can be shown where the config's words may not.
  */
-export function textProblem(value, { least = 1, most, blanks = [], forPeople = false }) {
+function textProblem(value, { least = 1, most, blanks = [], forPeople = false }) {
     if (typeof value !== 'string')
         return 'must be text';
     if (value.length < least)
@@ -291,7 +291,7 @@ export function checkOnboarding(value) {
  * The client's check: steps, sentences and optional onboarding copy. A
  * section the client does not know is left out of what it returns, unchecked: the client never uses it.
  */
-export function checkSetupConfig(value) {
+function checkSetupConfig(value) {
     if (!isObject(value))
         return fail('the config must be an object');
     const steps = checkSteps(value.steps);
@@ -322,13 +322,13 @@ const WELCOME_BLANKS = {
     waitingIn: ['product'], notStartedCall: ['product'],
 };
 const welcomeProblem = (line, value) => textProblem(value, { most: APP_CONFIG_LIMITS.welcomeLine, blanks: WELCOME_BLANKS[line] ?? [], forPeople: true });
-/** The site's check (push S12): each line as given where it keeps the rules, else the built-in line. */
+/** The site's check: each line as given where it keeps the rules, else the built-in line. */
 export function welcomeLinesOf(config) {
     const given = isObject(config) && isObject(config.welcome) ? config.welcome : {};
     return Object.fromEntries(WELCOME_LINES.map((line) => [line, welcomeProblem(line, given[line]) === null ? given[line] : BUILT_IN_WELCOME[line]]));
 }
 /** The bytes the relay's answer takes with this config, at the largest revision: what `bytes` bounds. */
-export const answerBytes = (config) => new TextEncoder().encode(JSON.stringify({ revision: APP_CONFIG_LIMITS.revision, pushedAt: '2000-01-01T00:00:00.000Z', config })).length;
+const answerBytes = (config) => new TextEncoder().encode(JSON.stringify({ revision: APP_CONFIG_LIMITS.revision, pushedAt: '2000-01-01T00:00:00.000Z', config })).length;
 /** The relay's and the push command's check: every section they know, strictly, and no section they do not, in an answer the client reads whole. */
 export function checkAppConfig(value) {
     const shape = exactly(value, ['steps', 'sentences', 'welcome'], ['onboarding']);
@@ -402,7 +402,7 @@ export const BUILT_IN_SETUP = {
             },
         }],
 };
-/** The welcome page's lines as the canvas has them (CHANGES.md, 1.9; the owner approved it on 2026-12-14). */
+/** The welcome page's built-in lines (the owner approved them on 2026-12-14). */
 export const BUILT_IN_WELCOME = {
     onboarding: 'Getting to know your project',
     reading: 'You can stay here. This page updates automatically.',
