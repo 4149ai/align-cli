@@ -73,7 +73,7 @@ export function serve(cwd, version) {
         process.on(signal, () => void end());
     process.stdin.on('close', () => void end());
     serveStdio(() => {
-        const server = new Server({ name: 'align', version }, { capabilities: { tools: { listChanged: true } }, instructions: instructionsFor(productOf(process.env, { named: process.env.ALIGN_CLIENT ?? null }).id) });
+        const server = new Server({ name: 'align', version }, { capabilities: { tools: { listChanged: true } }, instructions: instructionsFor(productOf(process.env, { named: process.env.ALIGN_CLIENT ?? null })) });
         notify = () => { void server.sendToolListChanged().catch(() => { }); };
         let cachedRoots = null;
         server.setNotificationHandler('notifications/roots/list_changed', () => {

@@ -1,15 +1,12 @@
 // Searching a board, in memory. `find` finds
 // what holds every word asked for, as written or inside a longer word, case aside; words such as
 // "the" and "how" are left out of what is asked, so that a question in plain words still finds.
-// "Asked before" ranks earlier questions by how many of an intent's words they share (the
-// coordinating session's reading 4, 2026-12-14): at least two, up to three. Align does not judge
-// likeness: the agent decides whether one is the same.
+// "Asked before" is asked-before.ts.
 //
 // One pass over what the board holds, words split once each: fast on thousands of entries, and
 // nothing of it is written anywhere.
-import { newestFirst } from './board.js';
-import { overlappingPaths } from './overlap.js';
-import { placesOf } from './paths.js';
+import {} from './board.js';
+import { placesOf, touchesMeet } from './kinds/index.js';
 /** Words too common to tell one question from another. */
 const COMMON = new Set([
     'a', 'an', 'and', 'any', 'are', 'as', 'at', 'be', 'by', 'can', 'could', 'do', 'does', 'for', 'from', 'has', 'have', 'how', 'i', 'if', 'in',
@@ -24,8 +21,6 @@ export function wordsOf(text) {
             out.add(word);
     return [...out];
 }
-/** A word without a plural ending, so that "invoices" and "invoice" are one word to "asked before". */
-const stem = (word) => (word.length > 4 && word.endsWith('ies') ? `${word.slice(0, -3)}y` : word.length > 3 && word.endsWith('es') && /(s|x|z|ch|sh)es$/.test(word) ? word.slice(0, -2) : word.length > 3 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word);
 /** Whether every word asked for is in the text, as written or inside a longer word, case aside. */
 function hasEvery(text, words) {
     const lower = text.normalize('NFC').toLowerCase();
@@ -33,24 +28,6 @@ function hasEvery(text, words) {
 }
 /** The words of a question that `find` and "asked before" read: what it asks, what its asker went with, and its answers. */
 const questionText = (each) => [each.question.body, each.question.details ?? '', ...(each.question.conflict ? [each.question.conflict.first, each.question.conflict.second].flatMap(side => [side.source, side.claim]) : []), each.question.goingWith ?? '', ...each.answers.flatMap((answer) => [answer.body, answer.details ?? ''])].join('\n');
-/**
- * Earlier questions that share at least two of an intent's words, most shared first, then newest:
- * up to `most`. `except` leaves some out (the chat's own, those already shown). Withdrawn ones are not.
- */
-export function askedBefore(board, intent, { except = () => false, most = 3 } = {}) {
-    const wanted = new Set(wordsOf(intent).map(stem));
-    if (wanted.size < 2)
-        return [];
-    const found = [];
-    for (const each of board.questions) {
-        if (each.status === 'withdrawn' || except(each))
-            continue;
-        const shared = new Set(wordsOf(`${each.question.body}\n${each.question.goingWith ?? ''}`).map(stem).filter((word) => wanted.has(word))).size;
-        if (shared >= 2)
-            found.push({ each, shared });
-    }
-    return found.sort((a, b) => b.shared - a.shared || newestFirst(a.each.question, b.each.question)).slice(0, most).map(({ each }) => each);
-}
 // ---- find
 export const KINDS = ['questions', 'notices', 'rules', 'resources', 'notes', 'places', 'work'];
 /** What is searched in each thing: its words, and for a place its folders too. */
@@ -62,31 +39,33 @@ function textOf(hit) {
             return [questionText(hit.question), ...[question, ...answers, ...acceptances].flatMap(post => post.references ?? [])].join('\n');
         }
         case 'rules': return hit.rule.body;
-        case 'resources': return `${hit.resource.title}\n${hit.resource.url}`;
+        case 'resources': return `${hit.resource.title}\n${hit.resource.kind}\n${hit.resource.address ?? ''}`;
         case 'notes': return hit.note.body;
-        case 'places': return `${hit.place.name}\n${hit.place.about}\n${hit.place.paths.join('\n')}`;
+        case 'places': return `${hit.place.name}\n${hit.place.about}\n${hit.place.parts.join('\n')}`;
         case 'work': {
             const { work } = hit;
-            return [work.intent, 'summary' in work ? work.summary : '', 'details' in work ? work.details : '', work.branch, work.readySha, work.prUrl].join('\n');
+            const facts = work.where.flatMap((each) => each.repository === undefined ? [] : [each.repository.branch, each.repository.readySha, each.repository.pr]);
+            return [work.intent, 'summary' in work ? work.summary : '', 'details' in work ? work.details : '', ...facts].join('\n');
         }
     }
 }
 /**
- * Whether a thing is about some files of a repository: where it was said or done, or a place's
- * folders. Made once for the files, then asked of each thing.
+ * Whether a thing is about where `on` says: where it was said or done meets it, or a place's parts,
+ * or it is a resource `on` touches. Made once, then asked of each thing.
  */
-function aboutFiles(board, files) {
-    const meets = (where) => where !== undefined && where.repo === files.repo && overlappingPaths(files.paths, where.paths.filter((path) => !path.startsWith('!'))).length > 0;
-    const touched = new Set(placesOf(files, board.places).filter((id) => id !== null));
+function aboutWhere(board, on) {
+    const meets = (where) => where !== undefined && touchesMeet(board, on, where.map((each) => ({ ...each, parts: each.parts.filter((part) => !part.startsWith('!')) }))).length > 0;
+    const touched = new Set(placesOf(on, board).filter((id) => id !== null));
+    const resources = new Set(on.map((each) => each.resource));
     return (hit) => {
         switch (hit.kind) {
             case 'notices': return meets(hit.notice.where);
             case 'questions': return meets(hit.question.question.where);
             case 'notes': return meets(hit.note.where);
-            case 'work': return meets(hit.work);
+            case 'work': return meets(hit.work.where);
             case 'places': return touched.has(hit.place.id);
-            case 'rules':
-            case 'resources': return false;
+            case 'resources': return resources.has(hit.resource.id);
+            case 'rules': return false;
         }
     };
 }
@@ -120,13 +99,13 @@ function everything(board, kind) {
     return out;
 }
 /**
- * What `find` finds: of one kind or of all; about some files of a repository, where given; holding
+ * What `find` finds: of one kind or of all; about where `on` says, where given; holding
  * every word asked for, where given. Newest first. Rules stay in their number's order.
  */
-export function search(board, { words, kind, files }) {
+export function search(board, { words, kind, on }) {
     // Words that are all common ("how is it") are searched for as they are.
     const asked = words === undefined ? [] : wordsOf(words).length > 0 ? wordsOf(words) : words.normalize('NFC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word !== '');
-    const about = files === undefined ? null : aboutFiles(board, files);
+    const about = on === undefined ? null : aboutWhere(board, on);
     const hits = everything(board, kind).filter((hit) => (about === null || about(hit)) && (asked.length === 0 || hasEvery(textOf(hit), asked)));
     return kind === 'rules' ? hits : hits.sort((a, b) => (b.changed < a.changed ? -1 : b.changed > a.changed ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }

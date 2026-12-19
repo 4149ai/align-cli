@@ -1,16 +1,18 @@
 // Whether two sets of paths can touch the same file.
 //
-// Saying yes when the answer is no costs an agent one line of reading. Saying no when the
-// answer is yes is the failure this product exists to prevent. So wherever a pattern is
-// unusual, it is read as matching more than it really does, never less.
-//
-// - A path stands for itself and everything under it, since it may be a folder.
+// Every path is read exactly, as what it says (decided 2026-12-18). The writer says what each path is:
+// a folder is stored as `folder/**`, a file as itself (packages/client/src/paths.ts, `withKind`).
+// Nothing is guessed from how a name looks.
+// - A name with no wildcard is that one name. `x` is the path `x`; `x/**` is `x` and everything under it.
+// - `*` and `?` match any run of characters in one name. `**` matches any number of names, none included.
+//   `*.md` is at the root only; `**/*.md` is at any depth.
+// - Two patterns meet when some path matches both.
 // - Letter case is ignored, because many disks ignore it.
-// - `*` and `?` match any run of characters in one name. `**` matches any number of names.
-// - A file name alone, such as `invoice.js`, or a pattern alone, such as `*.ts`, is read at any depth.
 // - No paths at all means the whole repository: an agent may not know its files yet.
-// - A name holding [ ] { } ( ) or | matches any name. If such a bracket is left open, the
-//   pattern may go on across a slash, so it matches everything from there.
+// Where a pattern is unusual it is read as matching more than it says, never less, since saying no
+// when the answer is yes is the failure this product exists to prevent:
+// - A name holding [ ] { } ( ) or | matches any name. If such a bracket is left open, the pattern may
+//   go on across a slash, so it matches everything from there. An escaped character does the same.
 const EVERYTHING = ['**'];
 const BRACKETS = [['[', ']'], ['{', '}'], ['(', ')']];
 /** Cuts text where an escaped character makes the rest hard to read. */
@@ -18,9 +20,6 @@ function beforeEscape(text) {
     const at = text.search(/\\[*?[\]{}()!+@|]/);
     return at < 0 ? null : text.slice(0, at).replace(/[^/\\]*$/, '');
 }
-/** Alone, these often mean a file somewhere, not one at the root. Folders such as `src` do not. */
-const isFileLike = (name) => name.includes('*') || name.lastIndexOf('.') > 0 ||
-    /^(\.env|\.gitignore|\.npmrc|makefile|dockerfile|gemfile|podfile|procfile|license|readme|codeowners)$/.test(name);
 function toPattern(path) {
     const clean = path.normalize('NFC').trim().toLowerCase();
     const before = beforeEscape(clean);
@@ -45,9 +44,8 @@ function toPattern(path) {
     }
     if (names.length === 0)
         return EVERYTHING;
-    if (names.length === 1 && isFileLike(names[0]))
-        return ['**', names[0]];
-    return names;
+    // A final slash says a folder.
+    return /\/\s*$/.test(clean.replaceAll('\\', '/')) && names.at(-1) !== '**' ? [...names, '**'] : names;
 }
 /** `!path` takes away from the others. Leaving it out can only make the set larger. */
 function toPatterns(paths) {
@@ -82,8 +80,11 @@ function namesMeet(a, b) {
 function patternsMeet(a, b) {
     const known = new Map();
     const from = (i, j) => {
-        if (i === a.length || j === b.length)
-            return true; // one may be a folder holding the other
+        // One has run out: a path both match ends here, so what the other has left must match no names.
+        if (i === a.length)
+            return b.slice(j).every((name) => name === '**');
+        if (j === b.length)
+            return a.slice(i).every((name) => name === '**');
         const key = i * b.length + j;
         const before = known.get(key);
         if (before !== undefined)
@@ -119,16 +120,10 @@ export function coversPath(cover, path) {
     const name = (x, y) => x === y || x === '*' || (!y.includes('*') && namesMeet(x, y));
     const from = (i, j) => {
         if (i === a.length)
-            return true; // it is the folder all of this is in
+            return j === b.length;
         if (a[i] === '**')
             return i === a.length - 1 || from(i + 1, j) || (j < b.length && from(i, j + 1));
         return j < b.length && b[j] !== '**' && name(a[i], b[j]) && from(i + 1, j + 1);
     };
     return from(0, 0);
-}
-const plainResource = (name) => name.normalize('NFC').toLowerCase().replace(/[\s_-]+/g, '');
-/** Shared things are named freely, so "ios build" and "iOS-Build" are the same one. */
-export function sharedResources(mine, theirs) {
-    const ours = new Set(mine.map(plainResource));
-    return theirs.filter((name) => ours.has(plainResource(name)));
 }

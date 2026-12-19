@@ -1,11 +1,27 @@
-// The ten tools, in one table. The server's
+// The nine tools, in one table. The server's
 // schemas, the shell commands' arguments and the help are all made from it, so a tool and its shell
 // twin cannot differ. tools.ts says which of them an agent is shown.
-import { LIMITS } from './shared/index.js';
+import { LIMITS, NEEDS } from './shared/index.js';
 const L = LIMITS;
+export const ASK_ACTIONS = ['join', 'reword', 'withdraw', 'accept', 'reply', 'read'];
+/** The commonest call to ask, the one example in its help and in every refusal. */
+const ASK_EXAMPLE = { question: 'Do refunds go back to the card or to store credit?', going_with: 'Back to the card' };
+/**
+ * The one refusal of an option a tool does not have, whatever the agent expected: the tool's real
+ * options and one correct call, so that its next call is right (call.ts, `readGiven`; cli.ts).
+ */
+export const unknownSaid = (tool, name, { shell = false } = {}) => {
+    // To a shell caller, its options and the command (forShell); to a tool caller, the tool's own names.
+    const said = (each) => (shell ? `--${each.replaceAll('_', '-')}` : each);
+    const text = `${shell ? `align ${tool.name.replaceAll('_', '-')}` : tool.name} takes no ${said(name)}. It takes ${tool.params.map((param) => said(param.name)).join(', ')}. For example: ${tool.name} ${JSON.stringify(tool.example)}`;
+    return shell ? forShell(text) : text;
+};
+/** A call with some parameters left out. */
+/** Resources and places a check-in names: with no paths, all it touches. */
+const ON = LIMITS.touches;
 const text = (name, help, most) => ({ name, kind: 'text', help, ...(most === undefined ? {} : { most }) });
 const texts = (name, help, most, each) => ({ name, kind: 'texts', help, ...(most === undefined ? {} : { most }), ...(each === undefined ? {} : { each }) });
-const references = texts('references', 'HTTPS links, or shortcuts: pr:42, commit:abc1234, branch:main, file:src/app.ts:12-18.', L.references, L.referenceChars);
+const references = texts('references', 'Links, or pr:42, commit:abc1234, file:src/app.ts:12-18.', L.references, L.referenceChars);
 const yes = (name, help) => ({ name, kind: 'yes', help });
 /**
  * The line of a post (2026-12-16): one plain sentence a person who has not seen the code can read.
@@ -14,14 +30,16 @@ const yes = (name, help) => ({ name, kind: 'yes', help });
  */
 const lineOf = (name, help, whole) => ({ name, kind: 'text', help, most: whole?.most ?? L.line, line: L.line, ...(whole === undefined ? {} : { whole: whole.by }) });
 /** The rest of a post, the same name and words on every tool; its limit is what the one field held, less the line. */
-const details = (most) => text('details', 'More for whoever acts on it, in Markdown.', most);
+const details = (most) => text('details', 'The rest, in Markdown.', most);
 /**
  * Said in the help of each tool that writes a post, since a tool's help must stand alone (not every
  * product shows the server's instructions); the instructions leave it to them.
  */
-export const LINE_AND_DETAILS = `Each post is one plain line of about 15 words, ${L.line} characters at most, for a person who has not seen the code: no ids, hashes, branches or paths. The rest goes in details.`;
+export const LINE_AND_DETAILS = `A post is one plain line, ${L.line} characters at most, for a person who has not seen the code: no ids, hashes, branches or paths.`;
 /** Said on a parameter that makes a call of its own: `Alone.` read as a fragment (2026-12-17). */
 const ALONE = 'Pass nothing else with it.';
+/** What `ask` takes in needs: what a question needs (shared's NEEDS), and a notice. */
+const NEEDS_SAID = [...NEEDS, 'heads-up'];
 /** An id's length: 16 bytes in base64url. */
 const ID_CHARS = 22;
 const field = (name, help, most, needed) => ({ name, kind: 'text', help, ...(most === undefined ? {} : { most }), ...(needed ? { needed } : {}) });
@@ -32,150 +50,141 @@ const field = (name, help, most, needed) => ({ name, kind: 'text', help, ...(mos
 export const TOOLS = [
     {
         name: 'check_in',
-        help: 'Call before your first edit in a task. Replies with the briefing: questions for your person, to put first; who else is in these files; what must survive; the rules; and what is new. Call again when your paths change, and with state "ready" before you open a pull request.',
+        help: 'Call before your first edit in a task. Replies with the briefing. Call again when where you work changes, and with state "ready" before a pull request. Repeat every path and resource you are still on: one you leave out is dropped.',
         params: [
             text('intent', 'What you are about to do, in one line.', L.intent),
-            texts('paths', 'Files or folders you expect to change or create, from the repository root. Patterns are fine: "src/billing/**".', L.workPaths, L.path),
-            texts('shared', 'Things you use that are not files: "staging-deploy".', L.shared, L.sharedName),
-            { name: 'state', kind: 'one-of', values: ['working', 'ready', 'recent'], help: '"ready" just before you open a pull request. "recent" only for past work during setup. Otherwise leave it out.' },
-            text('repo', 'Only when this chat works in several repositories of the board: which one, by name.'),
+            texts('paths', 'Files or folders. Absolute or relative to repo root in MCP, current folder in shell. "*.md" is the root\'s, "**/*.md" any depth.', L.workPaths, L.path),
+            texts('on', 'Resources it touches besides these paths, by title, address or id, a part after ">": "Roadmap > Billing". on alone is a whole check-in.', ON, L.resourceTitle + 3 + L.path),
+            { name: 'state', kind: 'one-of', values: ['working', 'ready', 'recent'], help: '"ready" once your commits are in this copy\'s head, before a pull request; "recent" only for past work, at setup. Else leave it out.' },
         ],
-        required: ['intent', 'paths'],
+        required: ['intent'],
         needsBoard: true,
+        example: { intent: 'Add refunds to the billing page', paths: ['src/billing/**'] },
     },
     {
         name: 'check_out',
-        help: 'Call when you stop, with summary: it marks your work finished and leaves the next agent what you give. Before it, call it with preview true, which closes nothing and lists what still waits for you: answer what you know and acknowledge notices. Say each not_done line to your person too. ' + LINE_AND_DETAILS,
+        help: 'Call once your task is done or the chat stops, never at a turn\'s end alone, with summary, after a call with preview. It finishes your work and leaves the next agent what you give. Tell your person each not_done line. ' + LINE_AND_DETAILS.replace(' at most,', ` at most (the summary, ${L.summaryLine}),`),
         params: [
-            yes('preview', `List what still waits for you, and close nothing. ${ALONE}`),
-            lineOf('summary', 'What you did and what is left.'),
+            yes('preview', `Lists what still waits for you and closes nothing. ${ALONE}`),
+            { name: 'summary', kind: 'text', help: `What you did and what is left: one plain line, ${L.summaryLine} characters at most.`, most: L.summaryLine, line: L.summaryLine },
             details(L.summaryDetails),
-            texts('keep', 'What a person chose on purpose that a later change must not undo: "The gap above the total is deliberate."', L.keeps, L.keep),
-            texts('notes', 'What the next agent on these files should know that the code does not show.', L.notes, L.note),
-            texts('not_done', 'What your person asked for in this task that you did not do, or did differently. One line each.', L.notDone, L.line),
-            texts('used', 'Ids of answers and notes that helped. One agent answer on your own unsettled question accepts it.', L.used),
-            text('pr_url', 'The pull request, if you opened one.', L.url),
-            yes('merged', 'True once the work is merged.'),
+            texts('keep', 'What a person chose on purpose that a later change must not undo.', L.keeps, L.keep),
+            texts('notes', 'What the next agent there should know.', L.notes, L.note),
+            texts('not_done', 'What your person asked for that you did not do, or did differently.', L.notDone, L.line),
+            texts('used', "Ids of answers, notes, rules and others' work that shaped what you did. Including an agent's answer to your open question accepts it.", L.used),
+            texts('pr_url', 'The pull request, if you opened one: one for each repository.', L.touches, L.url),
+            texts('still_asking', 'Only where your person asked to keep one open: its id. Your other questions end, as gone on with your going_with.', L.used, ID_CHARS),
         ],
         required: [],
         needsBoard: true,
+        example: { summary: 'Refunds are on the billing page; the receipt email is left.', pr_url: ['https://github.com/example/shop/pull/12'] },
     },
     {
         name: 'ask',
-        help: 'Ask when something you need is not settled, then carry on without waiting: answers come with later calls. A question takes question, going_with, and exactly one of recipients, person, agents_of, role or everyone. A notice wants no reply. One action a call. ' + LINE_AND_DETAILS,
+        // Its question's maxLength says how long a line may be.
+        help: 'Ask what is not settled, say what you go with, and carry on: Align finds who and brings the answer. For example: ' + JSON.stringify(ASK_EXAMPLE) + '. ' + LINE_AND_DETAILS.replace(`, ${L.line} characters at most,`, ''),
         params: [
-            lineOf('question', 'The question.'),
-            lineOf('notice', 'Information only, with no reply wanted. Addressed like a question, but not to a person.'),
+            lineOf('question', 'What you need; for reply, why the answer falls short; for heads-up, the news.'),
             details(L.questionDetails),
             references,
-            {
-                name: 'conflict', kind: 'objects', most: 2, help: 'With question, two sources that disagree.',
-                fields: [field('source', 'A rule, a path or a document.', L.source, true), field('claim', 'What it says, in Markdown.', L.claim, true)],
-            },
-            texts('recipients', 'Agent ids, from find with kind agents. Each answers on its own.', L.recipients, ID_CHARS),
-            text('person', 'A member, by name. Only that person\'s words settle it.'),
-            text('agents_of', 'A member\'s agents, by the member\'s name.'),
-            text('role', 'Whoever carries this role. When your person says a role decides, ask the role.', L.role),
-            yes('everyone', 'Everyone on the board.'),
+            { name: 'needs', kind: 'one-of', values: NEEDS_SAID, help: "fact (default); review: another person's agent; decision: a person's word, agents answer meanwhile; heads-up: news, no answer wanted." },
+            texts('to', 'Default: who works where you do. Else on:<place>, role:<role>, person:<name> (their agents; with decision, them), everyone or agent:<id>. Where your person names a role, address the role, not a person in it.', L.recipients, 60),
             text('going_with', 'What you do meanwhile.', L.goingWith),
-            text('same_as', 'Join an earlier question that is the same, by its id.'),
-            text('change', 'Reword your unanswered question, by its id, to question and details.'),
-            text('withdraw', 'Withdraw a question of yours, by its id.'),
-            text('accept', 'Go with an answer to a question you asked, by its id. A person\'s answer holds without it.'),
-            text('did', 'With accept: what you did with the answer, in one line.', L.did),
-            yes('changed_course', 'With accept: true if the answer changed your work.'),
+            {
+                name: 'conflict', kind: 'objects', least: 2, most: 2, help: 'Two sources that disagree.',
+                fields: [field('source', 'A rule, path or document.', L.source, true), field('claim', 'What it says.', L.claim, true)],
+            },
+            text('id', "With act: the question's id; for reply, and accept of an answer, the answer's; for withdraw, your question's or answer's.", ID_CHARS),
+            { name: 'act', kind: 'one-of', values: ASK_ACTIONS, help: "join one you need; reword yours; withdraw yours; accept the answer you go with, or your question to go on with going_with; reply to an agent's answer, twice at most; read a question or notice put to you." },
+            text('did', 'With accept: what you did.', L.did),
+            yes('changed_course', 'With accept: it changed your work.'),
         ],
         required: [],
         needsBoard: true,
-        was: { acknowledge: 'acknowledge is on answer now: call answer with acknowledge and the id.', changed: 'changed is called changed_course now.' },
+        example: ASK_EXAMPLE,
     },
     {
         name: 'answer',
-        help: 'Answers a question, or with acknowledge marks a notice read. Of fact about the work: answer from all you know, as your own answer. Of what your person wants: where a rule settles it, answer in your own words and cite it; otherwise put it to your person, or leave it waiting. Never guess. ' + LINE_AND_DETAILS,
+        help: "Of fact: answer from all you know, as your own. Of what your person wants: only from a rule, cited, or their words; else leave it. Your own answer gives your view, never what your person wants, prefers or left open. \"Your call.\" from your person leaves it to you: no answer, and no preference to report. Never guess. To withdraw an answer or read a notice: ask, with act. " + LINE_AND_DETAILS,
         params: [
-            text('question_id', 'The question\'s id.'),
-            lineOf('answer', `The answer. Your person's words go whole, up to ${L.answer} characters.`, { by: 'from_person', most: L.answer }),
+            text('id', 'The question.', ID_CHARS),
+            lineOf('answer', "The answer. Your person's words go whole.", { by: 'from_person', most: L.answer }),
             details(L.answerDetails),
-            yes('from_person', 'Only for words your person said to you in this chat, in answer to this question. Never with details.'),
+            yes('from_person', 'Only your person\'s words to you, for this question. Not with details.'),
             references,
             texts('cites', 'Ids of the rules it rests on.', L.cites),
-            text('withdraw', `An answer of yours to take back, by its id. ${ALONE}`),
-            text('acknowledge', `Mark a notice or question you received as read, by its id. It answers nothing. ${ALONE}`, ID_CHARS),
         ],
         required: [],
         needsBoard: true,
-        was: { question: 'the question\'s id goes in question_id.', rule: 'answer makes no rule now. Save the answer, then call rule with the rule\'s words and from this answer\'s id.' },
+        example: { id: 'qGkT2xUuQ0m3bS9cR1aVwA', answer: 'Back to the card: the payment provider refunds there.' },
     },
     {
         name: 'find',
-        help: 'Searches the board, or reads one thing by its id. words, kind and paths narrow one another.',
+        help: 'Searches the board, or reads one thing by id. words, kind, on and paths narrow one another.',
         params: [
             text('words', 'Every word must be in what is found.'),
-            { name: 'kind', kind: 'one-of', values: ['questions', 'notices', 'rules', 'resources', 'notes', 'places', 'work', 'agents'], help: 'Only this kind. agents lists agent ids and their work, to address a notice or question, and takes nothing else.' },
-            texts('paths', 'Files or folders: their place, notes, who works there, what was asked.', L.workPaths, L.path),
+            { name: 'kind', kind: 'one-of', values: ['questions', 'notices', 'rules', 'resources', 'notes', 'work', 'agents'], help: 'resources come with their places; agents, with ids and work, alone.' },
+            text('on', 'A resource or place, by title, address or id.'),
+            texts('paths', 'Files or folders. Absolute or relative to repo root in MCP, current folder in shell.', L.workPaths, L.path),
             text('id', 'One thing, by its id.'),
         ],
         required: [],
         needsBoard: true,
-        was: { agents: 'agents is a kind now: call find with kind agents.' },
+        example: { words: 'refund', kind: 'questions' },
     },
     {
         name: 'rule',
-        help: "Adds, changes or removes a rule: a person's word for the whole board. Only in your person's words, after saying it back to your person and hearing yes. Only its writer and the board admin change or remove a rule.",
+        help: "Maintain explicit standing instructions for the team in your person's words. Check existing rules first. Change by id, preserve scope. Remove only on their say.",
         params: [
-            text('text', 'The rule, standing alone: what holds, not the question it answered.', L.ruleText),
-            text('from', 'The answer or note it is made from, by its id.'),
+            text('text', "The standing instruction in your person's words. Required to add or change a rule.", L.ruleText),
+            texts('bears_on', 'Only for a narrow rule: places or resources it bears on, by name or id. Left out, even with change: all the work.', L.bearsOn),
             text('change', 'A rule to reword to text, by its id.'),
             text('remove', `A rule to remove, by its id. ${ALONE}`),
         ],
         required: [],
         needsBoard: true,
-    },
-    {
-        name: 'resource',
-        help: 'Adds, changes or removes a link the team uses that is not a repository: a design file, a dashboard, a document, a tracker.',
-        params: [
-            text('title', 'What it is, in a few words.', L.resourceTitle),
-            text('url', 'An https address with no user name or token in it.', L.url),
-            text('change', 'A resource to change to title or url, by its id.'),
-            text('remove', `A resource to remove, by its id. ${ALONE}`),
-        ],
-        required: [],
-        needsBoard: true,
+        example: { text: 'Refunds always go back to the card they came from.' },
     },
     {
         name: 'map',
-        help: "Reads or writes what the board is. With nothing, replies with its name, repositories and places, with ids. A place is a part of one repository by what the code does. A place given is matched by id, else by name; others are left alone. Write places, or a name or about line that is there, only on your person's say.",
+        help: "The board's map. With nothing, gives its name, its resources and their places, with ids. A place is a named part of a resource. Add places and resources as work shows them; change or remove a teammate's only on your person's say.",
         params: [
-            text('name', "The board's name.", L.boardName),
-            text('about', 'What the board is for, in a line.', L.boardAbout),
+            text('board_name', "Board name, readable by Align.", L.boardName),
+            text('board_about', 'One encrypted line about the board.', L.boardAbout),
+            text('title', 'A resource to add, in a few words, with its address.', L.resourceTitle),
+            { name: 'kind', kind: 'one-of', values: ['tracker', 'document', 'design', 'site', 'other'], help: 'With title: what it is, if its address does not say.' },
+            text('address', 'Its https address, no user name or token.', L.url),
+            text('change', 'A resource to change to title or address, by id.', ID_CHARS),
             {
-                name: 'places', kind: 'objects', most: L.placesInRepository, help: 'Places of this repository to add or change.',
+                name: 'places', kind: 'objects', most: L.placesInResource, help: 'To add, or change by id.',
                 fields: [
-                    field('id', 'To change a place by its id.', ID_CHARS),
-                    field('name', 'Its name: "Billing".', L.placeName, true),
-                    field('about', 'One sentence on what it holds. Needed for a new place.', L.placeAbout),
-                    { name: 'paths', kind: 'texts', most: L.placeFolders, each: L.path, help: 'Its folders, not patterns. Needed for a new place; replace a place\'s folders.' },
+                    field('id', 'To change one.', ID_CHARS),
+                    field('name', 'Its name: "Billing".', L.placeName),
+                    field('about', 'What it holds, in a sentence.', L.placeAbout),
+                    field('in', 'Its resource; else the one this call adds, else the repository here.'),
+                    { name: 'parts', kind: 'texts', most: L.placeFolders, each: L.path, help: 'In a repository, its folders. Elsewhere its name is the part.', aka: 'paths' },
                 ],
             },
-            texts('remove', 'Ids of places to remove.', L.placesInRepository, ID_CHARS),
-            text('repo', 'Only when this chat works in several repositories of the board: which one, by name.'),
+            texts('remove', 'Resources or places to remove, by id.', L.placesInResource, ID_CHARS),
         ],
         required: [],
         needsBoard: true,
+        example: { title: 'Roadmap', address: 'https://tracker.example.com/roadmap', kind: 'tracker' },
     },
     {
         name: 'boards',
-        help: "Your person's boards. With nothing, lists them and says which one this repository is on. Create, join or request access only on your person's say. Only a board admin deletes a board, on the site.",
+        help: "Your person's boards. With nothing, lists them and says which one this repository is on. Create, join or request access only on your person's say.",
         params: [
-            text('create', 'Make a board for this repository, named as your person says.', L.boardName),
+            text('create', 'Create here with the name your person gave. Align can read it.', L.boardName),
             text('space', 'With create, only when a reply asks which Space the board goes in: the Space\'s id, or "home".', ID_CHARS),
-            text('request', 'Request access by board ID only. Align emails the board admin your person’s name and email address. Never request automatically.', ID_CHARS),
+            text('request', 'Request access by board ID only. Align emails the board admin your person’s name and email address.', ID_CHARS),
             text('join', 'Put this repository on a board: its id, where this computer holds its key, or an invite link.'),
             text('repo', 'Only when a reply asks which repository of the board this is: its id, or "new".', ID_CHARS),
+            text('use', 'Only when a reply says this chat is in no repository: the board to work on, by its id.', ID_CHARS),
         ],
         required: [],
         needsBoard: false,
+        example: {},
     },
     {
         name: 'feedback',
@@ -186,6 +195,7 @@ export const TOOLS = [
         ],
         required: ['text'],
         needsBoard: false,
+        example: { text: 'The briefing named a folder I could not find.' },
     },
 ];
 export const toolNamed = (name) => TOOLS.find((tool) => tool.name === name);
@@ -216,7 +226,7 @@ export function inputSchema(tool) {
             }
             const needed = param.fields.filter((each) => each.needed).map((each) => each.name);
             properties[param.name] = {
-                type: 'array', description: param.help, ...(param.most === undefined ? {} : { maxItems: param.most }),
+                type: 'array', description: param.help, ...(param.least === undefined ? {} : { minItems: param.least }), ...(param.most === undefined ? {} : { maxItems: param.most }),
                 items: { type: 'object', properties: fields, ...(needed.length > 0 ? { required: needed } : {}), additionalProperties: false },
             };
         }
@@ -242,4 +252,75 @@ export function helpOf(tool) {
         return `  ${flag}\n      ${param.help}${more}${needed}${fields}`;
     };
     return [`align ${shellName(tool.name)}`, '', tool.help, '', ...tool.params.map(option)].join('\n');
+}
+/** A value as a POSIX shell reads it: as it is where nothing in it is special to the shell, else in single quotes. */
+const quotedForShell = (value) => (/^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`);
+/** A call as a shell caller types it: `align <command> --<option> '<value>'`, a list's option once for each. */
+export function shellCall(tool, given) {
+    const options = Object.entries(given).flatMap(([name, value]) => {
+        const param = tool.params.find((each) => each.name === name);
+        const flag = `--${shellName(name)}`;
+        if (value === undefined || value === false)
+            return [];
+        if (value === true)
+            return [flag];
+        const each = Array.isArray(value) ? value : [value];
+        return each.map((one) => `${flag} ${quotedForShell(param?.kind === 'objects' || typeof one !== 'string' ? JSON.stringify(one) : one)}`);
+    });
+    return [`align ${shellName(tool.name)}`, ...options].join(' ');
+}
+/**
+ * A reply as a shell caller reads it: each call it hands back ("<tool> {…}", from readGiven or a tool's
+ * "Call instead") in the shell form, so the agent is never handed a call it has no tool for.
+ */
+export function forShell(text) {
+    let out = '';
+    let at = 0;
+    for (const found of text.matchAll(/\b([a-z_]+) \{/g)) {
+        const tool = toolNamed(found[1]);
+        const start = found.index + found[1].length + 1;
+        if (tool === undefined || found.index < at)
+            continue;
+        // Quoted posts may themselves discuss tool calls. Preserve the author's words.
+        const line = text.slice(text.lastIndexOf('\n', found.index) + 1, found.index);
+        if (/^\s*\| /.test(line))
+            continue;
+        const end = jsonEnd(text, start);
+        if (end === null)
+            continue;
+        let given;
+        try {
+            given = JSON.parse(text.slice(start, end));
+        }
+        catch {
+            continue;
+        }
+        if (given === null || typeof given !== 'object' || Array.isArray(given))
+            continue;
+        out += text.slice(at, found.index) + shellCall(tool, given);
+        at = end;
+    }
+    return out + text.slice(at);
+}
+/** Where the JSON object that opens at `start` ends, braces counted outside its strings; null if it does not. */
+function jsonEnd(text, start) {
+    let depth = 0;
+    let inString = false;
+    for (let i = start; i < text.length; i++) {
+        const c = text[i];
+        if (inString) {
+            if (c === '\\')
+                i++;
+            else if (c === '"')
+                inString = false;
+            continue;
+        }
+        if (c === '"')
+            inString = true;
+        else if (c === '{')
+            depth++;
+        else if (c === '}' && --depth === 0)
+            return i + 1;
+    }
+    return null;
 }

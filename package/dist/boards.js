@@ -11,15 +11,17 @@
 import { browserHere } from './browser.js';
 import { ago, boardOf as boardNow, isBoardName, isId, quoted } from './shared/index.js';
 import { failed, readGiven } from './call.js';
-import { isChatId } from './chat.js';
+import { chooseBoard, boardChoice, choiceSaid, isChatId, pickingChat } from './chat.js';
+import { openWorkOn } from './route.js';
 import { accountFor, homeOf } from './context.js';
 import { Problem, readConfig } from './config.js';
 import { DEFAULT_RELAY, boardsHeld, joinLinkOf } from './home.js';
-import { labelsOf, whichBoard } from './paths.js';
+import { labelsOf, repoAt, whichBoard } from './paths.js';
 import { isKnown, shellWord } from './product.js';
 import { Refused, Unreachable, WontSend, fillBoardName, me, requestAccess } from './relay.js';
+import { PLAIN_FOLDER, nearSaid } from './replies.js';
 import { sealerFor } from './seal.js';
-import { STILL_WAITING, init, join } from './setup.js';
+import { init, join } from './setup.js';
 import { boardOf } from './sync.js';
 import { toolNamed } from './tool-table.js';
 const TOOL = toolNamed('boards');
@@ -50,6 +52,11 @@ export async function boards(given, { product, cwd, from, handed }) {
         return { text: 'In the shell, --join takes a board\'s id. For an invite link, run the join line the teammate sent, `ALIGN_JOIN=\'<the link>\' align join`, which keeps the link out of the command\'s arguments. Nothing was changed.', ok: false };
     }
     try {
+        if (input.use !== undefined) {
+            if (!isId(input.use) || Object.keys(input).length > 1)
+                return { ok: false, text: 'Give use alone, with a board\'s id. Nothing was changed.' };
+            return await use(input.use, product, cwd, handed);
+        }
         if (input.request !== undefined) {
             if (!isId(input.request) || input.create !== undefined || input.join !== undefined || input.repo !== undefined) {
                 return { ok: false, text: 'Give request only a board ID. Nothing was sent.' };
@@ -66,7 +73,7 @@ export async function boards(given, { product, cwd, from, handed }) {
             return await requested(account, input.request);
         }
         if (input.create === undefined && input.join === undefined)
-            return await list(product, cwd, from);
+            return await list(product, cwd, from, handed);
         // Do not create or join a board and only then discover that we cannot
         // attribute the introduction to the invoking chat.
         if (from === 'server' && product.sharedProcess && !isChatId(product.chatFromMeta(handed?.meta, handed?.envelope))) {
@@ -81,6 +88,38 @@ export async function boards(given, { product, cwd, from, handed }) {
             return failed('boards', error);
         throw error;
     }
+}
+/**
+ * Puts a chat that runs in no repository's folder on one of its person's boards (SHAPE §6), on this
+ * computer only: by the chat's own id, so another chat sharing the process is not moved with it. A
+ * folder in a repository is that repository's: its own board always wins, so use is refused there.
+ */
+async function use(board, product, cwd, handed) {
+    const home = homeOf();
+    if (repoAt(cwd) !== null)
+        return { ok: false, text: 'This chat runs in a repository\'s folder, which decides its board: use is only for a chat in no repository. To put this repository on a board, boards with join and its id. Nothing was changed.' };
+    const chat = pickingChat(home, product, handed ?? {});
+    if (chat === null)
+        return { ok: false, text: `${product.name} did not say which chat this is, so a board cannot be chosen for this chat alone. Tell your person; work from a folder of one of the board's repositories meanwhile. Nothing was changed.` };
+    const account = accountFor(home, product);
+    const said = account === null ? null : await me(account);
+    if (account === null || said === null || !said.linked)
+        return { ok: false, text: 'This computer is not linked to an Align account. Tell your person; boards with join and an invite link links it. Nothing was changed.' };
+    if (!said.boards.some((each) => each.boardId === board) || joinLinkOf(home, board) === null) {
+        return { ok: false, text: `Your person is not on board ${board} from this computer: boards with nothing lists the boards it can use. Nothing was changed.` };
+    }
+    // A chat's board changes only while it has no open work.
+    const before = boardChoice(home, product, chat);
+    if (before !== null && before.board !== board && await openWorkOn(home, product, chat, before.board)) {
+        return { ok: false, text: `This chat's work is open on the board ${before.board}: check out there first, then use another. Nothing was changed.` };
+    }
+    chooseBoard(home, product, chat, board, 'use');
+    const name = await nameOf(home, account, board);
+    return {
+        ok: true,
+        text: [`ON THE BOARD`, `This chat is on ${name ? quoted(name) : `board ${board}`} now, from this folder, on this computer, for 30 days.`,
+            'Check in as usual, naming what you work on with on: "<resource> > <place>", a resource of the board by its title, and its part.'].join('\n'),
+    };
 }
 /**
  * What a request came to, in words an agent can act on. `sent` never says whether the board exists:
@@ -117,17 +156,17 @@ async function setUp(input, product, cwd, from, handed) {
     const args = input.create !== undefined ? `--create ${shellWord(input.create)}` : `--join ${input.join}`;
     const again = from === 'server' ? { call: 'boards' } : { run: `align boards ${args}${input.space ? ` --space ${input.space}` : ''}${input.repo === undefined ? '' : ` --repo ${input.repo}`}` };
     const run = { from, again, byBoards: true, ...(input.space === undefined ? {} : { space: input.space }), ...(input.repo === undefined ? {} : { choice: input.repo }), ...(input.create === undefined ? {} : { name: input.create }), ...(handed === undefined ? {} : { handed }), ...(from === 'server' ? { product } : {}) };
-    let code;
+    // Whole, or waiting on its person: either way the call did what it should (setup.ts `Ended`).
     if (input.create !== undefined)
-        code = await init(config, say, cwd, { own: true, run });
+        await init(config, say, cwd, { own: true, run });
     else if (isId(input.join))
-        code = await init(config, say, cwd, { board: input.join, run });
+        await init(config, say, cwd, { board: input.join, run });
     else
-        code = await join(config, say, cwd, input.join, run); // which checks the link against the relay this computer is linked with
-    return { text: lines.join('\n').trim(), ok: code === 0, ...(code === STILL_WAITING ? { person: true } : {}) };
+        await join(config, say, cwd, input.join, run); // which checks the link against the relay this computer is linked with
+    return { text: lines.join('\n').trim(), ok: true };
 }
 /** The boards the account is in, with readable names and a local fallback for older boards, and which one this repository is on. */
-async function list(product, cwd, from) {
+async function list(product, cwd, from, handed) {
     const home = homeOf();
     const account = accountFor(home, product);
     const said = account === null ? null : await me(account).catch((error) => {
@@ -144,6 +183,8 @@ async function list(product, cwd, from) {
     }
     const held = new Set(boardsHeld(home));
     const found = whichBoard(home, cwd, (board) => held.has(board));
+    const choice = boardChoice(home, product, pickingChat(home, product, handed ?? {}));
+    const chosen = choice?.board ?? null;
     const thisOne = found.on ? found.board : null;
     const now = new Date();
     const rows = await Promise.all(said.boards.map(async (each) => ({ each, name: each.boardName ?? (held.has(each.boardId) ? await nameOf(home, account, each.boardId) : undefined) })));
@@ -158,11 +199,12 @@ async function list(product, cwd, from) {
         return `- ${title}: ${facts.join('; ')}.${more}`;
     });
     const notIn = [...held].filter((board) => !said.boards.some((each) => each.boardId === board));
-    const repo = found.on || found.why !== 'no-repository' ? labelsOf(found.on ? found.at.root : cwd).name : null;
+    const repo = found.on || found.why !== 'no-repository' ? labelsOf(found.on ? found.at.root : cwd).title : null;
     const where = !found.on && found.why === 'board-not-held' && found.board && !said.boards.some(b => b.boardId === found.board)
         ? `This repository names board ${found.board}. Only if your person asks, request access with ${from === 'shell' ? 'align boards --request ' : 'boards with request '}${found.board}. Its admin receives their name and email in Align and by email.`
-        : repo === null ? 'This folder is in no git repository.'
-            : thisOne !== null ? '' : `This repository (${quoted(repo)}) is on none of them. To put it on one: ${how.join}. To start a board of its own: ${how.create}.`;
+        : repo === null ? (chosen === null ? `To work on one of these boards from this folder: ${from === 'server' ? 'boards with use and its id' : 'align boards --use <its id>'}. ${PLAIN_FOLDER}` : choiceSaid(choice, rows.find(({ each }) => each.boardId === chosen)?.name ?? null))
+            : thisOne !== null ? '' : [`This repository (${quoted(repo)}) is on none of them. To put it on one: ${how.join}. To start a board of its own: ${how.create}.`,
+                ...(!found.on && found.near !== undefined ? [nearSaid(found.near)] : [])].join(' ');
     return {
         text: [
             said.boards.length === 0 ? 'YOUR PERSON\'S BOARDS\nNone yet.' : `YOUR PERSON'S BOARDS (${said.boards.length})`,

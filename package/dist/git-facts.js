@@ -10,18 +10,19 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { PATTERN } from './shared/index.js';
 import { readJson, where, writeJson } from './home.js';
-import { git, mainBranch, repoAt } from './paths.js';
+import { defaultBranch, git, pathIs, repoAt, whichBoard } from './paths.js';
+import { isMerged } from './git-evidence.js';
 export function gitFacts(root) {
     const head = git(root, 'rev-parse', '--verify', '--quiet', 'HEAD');
-    const branch = git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD');
-    const main = mainBranch(root);
-    const onMain = branch !== null && main !== null && (branch === main || main === `origin/${branch}`);
+    const branch = git(root, 'symbolic-ref', '--quiet', 'HEAD')?.replace(/^refs\/heads\//, '') ?? null;
+    const known = defaultBranch(root);
+    const main = 'ref' in known ? known.at : null;
+    const onMain = branch !== null && 'ref' in known && branch === known.branch;
     const facts = { ...(head ? { head } : {}), ...(branch ? { branch } : {}), ...(main ? { main, onMain } : {}) };
-    if (!head || !main)
+    if (!head || !('ref' in known))
         return facts;
-    const counts = git(root, 'rev-list', '--left-right', '--count', `${main}...HEAD`)?.split(/\s+/).map(Number);
+    const counts = git(root, 'rev-list', '--left-right', '--count', `${known.ref}...HEAD`)?.split(/\s+/).map(Number);
     if (!counts || counts.length !== 2 || counts.some((n) => !Number.isSafeInteger(n)))
         return facts;
     return { ...facts, behind: counts[0], ahead: counts[1] };
@@ -37,6 +38,19 @@ function readNote(file) {
     const path = (value) => (typeof value === 'string' && isAbsolute(value) ? value : null);
     const work = typeof said.work === 'object' && said.work !== null ? Object.fromEntries(Object.entries(said.work).filter(([, root]) => path(root) !== null)) : {};
     return { root: path(said.root), by: said.by === 'paths' || said.by === 'shell' ? said.by : 'hook', hook: path(said.hook), work };
+}
+/** The copy a chat's open piece of work was checked in from, by its note on this computer; null where none is kept. */
+export function copyOfWork(home, product, chat, work) {
+    return readNote(noteOf(home, product, chat))?.work[work] ?? null;
+}
+/** A plain id's note becomes the named chat's that took it over (on-board.ts `takeOverPlain`): its own copies kept first. */
+export function handCopies(home, product, plain, chat, joined) {
+    const was = readNote(noteOf(home, product, plain));
+    if (was === null)
+        return;
+    // Keep the source until normal expiry: a relay failure can interrupt the
+    // transfer, and a second board may still need these keys.
+    changeNote(home, product, chat, (now) => ({ ...(now ?? was), work: { ...was.work, ...now?.work, ...joined } }));
 }
 /** Changes a chat's note. A failure changes nothing: an unwritable home must not stop a hook or a call. */
 function changeNote(home, product, chat, change) {
@@ -68,14 +82,14 @@ export function noteCopy(home, product, chat, at, subagent) {
 }
 /**
  * After a check-in: the copy each of the chat's open pieces of work in this repository was checked in
- * from (`work`, by id; pieces no longer held are dropped), and the copy the call placed the chat in
+ * from (`work`, by id, including work on other boards), and the copy the call placed the chat in
  * itself, by its paths or its shell's folder.
  */
-export function placeCopy(home, product, chat, copy, work, held) {
+export function placeCopy(home, product, chat, copy, work) {
     if (chat === '')
         return;
     changeNote(home, product, chat, (was) => {
-        const kept = Object.fromEntries(Object.entries({ ...was?.work, ...work }).filter(([id]) => held.includes(id)));
+        const kept = { ...was?.work, ...work };
         const by = copy.by === 'paths' || copy.by === 'shell' ? copy.by : null;
         const next = { ...(was ?? EMPTY), work: kept, ...(by === null ? {} : { root: copy.root, by }) };
         return JSON.stringify(next) === JSON.stringify(was) ? null : next;
@@ -99,34 +113,63 @@ function stillACopy(root, at) {
     return now !== null && now.root === root && now.gitDir === at.gitDir ? now.root : null;
 }
 /**
- * Which copy of the repository at `at` a call is about. Full paths in copies of it come first, since
- * they name the work itself; paths in two copies are unclear, and the reply says so. Then the copy the
- * open piece of work (`work`) was checked in from; then a shell command's own folder, which `at`
- * already is; then where the chat was last placed; else `at`, as `start`.
+ * Resolve every path from the same starting point before selecting a copy. In a shell the caller
+ * supplies cwd. In MCP the chat's work or last placement supplies the repository root. Keep that
+ * base when a relative path leads to another copy, so sorting won't resolve it a second time from
+ * a different directory. Calls without paths still follow the open work.
  */
-export function copyFor({ home, product, chat, from, at, paths, work }) {
+export function copyFor({ home, product, chat, from, at, paths, work, cwd = at.root }) {
+    const note = chat === '' ? null : readNote(noteOf(home, product, chat));
+    const ofWork = work === undefined ? null : stillACopy(note?.work[work] ?? null, at);
+    const placed = from === 'server' && ofWork === null ? stillACopy(note?.root ?? null, at) : null;
+    const start = ofWork !== null && (from === 'server' || paths.length === 0) ? { root: ofWork, by: 'work' }
+        : from === 'shell' ? { root: at.root, by: 'shell' }
+            : placed === null ? { root: at.root, by: 'start' } : { root: placed, by: note.by };
+    const here = { ...at, root: start.root };
     const roots = new Set();
+    let explicit = false;
     for (const given of paths) {
-        const body = given.trim().replace(/^!/, '');
-        const plain = body.search(PATTERN) < 0 ? body : body.slice(0, body.search(PATTERN));
-        if (!isAbsolute(plain))
+        const path = pathIs(given, { cwd, here, from, kinds: false });
+        if (path.in === 'none')
             continue;
-        const owner = repoAt(plain);
-        if (owner !== null && owner.gitDir === at.gitDir)
-            roots.add(owner.root);
+        const owner = path.in === 'here' ? here : path.at;
+        if (owner.gitDir !== at.gitDir)
+            continue;
+        roots.add(owner.root);
+        if (isAbsolute(given.trim().replace(/^!/, '')) || owner.root !== start.root)
+            explicit = true;
     }
     if (roots.size > 1)
         return { unclear: [...roots].sort() };
-    if (roots.size === 1)
-        return { root: [...roots][0], by: 'paths' };
-    const note = chat === '' ? null : readNote(noteOf(home, product, chat));
-    const ofWork = work === undefined ? null : stillACopy(note?.work[work] ?? null, at);
-    if (ofWork !== null)
-        return { root: ofWork, by: 'work' };
-    if (from === 'shell')
-        return { root: at.root, by: 'shell' };
-    const placed = stillACopy(note?.root ?? null, at);
-    return placed !== null ? { root: placed, by: note.by } : { root: at.root, by: 'start' };
+    return explicit ? { root: [...roots][0], base: start.root, by: 'paths' } : start;
 }
 /** How many copies of the repository at `root` this computer has: its worktrees. */
 export const copiesOf = (root) => (git(root, 'worktree', 'list', '--porcelain') ?? '').split('\n').filter((line) => line.startsWith('worktree ')).length;
+/** A saved folder can be replaced or move to a different board between calls. */
+export function stillOn(home, root, board, resource) {
+    const found = whichBoard(home, root, () => true, false);
+    return found.on && found.at.root === root && found.board === board && found.repo === resource;
+}
+/** Each repository a work touches has its own copy. */
+export const copyKey = (work, resource) => `${work}/${resource}`;
+/**
+ * What git on this computer says, without the network, of a chat's open work in the repository the chat
+ * runs in, from the copy the work was checked in from: whether a commit is in that copy's main branch
+ * (`landed`) and whether the copy has the main branch checked out (`onMain`). Null where it cannot say.
+ * Every route that gives a chat news passes them, so that a merge onto its work reads the same from each.
+ */
+export function seenByGit(here, chat, from, work) {
+    const at = here.at;
+    const copy = (resource) => {
+        if (at === null || work === undefined || resource !== here.repo)
+            return null;
+        const found = copyFor({ home: here.home, product: here.product.id, chat, from, at, paths: [], work: copyKey(work, resource) });
+        if (!('root' in found))
+            return null;
+        return found.root === at.root || stillOn(here.home, found.root, here.conn.boardId, resource) ? found.root : null;
+    };
+    return {
+        landed: (resource, commit) => { const root = copy(resource); return root === null ? null : isMerged(root, commit); },
+        onMain: (resource) => { const root = copy(resource); return root === null ? null : gitFacts(root).onMain ?? null; },
+    };
+}

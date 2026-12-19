@@ -2,6 +2,7 @@
 // The `align` command. The tools' shell commands are made from the tool table (tool-table.ts), so
 // that a shell command and its tool never differ.
 import { browserHere } from './browser.js';
+import { routeByPaths } from './route.js';
 import { spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -16,7 +17,6 @@ import { checkIn } from './check-in.js';
 import { checkOut } from './check-out.js';
 import { find } from './find.js';
 import { map } from './map.js';
-import { resource } from './resource.js';
 import { rule } from './rule.js';
 import { Problem, readConfig } from './config.js';
 import { isHookEvent } from './hook.js';
@@ -24,7 +24,7 @@ import { readInput, runHook } from './hook-run.js';
 import { PRODUCTS, productNamed, productOf } from './products/index.js';
 import { KNOWN, changeState, isKnown } from './product.js';
 import { Refused, Unreachable, WontSend } from './relay.js';
-import { helpOf, shellOptions, toolNamed } from './tool-table.js';
+import { forShell, helpOf, shellOptions, toolNamed, unknownSaid } from './tool-table.js';
 import { newsNow, waitFor } from './news-wait.js';
 import { ROLES_HELP, roles } from './roles.js';
 import { INTRO_HELP, intro, notTheWork } from './intro.js';
@@ -32,7 +32,7 @@ import { feedback, feedbackCommand } from './feedback.js';
 import { CARRY_ON, droppedWords, forgetWaiting, forgetWhatRanOut, init, join, keepWaiting, keyWarning, login, logout, open, pendingLink, waitingHere } from './setup.js';
 import { homeOf } from './context.js';
 import { hostWake, keepListeningFromShell } from './wake.js';
-import { readBoardFile } from './paths.js';
+import { whichBoard } from './paths.js';
 import { idleListenerHook } from './idle-listener.js';
 import { status } from './status.js';
 import { CONFIG_HELP, configSaid } from './app-config.js';
@@ -61,7 +61,7 @@ align intro          carries on an init or join that waited for a person, with w
 align intro --link   show the private link and code again while setup is waiting in this repository
 align intro --repo <id>|new
                      when setup asks which repository of the board this one is: that one, or another to add
-align open           open this repository's board in the browser, and print its join link for another device
+align open           open this repository's board in the browser, and print its private link containing the key
 align open <id>      the same for the board with this id
 align boards         your person's boards, and which one this repository is on. Also --create "<name>",
                      --join <id>; for an invite link, its join line. "align boards --help" says more
@@ -70,18 +70,18 @@ align check-in --intent "<one line>" --paths "src/billing/**"
                      say what you are about to do, and read the briefing. "align check-in --help" says more
 align check-out --summary "<text>"
                      say you have stopped. "align check-out --help" says more
-align ask --question "<text>" --role design --going-with "<text>"
+align ask --question "<text>" --to role:design --going-with "<text>"
                      ask a question of a person, their agents, a role or everyone. "align ask --help" says more
-align answer --question-id <id> --answer "<text>"
+align answer --id <id> --answer "<text>"
                      answer a question. "align answer --help" says more
 align find --words "<text>"
                      search the board, or read one thing by --id. "align find --help" says more
 align rule --text "<text>"
                      save a rule your person settled, or --change or --remove one. "align rule --help" says more
-align resource --title "<text>" --url https://…
-                     add a link the team uses, or --change or --remove one. "align resource --help" says more
-align map            read the board's map: its repositories and places
-align map --places '{"name": "Billing", "about": "…", "paths": ["src/billing"]}'
+align map            read the board's map: its resources and their places
+align map --title "<text>" --address https://…
+                     add a tracker, document, design file or site the work touches (--kind where its address does not say)
+align map --places '{"name": "Billing", "about": "…", "parts": ["src/billing"]}'
                      add or change places, as JSON. "align map --help" says more
 align roles          what your person works in, and who carries what on the board
 align roles "engineering, product"
@@ -118,9 +118,9 @@ align wait           when an agent has finished and its chat stays open: waits u
                      prints it, and ends. Also: --minutes <1 to 720>. It stops when what started it ends
 align mcp            the MCP server, started by an agent
 align --version      which version of align this is`;
-const COMMANDS = ['login', 'logout', 'init', 'join', 'open', 'boards', 'check-in', 'check-out', 'ask', 'answer', 'find', 'rule', 'resource', 'map', 'roles', 'intro', 'feedback', 'config', 'status', 'mcp', 'hook', 'tools', 'wake', 'wait', 'news', 'update'];
+const COMMANDS = ['login', 'logout', 'init', 'join', 'open', 'boards', 'check-in', 'check-out', 'ask', 'answer', 'find', 'rule', 'map', 'roles', 'intro', 'feedback', 'config', 'status', 'mcp', 'hook', 'tools', 'wake', 'wait', 'news', 'update'];
 /** The shell commands made from the tool table, and what each runs. */
-const TOOL_COMMANDS = { 'check-in': checkIn, 'check-out': checkOut, ask, answer, find, rule, resource, map, boards, feedback };
+const TOOL_COMMANDS = { 'check-in': checkIn, 'check-out': checkOut, ask, answer, find, rule, map, boards, feedback };
 const isToolCommand = (command) => Object.hasOwn(TOOL_COMMANDS, command);
 /** The lines of the help that are about one command. */
 function usageOf(command) {
@@ -165,14 +165,15 @@ function toolOptions(command, args) {
         ]));
     }
     catch (error) {
-        // An option this tool had before is refused with where it is now, as the tool itself does (tool-table.ts, `was`).
-        const moved = Object.entries(tool.was ?? {}).find(([name]) => args.some((arg) => arg === `--${name.replaceAll('_', '-')}` || arg.startsWith(`--${name.replaceAll('_', '-')}=`)));
-        throw new Problem(`${moved === undefined ? error.message : `${tool.name} takes no ${moved[0]}: ${moved[1]}`}\n\n${usageOf(command)}`);
+        // An option the tool does not have is refused as the tool itself refuses it (tool-table.ts, `unknownSaid`).
+        const stray = args.find((arg) => arg.startsWith('--') && !Object.hasOwn(options, arg.slice(2).split('=')[0]));
+        throw new Problem(`${stray === undefined ? error.message : unknownSaid(tool, stray.slice(2).split('=')[0].replaceAll('-', '_'), { shell: true })}\n\n${usageOf(command)}`);
     }
 }
-/** Prints a reply. 3 means that a person must do something first. */
+/** Prints a reply. 3: the call did nothing, and only a person can make it go. A setup that waits on its person did its part and exits 0 (setup.ts `Ended`). */
 function print({ text, ok, person }) {
-    console.log(text);
+    // A call a reply hands back is said as the command a shell caller runs (forShell).
+    console.log(forShell(text));
     const sandbox = productOf(process.env).sandbox;
     if (!ok && sandbox?.holds(process.env) && /COULD NOT BE REACHED|could not be reached/.test(text))
         console.log(`\n${sandbox.held(process.argv[2] ?? '')}`);
@@ -352,7 +353,12 @@ async function main() {
         return args.length > 0 ? (console.log(CONFIG_HELP), args[0] === '--help' ? 0 : 1) : print({ text: configSaid(homeOf()), ok: true });
     if (isToolCommand(command)) {
         const product = productOf(process.env);
-        const said = await TOOL_COMMANDS[command](toolOptions(command, args), { product, cwd, from: 'shell' });
+        // From a folder in no repository, the paths say where the call goes (route.ts), as for the tool server.
+        const options = toolOptions(command, args);
+        const routed = command === 'check-in' || command === 'find' ? await routeByPaths(homeOf(), product, {}, cwd, options, command === 'find' ? 'find' : 'check_in') : null;
+        if (routed !== null && 'error' in routed)
+            return print({ text: routed.error, ok: false });
+        const said = await TOOL_COMMANDS[command](routed?.given ?? options, { product, cwd: routed?.cwd ?? cwd, from: 'shell', ...(routed?.outside === undefined ? {} : { outside: routed.outside }) });
         await keepListeningFromShell(product, cwd);
         return print(said);
     }
@@ -400,8 +406,8 @@ async function main() {
         // It exists for one thing, bringing that repository onto the board this chat is setting up (2026-12-14),
         // so it needs that board, and never makes one.
         if (values.in !== undefined) {
-            const here = readBoardFile(cwd);
-            const line = `align init --board ${here !== null && 'board' in here ? here.board : '<the board\'s id>'} --in ${quoteWord(values.in)}`;
+            const here = whichBoard(homeOf(), cwd, () => true);
+            const line = `align init --board ${here.on ? here.board : '<the board\'s id>'} --in ${quoteWord(values.in)}`;
             if (values.new)
                 throw new Problem(`--in brings another repository onto the board you are setting up here, never onto a new board. Run ${line}. Nothing was made.`);
             if (values.board === undefined)
@@ -474,12 +480,12 @@ async function setUp(config, say, left, againLine) {
         say(droppedWords(dropped));
     const run = { from: 'shell', again: { run: againLine ?? CARRY_ON }, ...(left.space === undefined ? {} : { space: left.space }), ...(left.repo === undefined ? {} : { choice: left.repo }) };
     try {
-        const code = left.command === 'init'
+        const ended = left.command === 'init'
             ? await init(config, say, left.cwd, { ...(left.board === undefined ? {} : { board: left.board }), own: left.own === true, run })
             : await join(config, say, left.cwd, left.link, run);
-        if (code === 0)
+        if (ended === 'done')
             forgetWaiting(home);
-        return code;
+        return 0;
     }
     catch (error) {
         // Refused or wrong, it is not carried on. Anything else, the relay out of reach or its answer lost,
@@ -510,12 +516,12 @@ function introWork(args, cwd) {
         return TOOL_COMMANDS[command](toolOptions(command, [...rest]), { product, cwd, from: 'shell' }).then(print);
     };
     switch (step) {
-        case 'board': return tool('map', ['name', 'about']);
-        case 'places': return tool('map', ['places', 'repo']);
+        case 'board': return tool('map', ['board-name', 'board-about']);
+        case 'places': return tool('map', ['places']);
         case 'now': {
             if (rest.includes('--unknown'))
                 return null; // said as not known: align intro, which takes it
-            only(['intent', 'paths', 'shared', 'repo']);
+            only(['intent', 'paths', 'on']);
             // At setup, the step is said for real work only (2026-12-14): refused before anything is checked in.
             const options = toolOptions('check-in', [...rest]);
             const not = notTheWork(String(options.intent ?? ''), Array.isArray(options.paths) ? options.paths.map(String) : []);

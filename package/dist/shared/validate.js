@@ -52,32 +52,45 @@ const url = (max) => (value) => {
  */
 export const PATTERN = /[*?]/;
 /**
- * A path relative to its repository's root: `/` between names, no leading `./`, no trailing `/`, never
- * absolute, never climbing out. A folder of a place is
- * never a pattern (no `*` or `?`); a piece of work's paths may be.
+ * A path relative to its repository's root, the one rule every writer asks before it saves and every
+ * reader holds a stored part to: `/` between names, no leading `./`, no trailing `/`, never absolute
+ * (`/…`, `~…`, a drive letter), never climbing out. A pattern may start with one `!`, right before the
+ * path, which takes it away from the others. A folder of a place is never a pattern (no `*` or `?`, no
+ * `!`); a piece of work's paths may be.
  */
 const path = (patterns) => (value) => {
+    // The repository's root, given as . or found as its folder, names all of it: it says nothing of where work is.
+    if (value === '' || value === '.' || value === '!' || value === '!.')
+        return 'is the whole repository: name the folders or files you mean to change instead';
     const problem = line(LIMITS.path)(value);
     if (problem)
         return problem;
     const given = value;
-    if (given.startsWith('/') || /^[A-Za-z]:/.test(given))
+    if (given !== given.trim())
+        return 'must not start or end with a space';
+    const away = given.startsWith('!');
+    if (away && !patterns)
+        return 'must be a plain folder, not a pattern';
+    if (away && /^!(\s|!)/.test(given))
+        return 'must have one ! at most, right before the path';
+    const bare = away ? given.slice(1) : given;
+    if (bare.startsWith('/') || bare.startsWith('~') || /^[A-Za-z]:/.test(bare))
         return 'must be relative to its repository, not absolute';
-    if (given.includes('\\'))
+    if (bare.includes('\\'))
         return 'must have / between names';
-    const names = given.split('/');
+    const names = bare.split('/');
     if (names.some((name) => name === ''))
         return 'must have no empty name, and no / at its start or end';
     if (names.some((name) => name === '.'))
         return 'must not hold ./';
-    if (names.some((name) => name === '..' || name === '!..'))
+    if (names.some((name) => name === '..'))
         return 'must not climb out of its repository';
     if (!patterns && PATTERN.test(given))
         return 'must be a plain folder, not a pattern';
     return null;
 };
 export const folder = path(false);
-const pattern = path(true);
+export const pattern = path(true);
 const atLeastOne = (check) => (value) => check(value) ?? (value.length === 0 ? 'must have at least one item' : null);
 /** An account's id: as the relay's documents hold it, and checked like any text, wherever one appears. */
 const member = (value) => uid(value) ?? line(LIMITS.uid)(value);
@@ -125,12 +138,54 @@ function arms(tag, given, missing, inner = {}) {
         },
     };
 }
-/** Some paths: a `where` with none is left out instead. */
-const somePaths = (value) => list(pattern, LIMITS.wherePaths)(value) ?? (value.length === 0 ? 'must have a path; leave where out instead' : null);
-const where = nested({ repo: required(ref), paths: required(somePaths) });
+/**
+ * A part of a resource, as any kind may hold it: one line. Its own kind's rules (kinds/) are held by the
+ * board, which knows the resource's kind (`heldWhere`); a part its kind refuses is left out there.
+ */
+const part = (value) => line(LIMITS.path)(value) ?? (value.trim() === '' ? 'must name something' : null);
+/** A commit, as git names it: hex, short or whole. */
+const sha = (value) => (typeof value !== 'string' || !/^[0-9a-f]{7,64}$/.test(value) ? `must be a commit's hex name of at most ${LIMITS.sha} characters` : null);
+const facts = nested({
+    branch: optional(line(LIMITS.branch)),
+    base: optional(line(LIMITS.branch)),
+    ahead: optional(count),
+    behind: optional(count),
+    startSha: optional(sha),
+    readySha: optional(sha),
+    readyBase: optional(sha),
+    readyChange: optional(matching((given) => typeof given === 'string' && /^[0-9a-f]{40,64}$/.test(given), 'a change id, in hex')),
+    readyChanges: optional(list(matching((given) => typeof given === 'string' && /^[0-9a-f]{40,64}$/.test(given), 'a change id, in hex'), 20)),
+    pr: optional(url(LIMITS.url)),
+    mergedIn: optional(sha),
+});
+// Only a piece of work carries what git says; on a question's, note's or notice's touch it is a field no type has.
+const touch = nested({ resource: required(ref), parts: required(list(part, LIMITS.workPaths)) });
+const workTouch = nested({ resource: required(ref), parts: required(list(part, LIMITS.workPaths)), repository: optional(facts.check) }, { repository: facts });
+/** Where: at least one touch, each resource once, and at most `most` parts across them. */
+const whereOf = (most, touch) => ({
+    check(value) {
+        const problem = list(touch.check, LIMITS.touches)(value);
+        if (problem)
+            return problem;
+        const touches = value;
+        if (touches.length === 0)
+            return 'must touch a resource; leave where out instead';
+        if (new Set(touches.map((each) => each.resource)).size !== touches.length)
+            return 'must touch each resource once';
+        const parts = touches.reduce((sum, each) => sum + each.parts.length, 0);
+        return parts > most ? `must name at most ${most} parts across its resources` : null;
+    },
+    clean: (value) => value.map(touch.clean),
+});
+const where = whereOf(LIMITS.wherePaths, touch);
+const workWhere = whereOf(LIMITS.workPaths, workTouch);
+const meeting = nested({ work: required(ref), at: required(isoTime) });
+const met = { check: list(meeting.check, LIMITS.met), clean: (value) => value.map(meeting.clean) };
+/** A kind of resource: a short word in lower case, as a product is. */
+const resourceKind = (value) => typeof value !== 'string' || value.length > LIMITS.resourceKind || !/^[a-z][a-z0-9-]*$/.test(value) ? 'must be a short word in lower case' : null;
 /** A person: the one way to point at a member (the owner, 2026-12-13). */
 const person = nested({ member: required(member), name: required(line(LIMITS.memberName)) });
-const agentRef = nested({ client: required(product), session: required(line(LIMITS.session)) });
+const agentRef = nested({ client: required(product), session: required(line(LIMITS.session)), line: optional(line(LIMITS.session)) });
 /** Who wrote an entry: a person, and their agent when an agent wrote it. */
 const author = nested({ ...{ member: required(member), name: required(line(LIMITS.memberName)) }, agent: optional(agentRef.check) }, { agent: agentRef });
 /** A profile's roles: each once, whatever its case, as roles are matched. */
@@ -170,26 +225,26 @@ const saying = (most) => ({ body: required(said(most)) });
  * `LIMITS.line`, and its details Markdown of the field's own limit. Without details the line may be as
  * long as the one field was, so that what was stored before still reads.
  */
-const detailed = (value, most, lineField = 'body') => value.details === undefined ? {} : {
-    [lineField]: required((given) => line(LIMITS.line)(given) ?? (given.trim() === '' ? 'must say something' : null)),
+const detailed = (value, most, lineField = 'body', lineMost = LIMITS.line) => value.details === undefined ? {} : {
+    [lineField]: required((given) => line(lineMost)(given) ?? (given.trim() === '' ? 'must say something' : null)),
     details: required(said(most)),
 };
 /** The fields of each arm of a type with arms, so that each refuses the others'. */
+const bearsOn = atLeastOne(list(ref, LIMITS.bearsOn));
 const EDIT_ARMS = {
-    rule: saying(LIMITS.ruleText),
-    repository: { name: required(line(LIMITS.repositoryName)), url: optional(url(LIMITS.repositoryUrl)) },
+    rule: { ...saying(LIMITS.ruleText), bearsOn: optional(bearsOn) },
     place: {
         name: required(line(LIMITS.placeName)),
         about: required(line(LIMITS.placeAbout)),
-        paths: required(atLeastOne(list(folder, LIMITS.placeFolders))),
-        was: required(list(folder, LIMITS.placeWas)),
+        parts: optional(atLeastOne(list(part, LIMITS.placeFolders))),
+        was: required(list(part, LIMITS.placeWas)),
     },
-    resource: { title: required(line(LIMITS.resourceTitle)), url: required(url(LIMITS.url)) },
+    resource: { title: required(line(LIMITS.resourceTitle)), address: optional(url(LIMITS.url)) },
 };
 const ALL_EDIT_FIELDS = [...new Set(Object.values(EDIT_ARMS).flatMap((spec) => Object.keys(spec)))];
 /** A rule's `from`: a pointer to an answer or to a note, by which of the two it holds. It names no author. */
 const FROM_ANSWER = { answer: required(ref), question: required(ref), asked: required(markdown(LIMITS.question)), words: required(oneOf('person', 'agent')) };
-const FROM_NOTE = { note: required(ref) };
+const FROM_NOTE = { note: required(ref), said: required(markdown(Math.max(LIMITS.note, LIMITS.keep))) };
 const from = (() => {
     const pick = (value) => {
         if (typeof value !== 'object' || value === null || Array.isArray(value))
@@ -219,57 +274,59 @@ const from = (() => {
     };
 })();
 const recipient = nested({ member: required(member), session: required(line(LIMITS.session)), client: required(product) });
-const recipients = {
+/** Agents, each once; `none` allows an empty list. */
+const agentsOf = (none) => ({
     check(value) {
         const problem = list(recipient.check, LIMITS.recipients)(value);
         if (problem)
             return problem;
         const items = value;
-        if (!items.length)
+        if (!items.length && !none)
             return 'name at least one agent';
         if (new Set(items.map(r => JSON.stringify([r.member, r.session]))).size !== items.length)
             return 'name each agent only once';
         return null;
     },
     clean: value => value.map(recipient.clean),
-};
+});
+const recipients = agentsOf(false);
 const addressee = arms('to', {
     selected: { to: required(oneOf('selected')), recipients: required(recipients.check) },
     person: { to: required(oneOf('person')), person: required(person.check) },
-    agents: { to: required(oneOf('agents')), person: required(person.check) },
     role: { to: required(oneOf('role')), role: required(role) },
+    subject: { to: required(oneOf('subject')), on: optional(atLeastOne(list(ref, LIMITS.subjects))) },
     everyone: { to: required(oneOf('everyone')) },
-}, 'must say whom: person, agents, selected, role or everyone', { person, recipients });
+}, 'must say whom: person, selected, role, subject or everyone', { person, recipients });
 /** The fields that hold an object, cleaned of fields nobody knows once the entry has passed. */
 const claim = nested({ source: required(line(LIMITS.source)), claim: required(markdown(LIMITS.claim)) });
 const conflict = nested({ first: required(claim.check), second: required(claim.check) }, { first: claim, second: claim });
-const NESTED = { conflict, author, where, from, asked: addressee, recipients, audience: recipients };
-const OPEN_WORK_FOREIGN = ['finishedAt', 'checkedOut', 'summary', 'details', 'used'];
-const INTRO_FIELDS = ['text', 'repo', 'unknown', 'script', 'ask'];
+const NESTED = { conflict, author, where, from, asked: addressee, recipients, audience: recipients, met };
+const OPEN_WORK_FOREIGN = ['finishedAt', 'checkedOut', 'joinedInto', 'movedOn', 'summary', 'details', 'used'];
+const INTRO_FIELDS = ['text', 'resource', 'unknown', 'script', 'ask'];
 const questionId = matching((value) => typeof value === 'string' && QUESTION_ID.test(value), 'the id of a plain question');
 const OWN = {
     edit: (value) => {
         const spec = typeof value.what === 'string' && Object.hasOwn(EDIT_ARMS, value.what) ? EDIT_ARMS[value.what] : undefined;
         if (spec === undefined)
-            return 'what must be rule, repository, place or resource';
-        return { spec: { of: required(ref), what: required(oneOf(value.what)), ...spec }, foreign: [...ALL_EDIT_FIELDS, 'repo', 'from'] };
+            return 'what must be rule, place or resource';
+        return { spec: { of: required(ref), what: required(oneOf(value.what)), ...spec }, foreign: [...ALL_EDIT_FIELDS, 'resource', 'kind', 'from'] };
     },
     removed: () => ({ spec: { of: required(ref), what: required(oneOf('place', 'resource', 'note')) } }),
-    repository: () => ({ spec: EDIT_ARMS.repository }),
     'board-name': () => ({ spec: { text: required(line(LIMITS.boardName)) } }),
     'board-about': () => ({ spec: { text: required(line(LIMITS.boardAbout)) } }),
     'board-avatars': () => ({ spec: { style: required(oneOf(...AVATAR_STYLES)) } }),
     'board-colour': () => ({ spec: { colour: required(oneOf(...BOARD_COLOUR_IDS)) } }),
-    resource: () => ({ spec: EDIT_ARMS.resource }),
+    // Every kind but a repository has an address: Align holds a title and an address (2026-12-18).
+    resource: (value) => ({ spec: { kind: required(resourceKind), title: EDIT_ARMS.resource.title, address: value.kind === 'repository' ? optional(url(LIMITS.url)) : required(url(LIMITS.url)) } }),
     // Written on the site (no agent): the person's own, so never marked as an agent's.
     member: (value) => ({ spec: { roles: required(roles), voice: optional(byAgent(value) ? oneOf('person', 'agent') : oneOf('person')) } }),
     place: () => ({
-        spec: { name: EDIT_ARMS.place.name, about: EDIT_ARMS.place.about, repo: required(ref), paths: EDIT_ARMS.place.paths },
+        spec: { name: EDIT_ARMS.place.name, about: EDIT_ARMS.place.about, resource: required(ref), parts: EDIT_ARMS.place.parts },
         foreign: ['was'],
     }),
     'rule-order': () => ({ spec: { rules: required(list(ref, LIMITS.ruleOrder)) } }),
-    rule: () => ({ spec: { ...saying(LIMITS.ruleText), from: optional(from.check) }, foreign: ['voice'] }),
-    notice: (value) => ({ agentOnly: true, spec: { references: optional(checkReferences), recipients: required(recipients.check), ...saying(LIMITS.question), ...detailed(value, LIMITS.questionDetails), where: optional(where.check) } }),
+    rule: () => ({ spec: { ...saying(LIMITS.ruleText), bearsOn: optional(bearsOn), from: optional(from.check) }, foreign: ['voice'] }),
+    notice: (value) => ({ agentOnly: true, spec: { references: optional(checkReferences), recipients: required(agentsOf(value.where !== undefined).check), ...saying(LIMITS.question), ...detailed(value, LIMITS.questionDetails), where: optional(where.check) } }),
     receipt: () => ({ agentOnly: true, spec: { parent: required(ref), revision: required(isoTime), stage: required(oneOf('delivered', 'acknowledged')) } }),
     question: value => ({
         agentOnly: true,
@@ -282,16 +339,19 @@ const OWN = {
             conflict: optional(conflict.check),
             goingWith: optional(markdown(LIMITS.goingWith)),
             where: optional(where.check),
+            needs: optional(oneOf('fact', 'review', 'decision')),
             withdrawn: optional(yes),
         },
     }),
     answer: (value) => ({
+        foreign: byAgent(value) && value.voice === 'person' ? ['details'] : [],
         spec: {
             parent: required(ref),
-            revision: optional(isoTime),
+            revision: required(isoTime),
             references: optional(checkReferences),
             ...saying(LIMITS.answer),
-            ...detailed(value, LIMITS.answerDetails),
+            // A relayed quote cannot carry an agent's commentary under the person's name.
+            ...(byAgent(value) && value.voice === 'person' ? {} : detailed(value, LIMITS.answerDetails)),
             cites: required(list(ref, LIMITS.cites)),
             withdrawn: optional(yes),
             // Typed on the site (no agent): always the person's.
@@ -299,25 +359,25 @@ const OWN = {
         },
     }),
     want: () => ({ agentOnly: true, spec: { parent: required(ref), goingWith: optional(markdown(LIMITS.goingWith)) } }),
-    accept: () => ({ agentOnly: true, spec: { parent: required(ref), answer: required(ref), references: optional(checkReferences), did: required((value) => line(LIMITS.did)(value) ?? (value.trim() === '' ? 'must say something' : null)), changedCourse: required(bool) } }),
+    // One line of why the answer does not settle it, with details held as a question's are.
+    reply: (value) => ({ agentOnly: true, spec: {
+            parent: required(ref), answer: required(ref),
+            body: required((given) => line(LIMITS.line)(given) ?? (given.trim() === '' ? 'must say something' : null)),
+            ...(value.details === undefined ? {} : { details: required(said(LIMITS.questionDetails)) }),
+        } }),
+    // One that names no answer goes on alone, and says what it went on with.
+    accept: (value) => value.answer === undefined && value.did === undefined ? 'an accept that names no answer must say, in did, what its asker went on with' : ({ agentOnly: true, spec: { parent: required(ref), answer: optional(ref), references: optional(checkReferences), did: optional((value) => line(LIMITS.did)(value) ?? (value.trim() === '' ? 'must say something' : null)), changedCourse: required(bool) } }),
     agent: () => ({
         agentOnly: true,
-        spec: { model: optional(line(LIMITS.model)), after: optional(line(LIMITS.session)), ended: optional(yes) },
+        spec: { model: optional(line(LIMITS.model)), after: optional(line(LIMITS.session)), ended: optional(yes), wakeOff: optional(yes), wakeOffSince: optional(isoTime) },
     }),
     work: (value) => {
         const open = value.state === 'working' || value.state === 'ready';
         const spec = {
             intent: required(line(LIMITS.intent)),
-            repo: required(ref),
-            paths: required(list(pattern, LIMITS.workPaths)),
-            shared: required(list(line(LIMITS.sharedName), LIMITS.shared)),
-            prUrl: optional(url(LIMITS.url)),
-            branch: optional(line(LIMITS.branch)),
-            base: optional(line(LIMITS.branch)),
-            ahead: optional(count),
-            behind: optional(count),
-            readySha: optional(line(LIMITS.sha)),
-            state: required(oneOf('working', 'ready', 'finished', 'merged')),
+            where: required(workWhere.check),
+            met: optional(met.check),
+            state: required(oneOf('working', 'ready', 'finished')),
         };
         if (open)
             return { agentOnly: true, spec, foreign: OPEN_WORK_FOREIGN };
@@ -327,8 +387,10 @@ const OWN = {
                 ...spec,
                 finishedAt: required(isoTime),
                 checkedOut: optional(yes),
+                joinedInto: optional(ref),
+                movedOn: optional(yes),
                 summary: optional(markdown(LIMITS.summary)),
-                ...(value.details === undefined ? {} : { ...detailed(value, LIMITS.summaryDetails, 'summary') }),
+                ...(value.details === undefined ? {} : { ...detailed(value, LIMITS.summaryDetails, 'summary', LIMITS.summaryLine) }),
                 used: optional(list(ref, LIMITS.used)),
             },
         };
@@ -340,10 +402,10 @@ const OWN = {
             return {
                 agentOnly: true,
                 spec: { body: required((given) => line(LIMITS.line)(given) ?? (given.trim() === '' ? 'must say something' : null)), where: optional(where.check), unmet: required(yes), work: required(ref) },
-                foreign: ['intent'],
+                foreign: ['intent', 'since'],
             };
         }
-        return { agentOnly: true, spec: { ...saying(Math.max(LIMITS.note, LIMITS.keep)), where: optional(where.check), intent: optional(yes) }, foreign: ['work'] };
+        return { agentOnly: true, spec: { ...saying(Math.max(LIMITS.note, LIMITS.keep)), where: optional(where.check), intent: optional(yes), since: optional(isoTime) }, foreign: ['work'] };
     },
     intro: (value) => {
         const step = required(oneOf(...INTRO_STEPS, 'script', 'answer'));
@@ -360,7 +422,7 @@ const OWN = {
         }
         if (value.unknown === true) {
             if (value.step === 'places')
-                return { agentOnly: true, spec: { step, repo: required(ref), unknown: required(yes) }, foreign: INTRO_FIELDS };
+                return { agentOnly: true, spec: { step, resource: required(ref), unknown: required(yes) }, foreign: INTRO_FIELDS };
             return { agentOnly: true, spec: { step, unknown: required(yes) }, foreign: INTRO_FIELDS };
         }
         if (value.unknown !== undefined)
@@ -370,7 +432,7 @@ const OWN = {
         if (value.step === 'now')
             return { agentOnly: true, spec: { step, text: required(line(LIMITS.introNow)) }, foreign: INTRO_FIELDS };
         if (value.step === 'places')
-            return { agentOnly: true, spec: { step, repo: required(ref) }, foreign: INTRO_FIELDS };
+            return { agentOnly: true, spec: { step, resource: required(ref) }, foreign: INTRO_FIELDS };
         return { agentOnly: true, spec: { step }, foreign: INTRO_FIELDS };
     },
 };
@@ -391,9 +453,10 @@ export function validate(value) {
     if (!checked.ok)
         return checked;
     const out = { ...checked.value };
-    for (const [name, each] of Object.entries(NESTED))
+    for (const [name, each] of Object.entries(NESTED)) {
         if (out[name] !== undefined)
-            out[name] = each.clean(out[name]);
+            out[name] = (name === 'where' && fields.t === 'work' ? workWhere : each).clean(out[name]);
+    }
     return { ok: true, value: out };
 }
 /** As `validate`, and the entry must be of a type stored under `kind`: every type has exactly one. */

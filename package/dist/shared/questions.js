@@ -39,7 +39,7 @@ export function rolesCarried(people) {
     return out;
 }
 /**
- * Whom `to` names. A person, or a person's agents, by their name on the member list, else their email:
+ * Whom `to` names. A person (their agents, and with a decision them too), by their name on the member list, else their email:
  * none or several is not asked. A role is asked as people carry it; one nobody carries is still asked
  * as written, and waits on everyone (`waitsOn`).
  */
@@ -53,12 +53,12 @@ export function addressed(board, members, to) {
         const carried = rolesCarried(board.people).find((each) => same(each.role, role));
         return { ok: true, asked: { to: 'role', role: carried?.role ?? role }, nobody: carried === undefined };
     }
-    const name = 'person' in to ? to.person : to.agentsOf;
+    const name = to.person;
     const matched = membersCalled(board.people, members, name);
     if (matched.length !== 1)
         return { ok: false, why: matched.length === 0 ? 'nobody-called' : 'several-called', name, matched };
     const person = { member: matched[0].uid, name: matched[0].name.slice(0, LIMITS.memberName) };
-    return { ok: true, asked: 'person' in to ? { to: 'person', person } : { to: 'agents', person }, nobody: false };
+    return { ok: true, asked: { to: 'person', person }, nobody: false };
 }
 /** A chat's line, as the board knows it: itself, or the earliest chat it carries on from. */
 export const lineOfChat = (board, member, session) => lineOf(board, agentKey(member, session));
@@ -82,7 +82,8 @@ function sameAddressee(a, b) {
         case 'selected': return b.to === 'selected' && sameRecipients(a.recipients, b.recipients);
         case 'role': return b.to === 'role' && same(a.role, b.role);
         case 'everyone': return b.to === 'everyone';
-        default: return a.to === b.to && a.person.member === b.person.member;
+        case 'subject': return b.to === 'subject' && (a.on ?? []).length === (b.on ?? []).length && (a.on ?? []).every((id) => (b.on ?? []).includes(id));
+        default: return a.to === b.to && 'person' in b && a.person.member === b.person.member;
     }
 }
 /**
@@ -91,14 +92,16 @@ function sameAddressee(a, b) {
  */
 export const askedAlready = (board, line, body, asked, references) => questionsOf(board, line).asked.find((each) => sameWords(each.question.body, body) && sameAddressee(each.question.asked, asked) && sameReferences(each.question.references, references));
 /**
- * Whether a member may change a question to other words: only its asker's person (any chat of theirs),
- * only while it is not withdrawn, holds no answer and nobody else has joined it. After that it is
- * withdrawn and asked again, so that no answer or join is left under words it was not given for
- * (a join).
+ * Whether a chat may change a question to other words: only the chat that asked it or one in its line,
+ * as for a reply and an accept, since a rewording is the asking line's act on it (board.ts, how a
+ * question ends); only while it is not withdrawn, holds no answer and nobody else has joined it. After
+ * that it is withdrawn and asked again, so that no answer or join is left under words it was not given for.
  */
-export function mayChange(question, member) {
+export function mayChange(board, question, member, line) {
     if (question.question.author.member !== member)
         return 'not-yours';
+    if (lineOf(board, keyOf(question.question)) !== line)
+        return 'other-chat';
     if (question.status === 'withdrawn')
         return 'withdrawn';
     if (question.answers.length > 0)

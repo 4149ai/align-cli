@@ -168,7 +168,7 @@ export function boardOf({ home, conn, sealer }) {
                     memory.set(kind, merge(kept, blobs.filter((blob) => blob.kind === kind), at));
                 seen = after;
             }
-            else if (applied.unwritable && sameCursor(store.cursor(), cursor)) {
+            else if (!wrote && sameCursor(store.cursor(), cursor)) {
                 // Nothing could be written here: what arrived is held in memory, over the store, and is the reply.
                 for (const blob of blobs) {
                     const before = unwritten.get(blob.id);

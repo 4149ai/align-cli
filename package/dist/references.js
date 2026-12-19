@@ -1,4 +1,4 @@
-import { branchLink, checkReferences, githubRepo, referenceUrl } from './shared/index.js';
+import { checkReferences, githubRepo, referenceUrl } from './shared/index.js';
 import { git, remoteOf, shownUrl } from './paths.js';
 /** Resolve at posting time, from the writer's checkout, without contacting a Git host. */
 export function resolveReferences(root, input) {
@@ -6,13 +6,13 @@ export function resolveReferences(root, input) {
         return {};
     if (input.length === 0)
         return { references: [] }; // explicitly clear the links on a question edit
-    const repo = input.every(item => /^https:\/\//i.test(item)) ? null : githubRepo(shownUrl(remoteOf(root)));
+    const repo = input.every(item => /^https:\/\//i.test(item)) || root === null ? null : githubRepo(shownUrl(remoteOf(root)));
     const links = new Set();
     for (const [i, item] of input.entries()) {
         if (/[\p{Cc}\p{Cs}]/u.test(item))
             return { error: 'Invalid characters in reference ' + (i + 1) };
         let link = referenceUrl(item);
-        if (!link && repo)
+        if (!link && repo && root !== null)
             link = gitLink(root, repo, item);
         if (!link)
             return { error: 'Reference ' + (i + 1) + ' could not be resolved. Use an HTTPS link without credentials or a GitHub shortcut. Files must be committed and unchanged at HEAD.' };
@@ -26,10 +26,6 @@ function gitLink(root, repo, item) {
     const pr = /^pr:([1-9]\d*)$/.exec(item);
     if (pr)
         return repo + '/pull/' + pr[1];
-    if (item.startsWith('branch:')) {
-        const name = item.slice(7);
-        return git(root, 'check-ref-format', 'refs/heads/' + name) === null ? null : branchLink(repo, name);
-    }
     const commit = /^commit:(HEAD|[a-f0-9]{7,40})$/i.exec(item);
     const file = /^file:([^:\\]+)(?::([1-9]\d*)(?:-([1-9]\d*))?)?$/.exec(item);
     if (!file && !commit)

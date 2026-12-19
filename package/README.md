@@ -14,7 +14,20 @@ take the `@4149ai:registry=https://npm.pkg.github.com` line, and the token line 
 `~/.npmrc` first. Install it rather than running it with `npx`: setup writes this installed copy's
 path into your agent's settings.
 
+It needs Node 20 or newer and git 2.15 or newer. Every git command it runs on your computer, but the
+one fetch of the default branch at check-out, runs with every network transport turned off, so even a
+partial or treeless clone never fetches what it lacks; `align status` says when your git is older.
+
 ## Changelog
+
+**0.4.0** · One check-in can cover several repositories and other resources.
+Agents can coordinate across those places, ask the people or chats working
+there, and report which decisions changed their work. A standing rule
+comes from an explicit instruction. Answers stay with their questions.
+
+On the board, Activity and the canvas open the same evidence, including
+both pieces of work when agents overlap. Update all the agents sharing a
+board together. Older versions cannot understand the new resource format.
 
 **0.3.16** · Request access from your agent or the web. The board admin gets a
 notification in Align and by email, then sends you private instructions to
@@ -119,6 +132,11 @@ email address or your home folder first, and `~/.align/feedback.log` keeps what 
 off with `align feedback off`, or on the site's Account page; only the site turns it back on.
 To update, the client also asks the public npm registry which version is latest, and GitHub whether
 a release's notes are there; neither request carries anything of a board.
+Setup reads your repository's docs, commit subjects and remote on your computer and sends none of
+it; when your agent looks a project up with a tool you connected, the key or name it searches with
+goes to that service under your own account there, never through Align.
+An address on the board is kept without its fragment or a query key whose name says it is a secret;
+a secret inside its path, or inside another key's value, cannot be told, so keep those out.
 
 **Tools and hooks are optional adapters.** Run by Claude Code, Codex or Antigravity, setup turns
 both on for that agent, in every folder, and says which files it changed; `--no-tools` sets up

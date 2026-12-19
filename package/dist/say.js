@@ -2,9 +2,11 @@
 // briefing, the news and every tool's reply say them the same way. Whose words an answer is is said
 // on every answer, so that an agent's words never pass for a person's (AGENTS.md, "Human intent
 // outranks agent output").
-import { ago, lineOf, lineOfChat, marked, oneLine, placesOf, quoted, some, whoseAnswer, needsReply, threadLabel } from './shared/index.js';
+import { agentKey, ago, askedOfPerson, lineOf, lineOfChat, marked, oneLine, partSaid, quoted, some, whoseAnswer, wokenNow, needsReply, threadLabel } from './shared/index.js';
 export const PRODUCT_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', agent: 'an agent' };
 export const productName = (client) => PRODUCT_NAMES[client] ?? oneLine(client);
+/** `plain` for a chat whose call runs in no repository. */
+export const plainOf = (here) => (here.at === null ? { plain: true } : {});
 // ---- Who wrote what
 export const personOf = (board, uid) => board.people.find((each) => each.uid === uid);
 export const rolesOf = (board, uid) => {
@@ -14,13 +16,15 @@ export const rolesOf = (board, uid) => {
 /** "Claude Code agent", "Codex agent", or "agent" for one Align cannot tell. */
 export const agentWord = (client) => (client === 'agent' ? 'agent' : `${productName(client)} agent`);
 export const nameOf = (board, uid, kept) => oneLine(personOf(board, uid)?.name ?? `${kept} (left)`);
-/** An agent, as the briefing names it. One of this person's own is "your person's other agent". */
+/** Whether a chat is this one or on its line: one it carries on from, as after /clear, is this chat too. */
+export const ownLine = (board, me, member, session) => member === me.member && (session === me.session || lineOfChat(board, member, session) === lineOfChat(board, me.member, me.session));
+/** An agent, as the briefing names it. One of this person's own is "your person's other agent"; this chat, and one it carries on from, "you". */
 export function who(board, me, author) {
     const name = nameOf(board, author.member, author.name);
     if (author.agent === undefined)
         return author.member === me.member ? 'your person, on the site' : `${name}, on the site`;
     if (author.member === me.member)
-        return author.agent.session === me.session ? 'you' : `your person's other ${agentWord(author.agent.client)}`;
+        return ownLine(board, me, author.member, author.agent.session) ? 'you' : `your person's other ${agentWord(author.agent.client)}`;
     return `${name}'s ${agentWord(author.agent.client)}${rolesOf(board, author.member)}`;
 }
 /** The same, to start a sentence. */
@@ -28,21 +32,16 @@ export const Who = (board, me, author) => {
     const said = who(board, me, author);
     return said.charAt(0).toUpperCase() + said.slice(1);
 };
-/** "in Billing and Checkout", or "outside every place", for some paths of a repository. */
-export function placesSaid(board, repo, paths) {
-    const ids = placesOf({ repo, paths }, board.places);
-    const names = ids.flatMap((id) => (id === null ? [] : [quoted(board.places.find((place) => place.id === id).name)]));
-    const outside = ids.includes(null);
-    if (names.length === 0)
-        return 'outside every place';
-    return `in ${some(names, 3)}${outside ? ', and outside every place' : ''}`;
-}
-export const repoName = (board, repo) => oneLine(board.repositories.find((each) => each.id === repo)?.name ?? 'a repository no longer on the board');
 /** Text an agent wrote that may have several lines, under its item, each line marked. */
 const indented = (text) => marked(text).split('\n').map((line) => '    ' + line).join('\n');
 export const referencesSaid = (links) => links?.length ? '\n    References\n' + indented(links.join('\n')) : '';
 /** A line's details, under the line already said: nothing where it has none. */
 export const detailsSaid = (details) => (details === undefined ? '' : '\n' + indented(details));
+/** A question with no current answer: none came, or its asker replied that the one that came does not settle it. */
+export const noAnswerSaid = (each) => {
+    const last = each.replies.at(-1);
+    return last === undefined ? 'No answer yet.' : `No answer settles it yet: its asker replied to the one that came, ${quoted(last.body)}`;
+};
 /** A post: its line, then its details beneath it (2026-12-16), then its links. The line is never given alone. */
 export const body = (text, links, details) => indented(details === undefined ? text : `${text}\n\n${details}`) + referencesSaid(links);
 /** The people of the board as an agent reads them: "Dana (owner, design), Eli". */
@@ -51,15 +50,19 @@ export const peopleSaid = (board) => some(board.people.map((person) => {
     return `${oneLine(person.name)}${said.length > 0 ? ` (${said.join(', ')})` : ''}`;
 }), 12);
 // ---- Questions and answers
-/** Whom a question was asked of: "of Cleo by name", "of your person's agents", "of whoever carries design", "of everyone". */
+/** Whom a question was asked of: "of Cleo by name" (a decision), "of your person's agents", "of whoever carries design", "of everyone". */
 export function askedOf(board, me, question) {
     const asked = question.asked;
     switch (asked.to) {
-        case 'person': return asked.person.member === me.member ? 'of your person by name' : `of ${nameOf(board, asked.person.member, asked.person.name)} by name`;
-        case 'agents': return asked.person.member === me.member ? "of your person's agents" : `of ${nameOf(board, asked.person.member, asked.person.name)}'s agents`;
+        // person: is a person's agents; with a decision, the person too (2026-12-18).
+        case 'person': return question.needs === 'decision'
+            ? (asked.person.member === me.member ? 'of your person by name' : `of ${nameOf(board, asked.person.member, asked.person.name)} by name`)
+            : (asked.person.member === me.member ? "of your person's agents" : `of ${nameOf(board, asked.person.member, asked.person.name)}'s agents`);
         case 'role': return `of whoever carries the role ${quoted(asked.role)}`;
         case 'selected': return 'of ' + asked.recipients.length + ' selected agent' + (asked.recipients.length === 1 ? '' : 's') + ', one reply each';
         case 'everyone': return 'of everyone on the board';
+        // Push 2 (the questions session) routes and words a question asked of a subject.
+        case 'subject': return asked.on === undefined ? `of whoever works on ${some((question.where ?? []).flatMap((touch) => touch.parts.length > 0 ? touch.parts.map((part) => partSaid(board, touch.resource, part).replace(/\/\*\*$/, '')) : [board.resources.find((each) => each.id === touch.resource)?.title ?? 'something no longer on the board']).map(oneLine), 3) || 'where it was asked'}` : `of whoever works on ${some(asked.on.map((id) => quoted(board.places.find((place) => place.id === id)?.name ?? board.resources.find((each) => each.id === id)?.title ?? 'something no longer on the board')), 3)}`;
     }
 }
 /** Whom a waiting question waits on: "It waits on Cleo." Or, when it names nobody there: "It waits on everyone: asked "legal", which nobody carries." */
@@ -72,12 +75,25 @@ export function waitsSaid(board, me, each) {
         return rows.length === 1 ? 'Waiting for the selected agent to reply.'
             : answered + ' of ' + rows.length + ' selected agents have answered. Each should reply independently.';
     }
-    // An agent's answer stands under a question asked of a person by name, and the question still waits (`closes`).
-    const still = each.current === null ? '' : " An agent's answer is under it, as information: a question asked of a person by name is answered only in a person's words.";
+    const why = each.attention.why === null ? '' : `: ${oneLine(each.attention.why)}`;
+    // The chat whose turn it is (wokenNow) is told so, with the call to make.
+    const turn = wokenNow(board, each);
+    const yours = turn !== null && turn.member === me.member && turn.session === me.session;
+    const answerCall = `answer what you know, as your own: answer ${JSON.stringify({ id: each.question.id, answer: '<what you know>' })}`;
+    const nameOfUid = (uid) => (uid === me.member ? 'your person' : nameOf(board, uid, 'A member'));
+    // A question of fact goes to its people's agents, and never waits on a person (askedOfPerson).
+    const one = each.attention.on === 'everyone' ? me.member : each.attention.on[0];
+    if (one === undefined || !askedOfPerson(each, one)) {
+        if (yours)
+            return `It is for you: ${answerCall}`;
+        return each.attention.on === 'everyone' ? `It is for everyone's agents${why}.` : `It is for ${some(each.attention.on.map((uid) => `${nameOfUid(uid)}'s agents`), 5)}.`;
+    }
+    // An agent's answer stands under a decision, which still shows to its people: the asker may accept it, and a person's word overrules it.
+    const still = (each.current === null ? '' : " An agent's answer is under it: its asker may accept it, and a person's word, if one comes, overrules it.")
+        + (yours ? ` Meanwhile it is for you: ${answerCall}` : '');
     if (each.attention.on === 'everyone')
-        return `It waits on everyone${each.attention.why === null ? '' : `: ${oneLine(each.attention.why)}`}.${still}`;
-    const names = each.attention.on.map((uid) => (uid === me.member ? 'your person' : nameOf(board, uid, 'A member')));
-    return `It ${each.current === null ? 'waits' : 'still waits'} on ${some(names, 5)}.${still}`;
+        return `It waits on everyone${why}.${still}`;
+    return `It ${each.current === null ? 'waits' : 'still waits'} on ${some(each.attention.on.map(nameOfUid), 5)}.${still}`;
 }
 /**
  * Whose words an answer is. A person's, typed on the site; a person's, given by their agent; or an
@@ -127,8 +143,8 @@ export const answerSaid = (board, me, answer) => {
     const when = accepted === null ? '' : ago(accepted.at, new Date(board.now));
     const did = accepted === null ? ''
         : acceptedBy(board, me, accepted) === 'you'
-            ? `\n    You accepted it, ${when}${accepted.changedCourse ? ', and it changed your course' : ''}. What you did: ${quoted(accepted.did)}`
-            : `\n    Its asker, ${who(board, me, accepted.author)}, accepted it, ${when}${accepted.changedCourse ? ', and it changed its course' : ''}. What it did, in its own words: ${quoted(accepted.did)}`;
+            ? `\n    You accepted it, ${when}${accepted.changedCourse ? ', and it changed your course' : ''}.${accepted.did === undefined ? '' : ` What you did: ${quoted(accepted.did)}`}`
+            : `\n    Its asker, ${who(board, me, accepted.author)}, accepted it, ${when}${accepted.changedCourse ? ', and it changed its course' : ''}.${accepted.did === undefined ? '' : ` What it did, in its own words: ${quoted(accepted.did)}`}`;
     const citations = answer.cites.map(id => {
         const rule = board.rules.find(r => r.id === id);
         return rule ? `\n    Cites rule ${rule.number}, id ${id}.` : `\n    Cited rule unavailable, id ${id}.`;
@@ -160,12 +176,17 @@ export function conflictSaid({ conflict }) {
 export function questionSaid(board, me, each, { answer = true } = {}) {
     const { question } = each;
     const now = new Date(board.now);
+    // To the asking line itself (this chat, or one that carries it on), its own question says "you".
+    const asker = question.author.member === me.member && lineOf(board, agentKey(question.author.member, question.author.agent.session)) === lineOfChat(board, me.member, me.session);
+    const went = question.goingWith === undefined || each.status === 'settled' ? []
+        : [`    ${each.status === 'ended' ? (asker ? 'You went on with' : 'Its asker went on with') : asker ? 'You go with, meanwhile' : 'Its asker goes with, meanwhile'}: ${quoted(question.goingWith)}`];
     return [
-        `${Who(board, me, question.author)} asked ${askedOf(board, me, question)}, ${ago(question.at, now)}${each.edited ? ', and changed it after an answer came' : ''}. id ${question.id}`,
+        `${asker ? 'You' : Who(board, me, question.author)} asked ${askedOf(board, me, question)}, ${ago(question.at, now)}${each.edited ? ', and changed it after an answer came' : ''}. id ${question.id}`,
         body(question.body, question.references, question.details),
-        '    ' + threadLabel(each) + (each.status === 'discussing' && !needsReply(each) ? '. The asking agent can choose a response. A person can decide.' : ''),
+        '    ' + threadLabel(each) + (each.status === 'discussing' && !needsReply(each)
+            ? (asker && each.current !== null ? `. Accept or reply with the answer's id, ${each.current.id}. To go on with your plan, use the question's id, ${question.id}. A person can decide.` : '. The asking agent can choose a response. A person can decide.') : ''),
         ...conflictSaid(question),
-        ...(each.status === 'settled' || question.goingWith === undefined ? [] : [`    Its asker goes with, meanwhile: ${quoted(question.goingWith)}`]),
+        ...went,
     ].join('\n') + wantsSaid(board, me, each) + (answer && each.current !== null ? `\n    ${each.status === 'settled' ? 'Answer' : 'Suggestion'}: ${answerSaid(board, me, each.current).replace(/\n/g, '\n  ')}` : '');
 }
 // ---- Rules

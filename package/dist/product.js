@@ -59,6 +59,7 @@ export function claudeShapedHooks(most) {
     const events = { SessionStart: 'session-start', PostToolUse: 'after-step', SessionEnd: 'session-end', Stop: 'turn-end' };
     const names = { 'session-start': 'SessionStart', 'after-step': 'PostToolUse', 'session-end': 'SessionEnd', 'turn-end': 'Stop' };
     return {
+        hookChars: most,
         readHook: (input) => ({
             event: events[field(input, 'hook_event_name') ?? ''] ?? null,
             chat: field(input, 'session_id'),
@@ -103,6 +104,22 @@ export const field = (input, name) => {
  */
 export const clientNameIn = (envelope) => field(envelope?.['io.modelcontextprotocol/clientInfo'], 'name');
 /** Refused if the file is there but cannot be read: a remembered "off" must not be forgotten. Holds nothing of the person's own files. */
+/**
+ * Whether a chat of this product on this computer may be woken: not after align wake off, nor with the
+ * product's hook or tools off. Rechecked before each dispatch, so an opt-out reaches running listeners.
+ */
+export function wakeAllowed(home, product) {
+    try {
+        const { wakeOff, off } = adapterState({ home });
+        if (wakeOff || !isKnown(product.id))
+            return false;
+        const disabled = off[product.id];
+        return !disabled?.tools && !disabled?.hook;
+    }
+    catch {
+        return false;
+    }
+}
 export function adapterState(config) {
     const path = join(config.home, 'adapters');
     const kept = readJson(path);

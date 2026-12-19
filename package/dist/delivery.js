@@ -1,4 +1,4 @@
-import { forAgent, keyOf, lineOf, lineOfChat, newId, waitsFor, waitsOn } from './shared/index.js';
+import { forAgent, keyOf, lineOf, lineOfChat, newId, pastReceipts, waitsFor, waitsOn } from './shared/index.js';
 import { authorFor } from './on-board.js';
 import { body, nameOf, productName, who } from './say.js';
 import { put } from './write.js';
@@ -23,10 +23,12 @@ export function resolveRecipients(board, sender, target) {
         .map(({ member, session, client }) => ({ member, session, client }));
 }
 export function deliverySaid(board, id) {
+    // A post older than the receipts kept counts as read for delivery (`pastReceipts`), but whether a chat
+    // read it or was only shown it went with its receipts: it is not said to be acknowledged (`unkept`).
     return (board.deliveries.get(id) ?? []).map(row => {
         const agent = board.agents.find(a => a.key === row.key);
         const label = productName(row.client) + ' · ' + nameOf(board, row.member, 'Member');
-        return '    ' + label + (agent?.entry ? ' · ' + agent.entry.id : '') + ' · ' + row.stage +
+        return '    ' + label + (agent?.entry ? ' · ' + agent.entry.id : '') + ' · ' + (row.unkept === true ? 'its receipts are no longer kept' : row.stage) +
             (row.checkout ? ' · checked out without answering' : '');
     }).join('\n');
 }
@@ -36,7 +38,7 @@ export function noticesFor(board, me) {
 }
 export function noticeSaid(board, me, notice) {
     return 'Notice from ' + who(board, me, notice.author) + ', id ' + notice.id + '\n' + body(notice.body, notice.references, notice.details) +
-        '\n    Acknowledge receipt with answer, acknowledge ' + notice.id + '. No answer or agreement implied.';
+        '\n    Mark it read: ask ' + JSON.stringify({ id: notice.id, act: 'read' }) + '. It takes no reply.';
 }
 function incoming(board, here, chat) {
     const me = { member: here.member, session: chat };
@@ -50,7 +52,7 @@ async function receipt(here, chat, post, stage, deadline) {
 // Delivery belongs to the recipient and revision, even if a different chat
 // settled the question. Group membership can also extend past the snapshot.
 export function awaitingDelivery(board, post, member, line) {
-    if (post.t === 'question' && post.withdrawn)
+    if ((post.t === 'question' && post.withdrawn) || pastReceipts(board, post))
         return false;
     const row = board.deliveries.get(post.id)?.find(r => r.line === line);
     if (row)

@@ -9,7 +9,7 @@
 // is given the entries it opened.
 import { mayRemove, newestFirst } from './board.js';
 /** What a `removed` can take away. */
-const THINGS = new Set(['rule', 'repository', 'place', 'resource', 'note']);
+const THINGS = new Set(['rule', 'place', 'resource', 'note']);
 /** Of these, every one but the newest no longer counts, whoever wrote it. */
 const NEWEST_ONLY = new Set(['board-name', 'board-about', 'board-colour', 'board-avatars', 'rule-order']);
 /**

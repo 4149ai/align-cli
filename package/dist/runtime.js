@@ -3,11 +3,12 @@
 // No entry, tool arguments or board key are retained for a handover.
 import { parentPort } from 'node:worker_threads';
 import { runTool, endChat } from './mcp-tools.js';
-import { registration, pollWake, wakeAllowed } from './wake.js';
+import { registration, pollWake } from './wake.js';
 import { ownVersion } from './version.js';
 import { productOf } from './products/index.js';
+import { wakeAllowed } from './product.js';
 import { openCall, isReply } from './call.js';
-import { newsFor } from './news-wait.js';
+import { newsFor } from './news-read.js';
 import { LISTED } from './tools.js';
 export async function perform(work, version, roots) {
     switch (work.kind) {

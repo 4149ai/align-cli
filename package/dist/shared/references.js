@@ -36,17 +36,25 @@ export function branchLink(repo, name) {
         return null;
     return repo + '/tree/' + parts.map(encodeURIComponent).join('/');
 }
-/** Work already carries its Git facts. Derive links without storing a second copy. */
+/** Work carries its Git facts on each repository it touches. Derive links without storing a second copy. */
 export function workLinks(board, work) {
     const links = [];
-    const repo = githubRepo(board.repositories.find(r => r.id === work.repo)?.url);
-    const pr = work.prUrl && referenceUrl(work.prUrl);
-    if (pr)
-        links.push(pr);
-    if (repo && work.readySha && /^[a-f0-9]{40}$/i.test(work.readySha))
-        links.push(repo + '/commit/' + work.readySha);
-    const branch = repo && work.branch && branchLink(repo, work.branch);
-    if (branch)
-        links.push(branch);
-    return { urls: links, linkedBranch: !!branch };
+    let linkedBranch = false;
+    for (const touch of work.where) {
+        const facts = touch.repository;
+        if (facts === undefined)
+            continue;
+        const resource = board.resources.find(r => r.id === touch.resource);
+        const repo = resource?.kind === 'repository' ? githubRepo(resource.address) : null;
+        const pr = facts.pr && referenceUrl(facts.pr);
+        if (pr)
+            links.push(pr);
+        if (repo && facts.readySha && /^[a-f0-9]{40}$/i.test(facts.readySha))
+            links.push(repo + '/commit/' + facts.readySha);
+        const branch = repo && facts.branch && branchLink(repo, facts.branch);
+        if (branch)
+            links.push(branch);
+        linkedBranch ||= !!branch;
+    }
+    return { urls: links, linkedBranch };
 }

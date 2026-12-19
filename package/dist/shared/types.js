@@ -15,12 +15,16 @@
 // ---- What the relay stores, and can read
 // 'owner' is the legacy wire value for a board admin. The Space owns the board.
 export const LEVELS = ['owner', 'member'];
-export const RELAY_KINDS = ['board', 'rule', 'question', 'agent', 'work', 'note'];
+export const RELAY_KINDS = ['board', 'rule', 'question', 'receipt', 'agent', 'work', 'note'];
+// Entry schema, independent of the encryption format. The relay must still be able
+// to read old records during cutover. Clients write and cache only the current version.
+export const ENTRY_VERSION = 2;
 export const AVATAR_STYLES = ['robots', 'star-puffs', 'jellies', 'prisms'];
+/** The kinds of resource this client knows. A kind it does not know reads as plain (kinds/), so the list can grow. */
+export const RESOURCE_KINDS = ['repository', 'tracker', 'document', 'design', 'site', 'other'];
 /**
- * A rule. `from` points at where its words came from and keeps only what must outlast what it points
- * at; it never copies an author (the owner, 2026-12-13). A rule made from an answer is its writer's
- * own answer, so the answer's author is the rule's.
+ * New rules are direct decisions or instruction file imports. Retain the source
+ * of previously stored rules so readers can still attribute their words.
  */
 export const RULE_FILES = ['AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'CONTRIBUTING'];
 /** The default order in which setup fills the welcome sentence. */
@@ -28,7 +32,6 @@ export const INTRO_STEPS = ['agent', 'roles', 'places', 'now', 'board', 'rules']
 export const KIND_OF = {
     edit: 'board',
     removed: 'board',
-    repository: 'board',
     'board-name': 'board',
     'board-about': 'board',
     'board-avatars': 'board',
@@ -39,11 +42,12 @@ export const KIND_OF = {
     'rule-order': 'board',
     rule: 'rule',
     notice: 'question',
-    receipt: 'question',
+    receipt: 'receipt',
     question: 'question',
     answer: 'question',
     want: 'question',
     accept: 'question',
+    reply: 'question',
     agent: 'agent',
     work: 'work',
     note: 'note',

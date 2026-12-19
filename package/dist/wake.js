@@ -1,30 +1,17 @@
 // The encrypted question and its per-recipient receipt, or the answer, are the queue, with the chat's
 // own record of what it was shown. A local wake is only a hint. No new board record and no receipt
 // until the chat reads.
-import { CLIENT_SETTINGS, forAgent, isId } from './shared/index.js';
-import { news } from './briefing.js';
+import { CLIENT_SETTINGS, forAgent, isId, wokenNow, workMerged } from './shared/index.js';
+import { mergesOnto, news } from './briefing.js';
 import { isReply, readBoard } from './call.js';
-import { chatOf, chatsOf, listeningChats } from './chat.js';
+import { chatOf, chatsOf, exactChat, listeningChats } from './chat.js';
 import { PRODUCTS, productOf } from './products/index.js';
 import { keptSettings } from './client-settings.js';
 import { hereFor, homeOf, isHere } from './context.js';
 import { namesIn, where } from './home.js';
-import { adapterState, isKnown } from './product.js';
+import { wakeAllowed } from './product.js';
 import { stillInstalled } from './version.js';
 import { markHost } from './wake-host.js';
-// Recheck before dispatch so an opt-out applies to already running listeners.
-export function wakeAllowed(home, product) {
-    try {
-        const { wakeOff, off } = adapterState({ home });
-        if (wakeOff || !isKnown(product.id))
-            return false;
-        const disabled = off[product.id];
-        return !disabled?.tools && !disabled?.hook;
-    }
-    catch {
-        return false;
-    }
-}
 export const WAKE_SIGNAL = 'ALIGN_WAKE';
 /** How often a listener or server looks: the shortest the relay's setting allows. Whether it then reads the relay is `wakeReadMs`. */
 export const POLL_MS = CLIENT_SETTINGS.wake.everySeconds.min * 1000;
@@ -43,7 +30,7 @@ const RENEW_MS = 10 * 60_000;
 export async function keepListening(here, chat, { always = false, now = Date.now(), deadline } = {}) {
     if (!here.product.wakeEnabled || !here.product.wake)
         return;
-    const listen = { until: now + LISTEN_MS, cwd: here.at.root, member: here.member };
+    const listen = { until: now + LISTEN_MS, cwd: here.at?.root ?? here.folder, member: here.member };
     const chats = chatsOf(here.home, here.sealer);
     if (!always) {
         const was = (await chats.read(chat))?.listen;
@@ -58,10 +45,10 @@ export async function keepListeningFromShell(product, cwd) {
         return;
     try {
         const home = homeOf();
-        const here = await hereFor({ home, folder: cwd, product });
+        const here = await hereFor({ home, folder: cwd, product, chat: exactChat(product) });
         if (!isHere(here))
             return;
-        const { chat, from } = chatOf({ home, boardId: here.conn.boardId, product });
+        const { chat, from } = chatOf({ home, product });
         if (from !== 'plain' && from !== 'missing' && chat !== '')
             await keepListening(here, chat);
     }
@@ -95,18 +82,25 @@ export const STEP_MARK_MS = 60_000;
 export const turnGoing = (file, now = Date.now()) => file.turn?.state === 'working' && now - file.turn.at < TURN_STALE_MS;
 /** The key of the one wake a question of this chat's may bring with its answers. */
 const answeredKey = (question) => question + '/answered';
+/** The key of the one wake another agent's merge onto this chat's work ready for a pull request may bring. */
+const mergedKey = (work) => work + '/merged';
 /** The ids that are new to this chat and for it or its person, as every reply and hook reads them. */
 function freshTo(board, member, file) {
     const told = news(board, { member, session: file.chat, client: file.product, model: file.model }, null, file, null, [], 'mine');
     return new Set([...told.emitted, ...told.seen.held]);
 }
-// Autonomously starting a turn is narrower than showing news on the next call. Two things wake an
+// Autonomously starting a turn is narrower than showing news on the next call. Five things wake an
 // idle chat, and nothing else: a question asked of this exact chat by name, still at Sent for it,
-// once per revision; and the first current answer, not yet shown, to a question this chat itself
+// once per revision; a question the board routed, in the one chat whose turn it is (`wokenNow`), once
+// per revision; the first current answer, not yet shown, to a question this chat itself
 // asked, once per question (the owner, 2026-12-18: "you should be notified when questions you post
-// have answers"): it asked for it, and its person's quota already paid to ask. Later answers and
+// have answers"): it asked for it, and its person's quota already paid to ask; a reply to an answer
+// this chat gave, once a reply (at most REPLIES_MOST to a question); and another agent's work merging
+// onto parts this chat's work holds while that work is ready for a pull request, once per merge: its
+// branch may now conflict, and the merge line says what to do. Work merging onto work not yet ready
+// waits for the chat's next step, which the after-step hook interrupts for. Later answers and
 // edits on that question wait for the chat's next call, so two agents can wake each other no more
-// often than they ask. Never work, a broadcast, a question for a person, an accept, a join, a notice
+// often than they ask. Never other work, a broadcast, a question for a person, an accept, a join, a notice
 // read, or a predecessor's mail. What is new is what every other path calls new (`news`, over the
 // chat's file and the delivery rows), so what a hook or a reply showed wakes nothing, and what a turn
 // end or an earlier wake already put to the chat (`prompted`) is not put to it again.
@@ -116,24 +110,43 @@ export function pendingWake(board, member, file) {
     const prompted = new Set(file.prompted ?? []);
     const asked = forAgent(board, { member, session }).forYou.flatMap(({ question }) => question.asked.to === 'selected' && fresh.has(question.id) && board.deliveries.get(question.id)?.some(row => row.session === session && row.member === member && row.client === file.product && row.stage === 'Sent') ? [question.id + '/' + question.changed] : [])
         .filter(key => !prompted.has(key));
+    // A question the board routed wakes the one chat whose turn it is, walking its stored audience as
+    // the earlier ones stay silent, once per revision; every other chat it reaches hears of it at its next call.
+    // A decision, put to the person too, wakes like any question: its chat brings it to the person.
+    const reached = forAgent(board, { member, session });
+    const routed = [...reached.forPerson, ...reached.forYou].flatMap((thread) => {
+        const { question } = thread;
+        const best = wokenNow(board, thread);
+        return best?.session === session && best.member === member && fresh.has(question.id) &&
+            board.deliveries.get(question.id)?.some(row => row.session === session && row.member === member && row.stage === 'Sent')
+            ? [question.id + '/' + question.changed] : [];
+    })
+        .filter(key => !prompted.has(key));
     const answered = board.questions.flatMap(({ question, current }) => {
         if (question.withdrawn || current === null || !fresh.has(current.id) || question.author.member !== member || question.author.agent.session !== session)
             return [];
         const keys = [answeredKey(question.id), current.id + '/' + current.changed];
         return keys.some(key => prompted.has(key)) ? [] : keys;
     });
-    return [...asked, ...answered];
+    // A reply to an answer this chat gave wakes it once, in place of the widening (the owner, 2026-12-18: "Build the reply").
+    const replied = board.questions.flatMap(({ question, answers, replies }) => question.withdrawn ? [] : replies.filter((reply) => fresh.has(reply.id) &&
+        answers.some((answer) => answer.id === reply.answer && answer.author.member === member && answer.author.agent?.session === session)).map((reply) => reply.id + '/' + reply.changed))
+        .filter(key => !prompted.has(key));
+    const merged = mergesOnto(board, { member, session, client: file.product, model: file.model }, file, { ready: true })
+        .map((work) => mergedKey(work.id)).filter((key) => !prompted.has(key));
+    return [...asked, ...routed, ...answered, ...replied, ...merged];
 }
 /**
- * Which keys stay in `prompted`: a question's one answer wake while the question is on the board,
- * and anything else while what it names is still new to the chat. Once the chat has been shown it,
+ * Which keys stay in `prompted`: a question's one answer wake while the question is on the board, a
+ * merge's one wake while the merged work is, and anything else while what it names is still new to the chat. Once the chat has been shown it,
  * it can go: it is no longer new, so nothing would put it again. So the list neither drops a key
  * early nor grows past what is on the board.
  */
 export function keepPrompted(board, member, file) {
     const fresh = new Set(promptKeys(board, [...freshTo(board, member, file)]));
     const asked = new Set(board.questions.map(({ question }) => answeredKey(question.id)));
-    return key => asked.has(key) || fresh.has(key);
+    const merged = new Set(board.agents.flatMap((agent) => agent.work).filter((work) => workMerged(work)).map((work) => mergedKey(work.id)));
+    return key => asked.has(key) || merged.has(key) || fresh.has(key);
 }
 /**
  * What a turn end that puts these ids to the chat records: each one's revision, and for an answer to
@@ -156,6 +169,9 @@ export function promptKeys(board, ids) {
         for (const answer of answers)
             changed.set(answer.id, answer.changed);
     }
+    for (const { replies } of board.questions)
+        for (const reply of replies)
+            changed.set(reply.id, reply.changed);
     return ids.map(id => id + '/' + (changed.get(id) ?? ''));
 }
 /** How long a wake's claim holds while its host is asked: longer than any host's answer (Codex's queue is given 12 seconds), so a poller that died mid-claim blocks the next one no longer than this. */
@@ -193,7 +209,7 @@ export async function dispatchWake(chats, product, chat, keys, stopped, keep = (
 /** Keep only the local binding across upgrades. Reopen the board and check
  * the member, opt-out, expiry and live chat on every pass. */
 export function registration(here, chat) {
-    return { chat, cwd: here.at.root, member: here.member, board: here.conn.boardId, product: here.product.id,
+    return { chat, cwd: here.at?.root ?? here.folder, member: here.member, board: here.conn.boardId, product: here.product.id,
         failures: 0, retryAt: 0, until: Date.now() + LISTEN_MS };
 }
 export async function pollWake({ sessions, token, closed }, version, trial) {
@@ -221,7 +237,7 @@ export async function pollWake({ sessions, token, closed }, version, trial) {
             continue;
         }
         try {
-            const here = await hereFor({ home, folder: reg.cwd, product });
+            const here = await hereFor({ home, folder: reg.cwd, product, chosen: reg.board });
             if (!isHere(here) || reg.board !== here.conn.boardId || reg.member !== here.member)
                 continue;
             const chats = chatsOf(home, here.sealer);
@@ -237,7 +253,7 @@ export async function pollWake({ sessions, token, closed }, version, trial) {
             const key = JSON.stringify([reg.board, reg.member]);
             let board = boards.get(key);
             if (board === undefined) {
-                const call = { here, chat, chats, file, cwd: reg.cwd, from: 'server' };
+                const call = { here, chat, chats, file, cwd: reg.cwd, from: 'server', once: [] };
                 // One relay read per computer and board in each interval: the store says when this computer last read it.
                 const read = await readBoard('wait', call, { observeOnly: true, ifOlderThanMs: wakeReadMs(home) - 2_000 });
                 board = isReply(read) || read.asOf !== null ? null : read.board;

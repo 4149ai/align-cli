@@ -7,8 +7,9 @@ import { liveClient } from './live.js';
 import { randomUUID } from 'node:crypto';
 import { chatsOf } from './chat.js';
 import { hereFor, homeOf, isHere } from './context.js';
+import { wakeAllowed } from './product.js';
 import { ownVersion } from './version.js';
-import { listening, wakeAllowed, registration, POLL_MS } from './wake.js';
+import { listening, registration, POLL_MS } from './wake.js';
 export async function idleListenerHook(product, mode) {
     const listener = product.listener;
     if (!listener)

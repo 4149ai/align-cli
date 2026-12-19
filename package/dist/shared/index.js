@@ -2,6 +2,7 @@
 // board's shapes and what every reader works out from them, the keys and the ids.
 export * from './accounts.js';
 export * from './app-config.js';
+export * from './asked-before.js';
 export * from './base64url.js';
 export * from './board.js';
 export * from './clean-up.js';
@@ -9,6 +10,7 @@ export * from './client-settings.js';
 export * from './colours.js';
 export * from './crypto.js';
 export * from './delivery.js';
+export * from './events.js';
 export * from './ids.js';
 export * from './references.js';
 export * from './intro.js';
@@ -18,8 +20,10 @@ export * from './names.js';
 export * from './order.js';
 export * from './overlap.js';
 export * from './paths.js';
+export * from './kinds/index.js';
 export * from './questions.js';
 export * from './read.js';
+export * from './routing.js';
 export * from './readable.js';
 export * from './seal.js';
 export * from './search.js';

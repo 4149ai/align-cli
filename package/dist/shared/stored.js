@@ -4,7 +4,7 @@ import { checkObject, count, matching, nullOr, oneOf, optional, required, text }
 import { isBytes32 } from './ids.js';
 import { RETENTION_DAYS, uid } from './accounts.js';
 import { BLOBS_ON_BOARD, BLOB_CHARS, KEPT, LIMITS } from './limits.js';
-import { RELAY_KINDS } from './types.js';
+import { ENTRY_VERSION, RELAY_KINDS } from './types.js';
 /** The most characters one blob of a kind may hold, as base64url. */
 export const blobChars = (kind) => BLOB_CHARS[kind];
 /** How many blobs of a kind a board holds, and what happens then. */
@@ -53,7 +53,7 @@ export function validateBoardDoc(value) {
 export function validateBlobDoc(value) {
     const checked = checkObject({
         kind: required(kind),
-        v: required(oneOf(1)),
+        v: required(oneOf(1, ENTRY_VERSION)),
         ciphertext: required((given) => (typeof given === 'string' ? null : 'must be text')),
         writerUid: required(uid),
         via: required(oneOf('browser', 'device')),
@@ -80,7 +80,7 @@ export function validateBlobDoc(value) {
  * allows, so that the relay can answer that in words of its own.
  */
 export function validatePutBlob(value) {
-    const checked = checkObject({ boardName, kind: required(kind), v: required(oneOf(1)), ciphertext: required((given) => text(Number.MAX_SAFE_INTEGER)(given) ?? sealed(given)) }, value, 'drop');
+    const checked = checkObject({ boardName, kind: required(kind), v: required((v) => v === ENTRY_VERSION ? null : 'requires a newer entry format. Update Align or refresh the page.'), ciphertext: required((given) => text(Number.MAX_SAFE_INTEGER)(given) ?? sealed(given)) }, value, 'drop');
     if (!checked.ok)
         return checked;
     if (checked.value.boardName !== undefined && checked.value.kind !== 'board')

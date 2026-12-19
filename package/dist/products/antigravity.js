@@ -49,11 +49,10 @@ const EVENTS = {
 const MOST = 9_900;
 const execFileAsync = promisify(execFile);
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
-const singleWorkspace = (input) => {
+/** The chat's open workspace folders, every one: the hook decides among them by the one rule for several folders. */
+const workspacesOf = (input) => {
     const paths = input?.workspacePaths;
-    if (!Array.isArray(paths) || paths.length !== 1)
-        return null;
-    return typeof paths[0] === 'string' && paths[0] !== '' ? paths[0] : null;
+    return Array.isArray(paths) ? paths.filter((each) => typeof each === 'string' && each !== '') : [];
 };
 const modelOf = (input) => {
     const model = field(input, 'modelName');
@@ -287,7 +286,9 @@ export const antigravity = {
             source: null,
             model: modelOf(input),
             reason,
-            cwd: field(input, 'cwd') ?? singleWorkspace(input),
+            cwd: field(input, 'cwd'),
+            // Every workspace folder open in the chat, beside its own folder: all are judged (hook-run.ts).
+            ...(workspacesOf(input).length > 0 ? { folders: workspacesOf(input) } : {}),
             subagent: null,
             // Only a normal first Stop can resume. Cancellation, limits and unknown reasons end the turn.
             ...(event === 'turn-end' && { kept: !firstStop }),
@@ -297,6 +298,7 @@ export const antigravity = {
         const [program, script] = programOf(command);
         return program === 'agy' || program === 'antigravity' || script === 'agy' || script === 'antigravity' || (program !== undefined && /antigravity|language_server_/i.test(program));
     },
+    hookChars: MOST,
     hookOutput: (event, text) => {
         if (text === '' || event === 'session-end')
             return '';
@@ -314,6 +316,8 @@ export const antigravity = {
     hooksAlso: null,
     hooksNeed: null,
     wakeHost,
+    outputHidden: null,
+    linkEndsTurn: false,
     memoryHint: 'In Antigravity that is GEMINI.md, AGENTS.md, your workspace rules under .agents/rules/, and any conversation artifacts or knowledge items available to you',
     tools: {
         on: (config, _cwd, start) => toolsOn(config, start),

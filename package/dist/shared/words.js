@@ -5,10 +5,8 @@ import { authorOf } from './names.js';
 /** An answer typed on the site is its person's. An agent's is its own, unless it passes on its person's words. */
 export const whoseAnswer = (answer) => (answer.author.agent === undefined ? 'person' : answer.voice);
 /**
- * Where a rule's words came from. An answer becomes a rule only when its writer says so (DECISIONS.md,
- * 2026-12-13), so a rule points at its writer's own answer: one whose answer, held, is another's
- * reads as its writer's own say. So does one naming an answer the board holds no trace of, under a
- * question it does hold.
+ * Preserve old attributions on read. Only the rule writer's own answer can
+ * support one. A changed question must never replace the recorded wording.
  */
 export function cameFrom(rule, holding) {
     const own = { how: 'own', said: rule.author.agent === undefined ? 'site' : 'agent' };
@@ -21,7 +19,7 @@ export function cameFrom(rule, holding) {
         const note = holding.notes.get(from.note);
         if (note !== undefined)
             return { how: 'note', held: true, author: authorOf(note, holding.members), note: note.id, body: note.body };
-        return { how: 'note', held: false, recorded: { note: from.note } };
+        return { how: 'note', held: false, recorded: { note: from.note, said: from.said } };
     }
     const recorded = { how: 'answer', held: false, recorded: { words: from.words, question: from.question, asked: from.asked, answer: from.answer } };
     const answer = holding.answers.get(from.answer);

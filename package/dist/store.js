@@ -36,7 +36,7 @@
 // - A home that cannot be written (read-only, not this user's, full: a sandboxed shell's) is treated as
 //   a lock not had: nothing is written, and what was read is still the reply.
 import { join } from 'node:path';
-import { RELAY_KINDS, merge, newId } from './shared/index.js';
+import { ENTRY_VERSION, RELAY_KINDS, merge, newId } from './shared/index.js';
 import { BROKEN, Busy, MISSING, isUnwritable, readJson, where, withLock, writeJson } from './home.js';
 const isText = (value) => typeof value === 'string';
 function readCursor(value) {
@@ -53,7 +53,7 @@ function readBlob(value, kind) {
     const b = value;
     if (typeof b !== 'object' || b === null)
         return null;
-    const ok = isText(b.id) && b.kind === kind && b.v === 1 && isText(b.ciphertext) && isText(b.writerUid) && (b.via === 'browser' || b.via === 'device')
+    const ok = isText(b.id) && b.kind === kind && b.v === ENTRY_VERSION && isText(b.ciphertext) && isText(b.writerUid) && (b.via === 'browser' || b.via === 'device')
         && typeof b.gone === 'boolean' && isText(b.createdAt) && isText(b.updatedAt) && (b.expiresAt === null || isText(b.expiresAt));
     return ok ? b : null;
 }

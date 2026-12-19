@@ -1,20 +1,34 @@
-// find: "What does the board know about this?" By words, by kind, about
-// some files (their place, its notes, who is in them, what was asked there), or one thing by its id.
+// find: "What does the board know about this?" By words, by kind, about where (a resource or a place
+// by `on`, files here by `paths`: their place, its notes, who is in them, what was asked there), or
+// one thing by its id. A resource comes with its places.
 // The search is shared's (`search`), over the board as this process holds it, in memory: nothing it
 // opens is written in plaintext. Showing an addressed post records delivery.
-import { LIMITS, cutTo, workLinks, lineOfChat, KINDS, ago, isId, oneLine, quoted, search, some, needsReply, threadLabel } from './shared/index.js';
+import { setBy } from './map.js';
+import { LIMITS, cutTo, workLinks, lineOfChat, ago, isId, oneLine, quoted, search, some, needsReply, threadLabel, workMerged, hasToMerge } from './shared/index.js';
 import { isReply, meOf, openCall, readBoard, readGiven, withNews } from './call.js';
+import { KEEPS_FADE_DAYS, keepState, liveKeep } from './keeps.js';
+import { narrowness } from './briefing.js';
 import { addressBook, deliverySaid, noticeSaid } from './delivery.js';
 import { setUpWords } from './check-in.js';
-import { PATH_LEFT_OUT, sortPaths } from './paths.js';
-import { answerSaid, body, detailsSaid, referencesSaid, placesSaid, questionSaid, repoName, ruleSaid, waitsSaid, who } from './say.js';
+import { PATH_LEFT_OUT, refusedSaid, sortPaths } from './paths.js';
+import { joined, onTouches, partsSaid, resourceName, whereSaid } from './resources/index.js';
+import { answerSaid, body, detailsSaid, noAnswerSaid, referencesSaid, questionSaid, ruleSaid, waitsSaid, who } from './say.js';
 import { toolNamed } from './tool-table.js';
 const TOOL = toolNamed('find');
 /** How many things a reply gives whole; after them, the next in one line each, FOUND_LISTED in all; the rest are counted. */
 export const FOUND_MOST = 10;
 const FOUND_LISTED = 60;
+/** The kinds find is asked for: the board's, a place under its resource. */
+const ASKED_KINDS = ['questions', 'notices', 'rules', 'resources', 'notes', 'work', 'agents'];
+/** A resource, by kind, with its places. */
+const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+function resourceSaid(board, resource) {
+    const places = board.places.filter((place) => place.resource === resource.id);
+    return [`${resource.kind === 'repository' ? 'Repository' : `${resource.kind[0].toUpperCase()}${resource.kind.slice(1)}`}: ${quoted(resource.title)}${resource.address === undefined ? '' : `, ${oneLine(resource.address)}`}. ${capital(setBy(resource, board))}. id ${resource.id}`,
+        ...(places.length === 0 ? ['    No places yet.'] : places.map((place) => `    Place ${quoted(place.name)}: ${some(place.parts, 6)}. ${capital(setBy(place, board))}. id ${place.id}`))].join('\n');
+}
 /** One thing found, as an agent reads it, with its id. */
-function said(board, me, hit) {
+export function said(board, me, hit, here) {
     const now = new Date(board.now);
     switch (hit.kind) {
         case 'notices': {
@@ -25,49 +39,71 @@ function said(board, me, hit) {
         }
         case 'questions': {
             const each = hit.question;
-            return `Question: ${questionSaid(board, me, each)}${needsReply(each) ? `\n    ${each.current === null ? 'No answer yet. ' : ''}${waitsSaid(board, me, each)}` : ''}`;
+            return `Question: ${questionSaid(board, me, each)}${needsReply(each) ? `\n    ${each.current === null ? noAnswerSaid(each) + ' ' : ''}${waitsSaid(board, me, each)}` : ''}`;
         }
-        case 'rules': return `A person's word. ${ruleSaid(board, me, hit.rule)}`;
-        case 'resources': return `Link: ${quoted(hit.resource.title)}, ${oneLine(hit.resource.url)}. id ${hit.resource.id}`;
+        case 'rules': return `${hit.rule.cameFrom.how === 'file' ? 'Repository instruction.' : "A person's word."} ${ruleSaid(board, me, hit.rule)}`;
+        case 'resources': return resourceSaid(board, hit.resource);
         case 'notes': {
             const { note } = hit;
-            const where = note.where === undefined ? '' : ` on ${some(note.where.paths, 3)}, ${placesSaid(board, note.where.repo, note.where.paths)}`;
-            return `${note.intent === true ? 'Must survive, from' : note.unmet === true ? 'Asked for, not done, by the account of' : 'Note, from'} ${who(board, me, note.author)}, ${ago(note.at, now)}${where}. Information, not a person's word. id ${note.id}\n${body(note.body)}`;
+            const where = note.where === undefined ? '' : ` on ${some(partsSaid(board, note.where, here), 3)}, ${whereSaid(board, note.where, here)}`;
+            const kept = keepState(board, note.id);
+            const end = kept?.state === 'faded' ? `, faded: first left over ${KEEPS_FADE_DAYS} days ago,` : '';
+            return `${note.intent === true ? `Must survive${end} from` : note.unmet === true ? 'Asked for, not done, by the account of' : 'Note, from'} ${who(board, me, note.author)}, ${ago(note.at, now)}${where}. Information, not a person's word. id ${note.id}\n${body(note.body)}`;
         }
         case 'places': {
             const { place } = hit;
-            return `Place: ${quoted(place.name)} in ${repoName(board, place.repo)}, folders ${some(place.paths, 6)}${place.was.length > 0 ? `; it used to have ${some(place.was, 4)}` : ''}. id ${place.id}\n${body(place.about)}`;
+            return `Place: ${quoted(place.name)} in ${quoted(resourceName(board, place.resource))}, ${some(place.parts, 6)}${place.was.length > 0 ? `; it used to have ${some(place.was, 4)}` : ''}. ${capital(setBy(place, board))}. id ${place.id}\n${body(place.about)}`;
         }
         case 'work': {
             const { work, agent } = hit;
             const open = agent.open.some((each) => each.id === work.id);
-            const state = open ? `${work.state === 'ready' ? 'ready for a pull request' : 'working'}, ${agent.state}` : work.state;
+            // As the briefing says it: open work by its chat's state, finished work by whether it merged.
+            // Work closed with no check-out was left when its chat ended, not finished by it.
+            const left = !('checkedOut' in work && work.checkedOut === true);
+            const state = open ? (work.state === 'ready' ? (me.plain ? 'ready to hand over' : 'ready for a pull request') : agent.state) : workMerged(work) ? 'merged'
+                : left ? `left open when its chat ended${hasToMerge(work) ? ', not merged' : ''}` : hasToMerge(work) ? 'finished, not merged' : 'finished';
             const summary = 'summary' in work && work.summary !== undefined ? `; left: ${quoted(work.summary)}` : '';
-            return `Work: ${who(board, me, work.author)}, ${state}, ${ago(work.changed, now)}: ${quoted(work.intent)}${summary}, on ${some(work.paths, 4)}, ${work.repo === undefined ? '' : `${placesSaid(board, work.repo, work.paths)}`}. id ${work.id}${'details' in work ? detailsSaid(work.details) : ''}${referencesSaid(workLinks(board, work).urls)}`;
+            return `Work: ${who(board, me, work.author)}, ${state}, ${ago(work.changed, now)}: ${quoted(work.intent)}${summary}, on ${some(partsSaid(board, work.where, here), 4)}, ${whereSaid(board, work.where, here)}. id ${work.id}${'details' in work ? detailsSaid(work.details) : ''}${referencesSaid(workLinks(board, work).urls)}`;
         }
     }
 }
+/**
+ * Notes as find lists them: what must survive first, closest to what was asked about first; then what
+ * was asked for and not done, then the rest, each newest first; last, "must survive" lines that faded. So what a briefing counted under each is in reach of the call it names.
+ */
+export function notesInOrder(board, found, on) {
+    const rank = (hit) => (hit.kind !== 'notes' ? 0 : hit.note.intent !== true ? (hit.note.unmet === true ? 1 : 2) : liveKeep(board, hit.id) ? 0 : 3);
+    const close = (hit) => (hit.kind === 'notes' && hit.note.intent === true && hit.note.where !== undefined ? narrowness(board, hit.note.where, on) : 0);
+    return [...found].sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? close(a) - close(b) : 0));
+}
 /** One thing in one line, with its id: its first line, and a note's words cut short. */
-function lineOf(board, me, hit) {
-    const first = said(board, me, hit).split('\n')[0];
+function lineOf(board, me, hit, here) {
+    const first = said(board, me, hit, here).split('\n')[0];
     return hit.kind === 'notes' ? `${first}: ${quoted(cutTo(oneLine(hit.note.body), LIMITS.line))}` : first;
 }
-/** One thing by its id: anything `find` can give, an answer with its question, or a repository. */
-function byId(board, entries, me, id) {
+/** The answers `byId` shows with a question, its current one and the first others, so news does not give one again. */
+function answersShown(board, id) {
+    const thread = board.questions.find((each) => each.question.id === id);
+    if (thread === undefined)
+        return [];
+    return [...(thread.current === null ? [] : [thread.current.id]), ...thread.answers.filter((a) => a.id !== thread.current?.id).slice(0, FOUND_MOST).map((a) => a.id)];
+}
+/** One thing by its id: anything `find` can give, or an answer with its question. */
+function byId(board, entries, me, id, here) {
     const hit = search(board, {}).find((each) => each.id === id);
     if (hit?.kind === 'questions') {
         const thread = hit.question;
         const other = thread.answers.filter(a => a.id !== thread.current?.id);
         const history = thread.acceptances.filter(a => a.id !== thread.accepted?.id);
         return [
-            said(board, me, hit), deliverySaid(board, id),
+            said(board, me, hit, here), deliverySaid(board, id),
             ...other.slice(0, FOUND_MOST).map(a => '    Other response: ' + answerSaid(board, me, a)),
-            ...history.slice(-FOUND_MOST).map(a => `    Earlier choice by ${who(board, me, a.author)}, ${ago(a.at, new Date(board.now))}, answer ${a.answer}. ${quoted(a.did)}${referencesSaid(a.references)}`),
+            ...history.slice(-FOUND_MOST).map(a => `    Earlier choice by ${who(board, me, a.author)}, ${ago(a.at, new Date(board.now))}, answer ${a.answer}.${a.did === undefined ? '' : ` ${quoted(a.did)}`}${referencesSaid(a.references)}`),
             ...(other.length > FOUND_MOST || history.length > FOUND_MOST ? ['    More responses or earlier choices are on the board.'] : []),
         ].join('\n');
     }
     if (hit !== undefined)
-        return [said(board, me, hit), deliverySaid(board, id)].filter(Boolean).join('\n');
+        return [said(board, me, hit, here), deliverySaid(board, id)].filter(Boolean).join('\n');
     const withdrawn = board.questions.find((each) => each.question.id === id);
     if (withdrawn !== undefined)
         return `Question, withdrawn by its asker: ${questionSaid(board, me, withdrawn, { answer: false })}`;
@@ -81,9 +117,6 @@ function byId(board, entries, me, id) {
             return `Answer: ${answerSaid(board, me, answer)}\n    ${current} It answers question ${each.question.id}:\n${body(each.question.body, each.question.references, each.question.details)}`;
         }
     }
-    const repository = board.repositories.find((each) => each.id === id);
-    if (repository !== undefined)
-        return `Repository: ${quoted(repository.name)}${repository.url === undefined ? '' : `, ${oneLine(repository.url)}`}. id ${repository.id}`;
     if (entries.some((entry) => entry.id === id && entry.t === 'answer'))
         return 'That answer was withdrawn by whoever wrote it.';
     return null;
@@ -93,13 +126,13 @@ export async function find(given, { product, handed, cwd, from, ready }) {
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
-    if (input.id !== undefined && (input.words !== undefined || input.kind !== undefined || input.paths !== undefined))
+    if (input.id !== undefined && (input.words !== undefined || input.kind !== undefined || input.on !== undefined || input.paths !== undefined))
         return { text: `id finds one thing, and takes nothing else.\n\n${TOOL.help}`, ok: false };
     const listing = input.kind === 'agents';
     if (listing && Object.keys(read.value).length > 1)
         return { text: 'kind agents lists every agent you can address, and takes nothing else.', ok: false };
-    if (input.id === undefined && input.words === undefined && input.kind === undefined && input.paths === undefined)
-        return { text: `find needs words, kind, paths or id.\n\n${TOOL.help}`, ok: false };
+    if (input.id === undefined && input.words === undefined && input.kind === undefined && input.on === undefined && input.paths === undefined)
+        return { text: `find needs words, kind, on, paths or id.\n\n${TOOL.help}`, ok: false };
     if (input.id !== undefined && !isId(input.id))
         return { text: 'id takes an id, as a briefing or another reply gives it.', ok: false };
     const call = await openCall({ tool: 'find', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
@@ -114,49 +147,74 @@ export async function find(given, { product, handed, cwd, from, ready }) {
     if (listing) {
         const agents = addressBook(board, lineOfChat(board, me.member, me.session));
         // The site's words for a chat's state (2026-12-16): working, active (talking, not checked in), idle.
+        // A chat with no open work whose last work it checked out is checked out, not active.
         const stateWord = { 'at work': 'working', active: 'active', quiet: 'idle', ended: 'ended' };
-        const lines = agents.map(a => a.entry.id + ' · ' + who(board, me, a.entry.author) + ' · ' + stateWord[a.state] +
-            (a.work[0] ? ' · ' + quoted(a.work[0].intent) : ''));
+        const last = (a) => a.work.reduce((was, each) => was === undefined || each.changed > was.changed ? each : was, undefined);
+        const checkedOut = (a) => { const work = last(a); return a.open.length === 0 && work !== undefined && 'checkedOut' in work && work.checkedOut === true; };
+        const lines = agents.map(a => a.entry.id + ' · ' + who(board, me, a.entry.author) + ' · ' + (checkedOut(a) ? 'checked out' : stateWord[a.state]) +
+            (a.open[0] ? ' · ' + quoted(a.open[0].intent) : ''));
         return withNews(call, got, board, { text: stale + (lines.join('\n') || 'No other agents available.'), ok: true });
     }
     if (input.id !== undefined) {
-        const found = byId(board, entries, me, input.id);
-        return withNews(call, got, board, { text: `${stale}${found ?? `Nothing with id ${input.id} is on the board.`}`, ok: found !== null }, found ? [input.id] : []);
+        const found = byId(board, entries, me, input.id, call.here.repo);
+        return withNews(call, got, board, { text: `${stale}${found ?? `Nothing with id ${input.id} is on the board.`}`, ok: found !== null }, found && !mergedWork(board, input.id) ? [input.id, ...answersShown(board, input.id)] : []);
     }
+    // on and paths narrow one another: each is searched for, and only what both find is given.
+    let on;
     let files;
     const leftOut = [];
+    if (input.on !== undefined) {
+        const named = onTouches(board, [input.on], { work: false });
+        if (named.problems.length > 0)
+            return withNews(call, got, board, { text: `${named.problems.join('\n')}\nmap with nothing lists the board's resources and places.`, ok: false });
+        on = named.where;
+    }
     if (input.paths !== undefined) {
         const { here } = call;
+        if (here.at === null)
+            return withNews(call, got, board, { text: "This chat runs in no folder of a repository, on the board it chose with boards use. Name the repository's paths through on, as \"<repository> > <path>\", or work from the repository's folder.", ok: false });
         if (here.repo === null)
             return withNews(call, got, board, { text: 'This repository is not on the board yet, so its files cannot be looked up. Tell your person; on their say, ' + setUpWords(from, here.conn.boardId) + ' in this repository, which puts it on the board.', ok: false });
-        const sorted = sortPaths(input.paths, { cwd, here: here.at, repo: here.repo, board: here.conn.boardId, from });
+        const sorted = sortPaths(input.paths, { cwd, here: here.at, repo: here.repo, board: here.conn.boardId, from, home: here.home });
+        if (sorted.refused.length > 0)
+            return withNews(call, got, board, { text: refusedSaid('find', sorted.refused), ok: false });
         for (const { path, why } of sorted.leftOut)
             leftOut.push(`Left out: ${quoted(path)}, which ${PATH_LEFT_OUT[why]}.`);
-        const paths = sorted.byRepo.get(here.repo) ?? [];
-        if (paths.length === 0)
-            return withNews(call, got, board, { text: [...leftOut, 'None of the paths is in this repository, so nothing was looked up.'].join('\n'), ok: false });
-        files = { repo: here.repo, paths };
+        // As check_in places them: this repository's, and each other repository's of the board by its own.
+        if (sorted.byRepo.size === 0)
+            return withNews(call, got, board, { text: [...leftOut, 'None of the paths is in a repository of this board, so nothing was looked up.'].join('\n'), ok: false });
+        files = [...sorted.byRepo].map(([resource, parts]) => ({ resource, parts: [...new Set(parts)] }));
     }
     const kind = input.kind === 'agents' ? undefined : input.kind;
-    const found = search(board, { ...(input.words === undefined ? {} : { words: input.words }), ...(kind === undefined ? {} : { kind }), ...(files === undefined ? {} : { files }) });
-    // Notes: what must survive first, then what was asked for and not done, then the rest, each newest
-    // first, so that what a briefing counted under each is in reach of the call it names.
-    const rank = (hit) => (hit.kind !== 'notes' ? 0 : hit.note.intent === true ? 0 : hit.note.unmet === true ? 1 : 2);
-    const hits = kind === 'notes' ? [...found].sort((a, b) => rank(a) - rank(b)) : found;
+    const asking = { ...(input.words === undefined ? {} : { words: input.words }), ...(kind === undefined ? {} : { kind }) };
+    const inFiles = files === undefined ? null : new Set(search(board, { ...asking, on: files }).map((hit) => hit.id));
+    const narrowed = on ?? files;
+    const found = search(board, narrowed === undefined ? asking : { ...asking, on: narrowed }).filter((hit) => inFiles === null || inFiles.has(hit.id));
+    const both = joined(on ?? [], files ?? []);
+    const hits = kind === 'notes' ? notesInOrder(board, found, both) : found;
     const asked = [
         ...(input.kind === undefined ? [] : [input.kind]),
         ...(input.words === undefined ? [] : [`holding ${quoted(input.words)}`]),
-        ...(files === undefined ? [] : [`about ${some(files.paths, 4)}, ${placesSaid(board, files.repo, files.paths)}`]),
+        ...(narrowed === undefined ? [] : [`about ${[some(partsSaid(board, both, call.here.repo), 4), whereSaid(board, both, call.here.repo)].filter((each) => each !== '').join(', ')}`]),
     ].join(', ');
     const listed = hits.slice(FOUND_MOST, FOUND_LISTED);
-    const first = kind === 'notes' ? 'those that must survive first, then what was asked for and not done' : 'the newest first';
+    const first = kind === 'notes' ? 'those that must survive first, then what was asked for and not done, and faded notes last' : 'the newest first';
     const lines = [
         `${stale}FOUND ${hits.length === 0 ? 'nothing' : hits.length === 1 ? 'one thing' : `${hits.length} things`}, ${asked}${hits.length > FOUND_MOST ? `; ${first}: ${FOUND_MOST} whole, then ${listed.length} in one line each, which find with its id gives whole` : ''}.`,
         ...leftOut,
-        ...hits.slice(0, FOUND_MOST).map((hit) => `  - ${said(board, me, hit).replace(/\n/g, '\n  ')}`),
-        ...listed.map((hit) => `  - ${lineOf(board, me, hit)}`),
+        ...hits.slice(0, FOUND_MOST).map((hit) => `  - ${said(board, me, hit, call.here.repo).replace(/\n/g, '\n  ')}`),
+        ...listed.map((hit) => `  - ${lineOf(board, me, hit, call.here.repo)}`),
         ...(hits.length > FOUND_LISTED ? [`  (${hits.length - FOUND_LISTED} more: narrow it with kind, words or paths.)`] : []),
-        ...(hits.length === 0 ? [`Kinds there are: ${KINDS.join(', ')}. Every word given must be in what is found.`] : []),
+        ...(hits.length === 0 ? [`Kinds there are: ${ASKED_KINDS.join(', ')}. Every word given must be in what is found.`] : []),
     ];
-    return withNews(call, got, board, { text: lines.join('\n'), ok: true }, hits.slice(0, FOUND_MOST).map(hit => hit.id));
+    return withNews(call, got, board, { text: lines.join('\n'), ok: true }, hits.slice(0, FOUND_MOST).flatMap(shownBy));
 }
+/** Whether an id is a merged work's: reading it is not being told it merged onto your work (`shownBy`). */
+const mergedWork = (board, id) => board.agents.some((agent) => agent.work.some((work) => work.id === id && workMerged(work)));
+/**
+ * The ids a hit given whole shows: a question's current answer with it, so news does not give that answer
+ * again. Never a merged work: reading it is not being told it merged onto your work, which only the
+ * routes that give that warning mark given.
+ */
+const shownBy = (hit) => (hit.kind === 'work' && workMerged(hit.work) ? []
+    : hit.kind === 'questions' && hit.question.current !== null ? [hit.id, hit.question.current.id] : [hit.id]);

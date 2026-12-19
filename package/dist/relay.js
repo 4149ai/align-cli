@@ -16,7 +16,7 @@
 //
 // The client's other network calls are here too, so that this file is the one to read: public npm's
 // latest version, and Antigravity's language server on this computer for the idle wake.
-import { isBoardName, isId, oneLine, versionOf } from './shared/index.js';
+import { ENTRY_VERSION, isBoardName, isId, oneLine, versionOf } from './shared/index.js';
 import { REGISTRY } from './npmrc.js';
 import { PACKAGE } from './version.js';
 /**
@@ -227,7 +227,7 @@ export async function memberList(conn, options) {
 export const putBlob = (conn, id, blob, options) => call(conn, { method: 'PUT', path: boardPath(conn, `/blobs/${encodeURIComponent(id)}`), body: { kind: blob.kind, v: blob.v, ciphertext: blob.ciphertext, ...(blob.boardName && { boardName: blob.boardName }) } }, options);
 /** Deletes one blob; the relay leaves a marker. */
 export const deleteBlob = async (conn, id, options) => {
-    await call(conn, { method: 'DELETE', path: boardPath(conn, `/blobs/${encodeURIComponent(id)}`) }, options);
+    await call(conn, { method: 'DELETE', path: boardPath(conn, `/blobs/${encodeURIComponent(id)}`), query: 'v=' + ENTRY_VERSION }, options);
 };
 /**
  * Runs `work` on each item, `AT_ONCE` at a time, for setup's map and cleaning up, which can each send

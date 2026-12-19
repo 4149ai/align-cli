@@ -1,5 +1,7 @@
 // Every limit, in one place. Text limits count JavaScript string length
 // (UTF-16 code units), as the old limits do.
+/** A chat ends after a day of silence. */
+export const ENDED_MS = 24 * 60 * 60_000;
 export const LIMITS = {
     ruleText: 280,
     rulesThatCount: 100,
@@ -10,11 +12,15 @@ export const LIMITS = {
     placeFolders: 20,
     placeWas: 20,
     path: 160,
-    placesInRepository: 20,
+    placesInResource: 20,
     resourceTitle: 60,
     url: 300,
-    resources: 50,
-    repositoryUrl: 300,
+    resources: 50, // every kind, repositories among them
+    resourceKind: 24,
+    touches: 5, // resources a piece of work, question, note or notice touches: the repository the paths are in and four more
+    bearsOn: 5, // resources or places a rule bears on
+    subjects: 3, // resources or places a question is asked of
+    met: 10, // meetings kept on one piece of work
     ruleOrder: 120,
     recipients: 32,
     references: 4,
@@ -24,23 +30,24 @@ export const LIMITS = {
     // summary): one plain sentence. Its details hold the rest, and line and details together fit what
     // the one field held before, so a blob is no larger (`blob-sizes.test.ts`) and the relay is unchanged.
     line: 100,
+    // A check-out's summary line is longer: every product's agents overshot 100 there (2026-12-18), and
+    // its details are shorter by as much, so that the two still fit what the summary held.
+    summaryLine: 200,
     questionDetails: 400,
     answerDetails: 900,
-    summaryDetails: 400,
+    summaryDetails: 300,
     source: 100,
     claim: 200,
     answer: 1000,
     goingWith: 200,
     did: 200, // what an agent did with the answer it accepted
-    wherePaths: 5,
+    wherePaths: 5, // parts across all touches of a question, note or notice
     product: 24,
     model: 40,
     cites: 5,
     used: 10,
     intent: 200,
-    workPaths: 20,
-    shared: 10,
-    sharedName: 40,
+    workPaths: 20, // parts across all touches of a piece of work
     summary: 500,
     keeps: 3,
     keep: 200,
@@ -50,7 +57,6 @@ export const LIMITS = {
     members: 200,
     boardName: 60,
     boardAbout: 300,
-    repositoryName: 60,
     introAgent: 40,
     introNow: 60,
     introAnswer: 120, // an answer to a plain question of the app config
@@ -84,18 +90,25 @@ export const LIMITS = {
 };
 /**
  * How many blobs of a kind a board holds, and what happens at the limit. A trail (`agent`, `work`,
- * `note`) makes room: its oldest blob goes, so an agent is never refused a check-in because the
- * board is old, which matters most on a board set to keep things for good. The board's content
- * (`rule`, `board`, `question`) is refused instead, and the refusal says what to do. Why each
+ * `note`) makes room: its oldest blob goes (the writer's own oldest, where that writer holds a quarter
+ * of the kind), so an agent is never refused a check-in because the board is old, which matters most
+ * on a board set to keep things for good. The board's content (`rule`, `board`, `question`) is refused
+ * instead, and the refusal says what to do. `receipt` is a trail whose oldest on the whole board goes,
+ * whoever wrote it, so that every receipt gone is older than every receipt kept: that is what lets a
+ * reader tell what was delivered once some are gone (`deliveredBefore`, delivery.ts). Why each
  * number: `rule`, the 100 that count and room for two writers at once; `board`, bounded by members
- * times things, since cleaning up deletes what no longer counts; `question`, notices and receipts
- * included; `agent`, two days of chats; `work`, a person opening ten chats a day that each check
- * in twice writes about 1,800 in 90 days. Chosen as starting numbers.
+ * times things, since cleaning up deletes what no longer counts; `question`, questions, answers and
+ * notices; `receipt`, one or two for each chat a post reaches: ten agents and twenty posts a day write
+ * about 400 a day, so 5,000 is some two weeks there and longer on a quieter board, past which a post
+ * counts as delivered and read, while every read of the board still opens them all; `agent`, two days
+ * of chats; `work`, a person opening ten chats a day that each check in twice writes about 1,800 in
+ * 90 days. Chosen as starting numbers.
  */
 export const BLOBS_ON_BOARD = {
     rule: { most: 120, atLimit: 'refused' },
     board: { most: 1500, atLimit: 'refused' },
     question: { most: 5000, atLimit: 'refused' },
+    receipt: { most: 5000, atLimit: 'oldest of all goes' },
     agent: { most: 300, atLimit: 'oldest goes' },
     work: { most: 8000, atLimit: 'oldest goes' },
     note: { most: 4000, atLimit: 'oldest goes' },
@@ -108,18 +121,20 @@ export const BLOBS_ON_BOARD = {
  * failing.
  */
 export const BLOB_CHARS = {
-    board: 28_000, // an edit of a place: twenty folders now and twenty it used to have
-    rule: 5_000, // a rule made from an answer, with the question's words
-    question: 39_000, // a conflict, its audience snapshot, interim plan and paths
-    work: 22_000, // finished work, every field full
-    note: 6_000,
-    agent: 2_000,
+    board: 29_000, // an edit of a place: twenty folders now and twenty it used to have
+    rule: 6_000, // a rule made from an answer, with the question's words
+    question: 40_000, // a conflict, its audience snapshot, interim plan and five touches
+    receipt: 2_000,
+    work: 42_000, // finished work, every field full: five repository touches, each with what git says, its own last commit and each own commit's patch id, and its meetings
+    note: 7_000, // five touches
+    agent: 3_000, // an agent entry by a chat that carries on from another: its line and `after`
 };
-/** How long a kind is kept: for good, the board's window, or two days from its last rewrite. */
+/** How long a kind is kept: for good, the board's window, or two days from its last rewrite. A receipt is kept for the window, as the posts it is of are, and is never older than its post. */
 export const KEPT = {
     board: 'for good',
     rule: 'for good',
     question: 'window',
+    receipt: 'window',
     work: 'window',
     note: 'window',
     agent: 'two days',

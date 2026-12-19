@@ -1,16 +1,15 @@
 // The board as it reads now, from its entries and its member list.
 // Pure: no clock but the `now` it is given, and the same board whatever
 // order the entries arrived in. The client's briefing and the site both read this, so they agree.
-import { agentKey, deliveryIndex, keyOf, waitsOn } from './delivery.js';
+import { agentKey, deliveryIndex, keyOf, needsReply, receiptsFrom, waitsFor, waitsOn } from './delivery.js';
 import { DEFAULT_BOARD_COLOUR } from './colours.js';
-import { LIMITS } from './limits.js';
+import { ENDED_MS, LIMITS } from './limits.js';
 import { authorOf, nameOf } from './names.js';
 import { byCode, byName } from './order.js';
-import { placesOf, sameAddress } from './paths.js';
+import { heldWhere, placesByResource, placesOf, rulesFor, workMerged } from './kinds/index.js';
 import { cameFrom, whoseAnswer } from './words.js';
 /** An agent at work, or active without work, was heard from in the last ten minutes; one not heard from for a day has ended. */
 const AT_WORK_MS = 10 * 60_000;
-export const ENDED_MS = 24 * 60 * 60_000;
 /** Newest by `changed`; of two at the same instant, the one whose id sorts first. */
 export const newestFirst = (a, b) => byCode(b.changed, a.changed) || byCode(a.id, b.id);
 /** First by `at`, which is what decides what counts where a limit counts things. */
@@ -18,10 +17,9 @@ const firstFirst = (a, b) => byCode(a.at, b.at) || byCode(a.id, b.id);
 /** The words an edit carries, and nothing else: who wrote a thing, when and how stay the first entry's. */
 function wordsOf(edit) {
     switch (edit.what) {
-        case 'rule': return { body: edit.body };
-        case 'repository': return { name: edit.name, url: edit.url };
-        case 'place': return { name: edit.name, about: edit.about, paths: edit.paths, was: edit.was };
-        case 'resource': return { title: edit.title, url: edit.url };
+        case 'rule': return { body: edit.body, bearsOn: edit.bearsOn };
+        case 'place': return { name: edit.name, about: edit.about, parts: edit.parts, was: edit.was };
+        case 'resource': return { title: edit.title, address: edit.address };
     }
 }
 /** An edit of a rule counts from its writer or the board's owner; of anything else, from any writer. */
@@ -32,7 +30,7 @@ export const mayEdit = (edit, thing, owner) => edit.what === thing.t && (thing.t
  */
 export const ownEdit = (entries, member, of) => entries.filter((entry) => entry.t === 'edit' && entry.of === of && entry.author.member === member).sort(newestFirst)[0];
 /** `removed` counts on a place or a resource from any writer, and on a note from a person on the site. */
-export const mayRemove = (removed, thing) => removed.what === thing.t && (thing.t !== 'note' || removed.author.agent === undefined);
+export const mayRemove = (removed, thing) => removed.what === thing.t && (thing.t !== 'note' || removed.author.agent === undefined) && !(thing.t === 'resource' && thing.kind === 'repository');
 /**
  * A thing with the words of the newest edit of it from someone who may. A member's older edit never
  * counts over their newer, so the newest of all that may count is the one. `edits` are this thing's.
@@ -44,7 +42,8 @@ function edited(thing, edits, owner, members) {
             newest = edit;
     if (newest === undefined)
         return { ...thing, edited: null };
-    // An edit's words replace the first entry's; a word the edit leaves out (a repository's address) is gone.
+    // An edit's words replace the first entry's; a word the edit leaves out is gone: a repository's address,
+    // or what a rule bears on, which is then all the work.
     const by = { ...authorOf(newest, members), at: newest.changed };
     const out = { ...thing, ...wordsOf(newest), edited: by };
     for (const [name, value] of Object.entries(out))
@@ -63,48 +62,72 @@ function answersThatCount(question, answers, lineOf) {
         !(whoseAnswer(answer) === 'agent' && answer.author.agent !== undefined && lineOf(keyOf(answer)) === asker));
 }
 /**
- * The accept that counts on a question, and how many of the question's accepts count for
- * nothing. It counts from any chat of the person whose chat asked (the account is held to the blob's
- * writer when it is read; a person's own chats are no trust boundary, and a chat's line is known only
- * while its `agent` entry is kept, two days), naming an answer that counts on that question (not
- * withdrawn, not the asker's own); of those, the newest. The client lets only the asker's own line
- * write one (`mayAccept`). An accept from another account, or naming an answer that does not count
- * there, counts for nothing; an older one the newest replaces is not counted as left out.
+ * The accepts that count on a question, oldest first, the newest of them, and how many of the question's
+ * accepts count for nothing. One counts from the chat that asked it or one in its line (`lineOf`: every
+ * entry of a chat that carries on from another names its line), of the asker's account, naming an
+ * answer that counts on that question (not withdrawn, not the asking line's own), or naming none: its
+ * asker went on alone, with did. The client lets only the asking line write one (`mayAccept`).
  */
 function choicesOf(question, answers, accepts, lineOf) {
     const named = new Set(answersThatCount(question, answers, lineOf).map(answer => answer.id));
-    const acceptances = accepts.filter(a => a.parent === question.id && named.has(a.answer) && a.author.member === question.author.member)
+    // Only the asking chat, or one that carries on from it, accepts: as the client refuses any other.
+    const asker = lineOf(keyOf(question));
+    const acceptances = accepts.filter(a => a.parent === question.id && (a.answer === undefined || named.has(a.answer)) && a.author.member === question.author.member && lineOf(keyOf(a)) === asker)
         .sort((a, b) => newestFirst(b, a));
     return { acceptances, accepted: acceptances.at(-1) ?? null, leftOut: accepts.length - acceptances.length };
 }
-/** People take precedence. An explicit choice stands until replaced, even as new suggestions come in. */
-export function currentAnswer(question, answers, lineOf, accepted) {
+/**
+ * The replies an asker may make inside one question, saying why an answer does not settle it (the
+ * owner, 2026-12-18: "Build the reply"). A first try, like `WIDENING`: change it after real use. Past
+ * it the asker decides and carries on: it accepts an answer, or goes on with what it said it would.
+ */
+export const REPLIES_MOST = 2;
+/**
+ * The replies that count on a question: from the chat that asked it or one in its line, each naming an
+ * agent's answer that counts there; the first `REPLIES_MOST`, oldest first. A person's answer takes none.
+ */
+function repliesOf(question, answers, replies, lineOf) {
+    const asker = lineOf(keyOf(question));
+    const agents = new Set(answersThatCount(question, answers, lineOf).filter((answer) => whoseAnswer(answer) === 'agent').map((answer) => answer.id));
+    return replies.filter((each) => each.parent === question.id && agents.has(each.answer) && each.author.member === question.author.member && lineOf(keyOf(each)) === asker)
+        .sort(firstFirst).slice(0, REPLIES_MOST);
+}
+/**
+ * People take precedence. An explicit choice stands until replaced, even as new suggestions come in. An
+ * agent's answer its asker replied to does not settle it, so it is not current unless accepted after all.
+ */
+export function currentAnswer(question, answers, lineOf, accepted, replies) {
     const those = answersThatCount(question, answers, lineOf);
-    const newest = (words) => those.filter((answer) => whoseAnswer(answer) === words).sort(newestFirst)[0];
+    const repliedTo = new Set(replies.map((each) => each.answer));
+    const newest = (words) => those.filter((answer) => whoseAnswer(answer) === words && (words === 'person' || !repliedTo.has(answer.id))).sort(newestFirst)[0];
     const person = newest('person');
     if (person !== undefined)
         return person;
-    const agent = newest('agent');
-    if (agent === undefined)
-        return null;
-    const chosen = accepted === null ? undefined : those.find((answer) => answer.id === accepted.answer);
-    return chosen ?? agent;
+    const since = accepted === null ? undefined : replies.find((each) => each.answer === accepted.answer && each.at > accepted.at);
+    const chosen = accepted === null || since !== undefined ? undefined : those.find((answer) => answer.id === accepted.answer);
+    return chosen ?? newest('agent') ?? null;
 }
-function threadState(question, current, choice, people, members) {
+/** `ended`: how and when the asking line went on (the rule above), or null while it has not. */
+function threadState(question, current, choice, people, members, ended) {
     if (question.withdrawn)
         return { status: 'withdrawn', authority: null, attention: null };
-    if (!current)
-        return { status: 'open', authority: null, attention: waitsOn(question.asked, people, members) };
-    const human = whoseAnswer(current) === 'person';
-    const decision = human ? current : question.asked.to !== 'person' && choice?.answer === current.id ? choice : null;
+    // A person's answer settles it; else the asker's accept of an agent's answer, a decision too, as the
+    // agents' agreement, which its asker going later does not undo.
+    const human = current !== null && whoseAnswer(current) === 'person';
+    const decision = current === null ? null : human ? current : choice?.answer === current.id ? choice : null;
     if (decision)
         return {
             status: 'settled', authority: human ? 'human' : 'agent', attention: null,
             decisionId: decision.id, answerId: current.id, settledBy: decision.author, settledAt: decision.at,
         };
+    if (ended !== null)
+        return { status: 'ended', authority: null, attention: null, how: ended.how, interim: ended.interim, endedAt: ended.at };
+    if (!current)
+        return { status: 'open', authority: null, attention: waitsOn(question.asked, people, members, question.audience) };
     return {
         status: 'discussing', authority: null,
-        attention: question.asked.to === 'person' ? waitsOn(question.asked, people, members) : { choose: keyOf(question) },
+        // A decision with an agent's answer still shows to its people, whose word overrules it; the asker may accept it meanwhile.
+        attention: question.needs === 'decision' ? waitsOn(question.asked, people, members, question.audience) : { choose: keyOf(question) },
     };
 }
 export function threadLabel(thread) {
@@ -113,6 +136,44 @@ export function threadLabel(thread) {
         case 'open': return 'Open';
         case 'discussing': return 'Discussing';
         case 'settled': return thread.authority === 'human' ? 'Settled · Human decision' : 'Settled · Agent agreement';
+        case 'ended': return 'Went on';
+    }
+}
+/**
+ * Whether a question is asked of a person, by uid: it is open, it needs a decision, and the person is in
+ * its audience, named, by a role they carry, by the board's routing, or as everyone. A question of fact,
+ * to a person or a role, goes to those people's agents and never waits on the person. The one test, for
+ * every reader: the briefing, the wake and the site (the coordinating session, after the site's review).
+ */
+export function askedOfPerson(thread, uid) {
+    return (thread.status === 'open' || thread.status === 'discussing') && thread.question.needs === 'decision' && needsReply(thread) && waitsFor(thread.attention, uid);
+}
+export function outcomeOf(board, thread) {
+    const { question } = thread;
+    const agreed = (accepted) => {
+        const answer = accepted?.answer === undefined ? undefined : thread.answers.find((each) => each.id === accepted.answer);
+        return accepted === null || answer === undefined || whoseAnswer(answer) !== 'agent' ? null
+            : { is: 'agreed', answer, accepted, agents: [keyOf(answer), keyOf(accepted)] };
+    };
+    switch (thread.status) {
+        case 'withdrawn': return { is: 'withdrawn' };
+        case 'ended': return { is: 'went-on', how: thread.how, interim: thread.interim, at: thread.endedAt };
+        case 'open':
+        case 'discussing': {
+            const line = board.agents.find((each) => each.key === keyOf(question))?.line;
+            const askerAtWork = board.agents.some((each) => each.line === line && (each.state === 'at work' || each.state === 'active'));
+            return { is: 'open', askerAtWork, interim: question.goingWith ?? null };
+        }
+        case 'settled': {
+            const answer = thread.current;
+            if (thread.authority === 'agent')
+                return agreed(thread.accepted);
+            // What the agents had settled before the person's word, by the same rule just before it.
+            const prior = thread.prior?.state;
+            const before = prior === undefined ? null : prior.status === 'ended' ? { is: 'went-on', how: prior.how, interim: prior.interim, at: prior.endedAt }
+                : prior.status === 'settled' && prior.authority === 'agent' ? agreed(thread.prior.accepted) : null;
+            return { is: 'person', answer, by: answer.author.member, before };
+        }
     }
 }
 export function agentState(entry, work, now) {
@@ -129,14 +190,42 @@ export function agentState(entry, work, now) {
 }
 const rolesFromOf = (profile) => profile === undefined ? null : profile.author.agent === undefined ? 'person' : profile.voice ?? 'agent';
 /** The things whose first entry is what they are: its blob is written once, and an edit changes it. */
-const WRITTEN_ONCE = new Set(['rule', 'repository', 'place', 'resource']);
+const WRITTEN_ONCE = new Set(['rule', 'place', 'resource']);
 /**
  * Whether an entry's blob was rewritten where it may not be: a thing, or a note,
- * or an accept, at all; an answer but to withdraw it. An intro, a question, work, a profile and the like are
+ * or an accept or a reply, at all; an answer but to withdraw it. An intro, a question, work, a profile and the like are
  * rewritten by design.
  */
-const rewritten = (entry) => entry.changed !== entry.at && (WRITTEN_ONCE.has(entry.t) || entry.t === 'note' || entry.t === 'notice' || entry.t === 'receipt' || entry.t === 'accept' || (entry.t === 'answer' && entry.withdrawn !== true));
+const rewritten = (entry) => entry.changed !== entry.at && (WRITTEN_ONCE.has(entry.t) || entry.t === 'note' || entry.t === 'notice' || entry.t === 'receipt' || entry.t === 'accept' || entry.t === 'reply' || (entry.t === 'answer' && entry.withdrawn !== true));
 const firstOf = (things, most) => [...things].sort(firstFirst).slice(0, most);
+// Other writers' references cannot be rewritten by a handoff. Follow only complete,
+// same-member chains. A missing target or a cycle never redirects a reference.
+function workRedirects(work) {
+    const byId = new Map(work.map(w => [w.id, w]));
+    const redirects = new Map();
+    const invalid = new Set();
+    for (const source of work) {
+        const seen = new Set();
+        let target = source;
+        while (target?.state === 'finished' && target.joinedInto !== undefined && !redirects.has(target.id)) {
+            if (seen.has(target.id) || invalid.has(target.id)) {
+                target = undefined;
+                break;
+            }
+            seen.add(target.id);
+            target = byId.get(target.joinedInto);
+            if (target?.author.member !== source.author.member)
+                target = undefined;
+        }
+        for (const id of seen) {
+            if (target)
+                redirects.set(id, redirects.get(target.id) ?? target.id);
+            else
+                invalid.add(id);
+        }
+    }
+    return redirects;
+}
 /** Each item under its key, in the order given. */
 function grouped(items, key) {
     const out = new Map();
@@ -209,41 +298,71 @@ export function boardOf(entries, members, now) {
         roles: profiles.get(member.uid)?.roles ?? [],
         rolesFrom: rolesFromOf(profiles.get(member.uid)),
     })).sort((a, b) => byName(a.name, b.name) || byCode(a.uid, b.uid));
-    // Repositories: of two with the same address as first written, the earlier counts. An edit changes
-    // a label and never makes another repository leave the board.
+    // Resources, every kind: of two of one kind with the same address as first written, the earlier counts.
+    // An edit changes a label and never makes another resource leave the board. A repository's id is
+    // committed in its files, so it is never the one left out: of two resources with one address the
+    // repository counts, and the first `LIMITS.resources` are counted after every repository.
+    const everyResource = firstOf(present(of('resource')), Number.POSITIVE_INFINITY);
     const kept = [];
-    for (const repository of firstOf(of('repository'), Number.POSITIVE_INFINITY)) {
-        const url = repository.url;
-        if (url !== undefined && kept.some((each) => each.url !== undefined && sameAddress(each.url, url)))
+    for (const resource of [...everyResource.filter((each) => each.kind === 'repository'), ...everyResource.filter((each) => each.kind !== 'repository')]) {
+        const address = resource.address;
+        if (address !== undefined && kept.some((each) => each.address !== undefined && rulesFor(each.kind).sameAddress(each.address, address)))
             continue;
-        kept.push(repository);
+        kept.push(resource);
     }
-    const repositories = kept.map(withEdits);
-    const placesByRepo = grouped(present(of('place')), (place) => place.repo);
+    const repositories = kept.filter((each) => each.kind === 'repository');
+    const counted = new Set([...repositories, ...kept.filter((each) => each.kind !== 'repository').slice(0, Math.max(0, LIMITS.resources - repositories.length))].map((each) => each.id));
+    const resources = everyResource.filter((each) => counted.has(each.id)).map(withEdits);
+    const placesByResourceId = grouped(present(of('place')), (place) => place.resource);
     const places = [];
-    // One order of places everywhere: by repository, then name, then id, as Places draws them.
-    for (const repository of repositories) {
+    // One order of places everywhere: by resource, then name, then id, as Places draws them. A repository's
+    // place holds folders, and one whose folder the kind refuses is left out; every other kind's place is
+    // its name, which is its one part.
+    for (const resource of resources) {
         const here = [];
-        for (const place of firstOf(placesByRepo.get(repository.id) ?? [], LIMITS.placesInRepository)) {
+        const rules = rulesFor(resource.kind);
+        const repository = resource.kind === 'repository';
+        for (const place of firstOf(placesByResourceId.get(resource.id) ?? [], LIMITS.placesInResource)) {
             const now = withEdits(place);
-            here.push({ ...now, was: now.was ?? [] });
+            const parts = repository ? now.parts : [now.name];
+            if (parts === undefined || parts.some((part) => rules.partProblem(part, true) !== null)) {
+                leftOut += 1;
+                continue;
+            }
+            here.push({ ...now, parts, was: now.was ?? [] });
         }
         places.push(...here.sort((a, b) => byName(a.name, b.name) || byCode(a.id, b.id)));
     }
-    const resources = firstOf(present(of('resource')), LIMITS.resources).map(withEdits);
+    const map = { resources, places };
+    /** An entry's `where` held to the kinds of its resources; a touch that does not hold is left out. */
+    const held = (entry) => {
+        if (entry.where === undefined)
+            return entry;
+        const { where, leftOut: out } = heldWhere(entry.where, map);
+        leftOut += out;
+        if (where === null) {
+            const { where: _gone, ...rest } = entry;
+            return rest;
+        }
+        return out === 0 ? entry : { ...entry, where };
+    };
     // Questions and what hangs on them. A child whose parent is not held is left out.
     const questionsById = new Map(of('question').map((question) => [question.id, question]));
     const answers = of('answer').filter((answer) => questionsById.has(answer.parent));
     const wants = of('want').filter((want) => questionsById.has(want.parent));
     const accepts = of('accept').filter((accept) => questionsById.has(accept.parent));
-    leftOut += of('answer').length - answers.length + of('want').length - wants.length + of('accept').length - accepts.length;
+    const replies = of('reply').filter((reply) => questionsById.has(reply.parent));
+    leftOut += of('answer').length - answers.length + of('want').length - wants.length + of('accept').length - accepts.length + of('reply').length - replies.length;
     const answersOf = grouped(answers, (answer) => answer.parent);
     const wantsOf = grouped(wants, (want) => want.parent);
     const acceptsOf = grouped(accepts, (accept) => accept.parent);
-    const notes = [...present(of('note'))].sort(firstFirst);
+    const repliesTo = grouped(replies, (reply) => reply.parent);
+    const notes = [...present(of('note'))].map((note) => held(note)).sort(firstFirst);
     const notesIn = new Map();
     for (const note of notes) {
-        for (const place of placesOf(note.where, places)) {
+        if (note.where === undefined)
+            continue;
+        for (const place of placesOf(note.where, map)) {
             if (place === null)
                 continue;
             const list = notesIn.get(place);
@@ -284,10 +403,23 @@ export function boardOf(entries, members, now) {
                 found = each;
         return found;
     };
-    const work = of('work');
-    const folders = places;
+    // A piece of work whose every touch fails its kind is no work the board can place: left out, once.
+    const work = of('work').flatMap((each) => {
+        const { where, leftOut: out } = heldWhere(each.where, map);
+        if (where === null) {
+            leftOut += 1;
+            return [];
+        }
+        leftOut += out;
+        return [out === 0 ? each : { ...each, where }];
+    });
     const chats = new Map();
-    for (const entry of [...of('agent'), ...of('notice'), ...of('question'), ...of('answer'), ...wants, ...accepts, ...work]) {
+    // A chat's line, from what it wrote: an `agent` entry's `after`, or the `line` any of its entries names.
+    const before = new Map();
+    for (const entry of [...of('agent'), ...of('notice'), ...of('question'), ...of('answer'), ...wants, ...accepts, ...replies, ...work]) {
+        // Work carried on in another of its chat's (`joinedInto`) is that work's: no work of its own anywhere.
+        if (entry.t === 'work' && 'joinedInto' in entry && entry.joinedInto !== undefined)
+            continue;
         const agent = entry.author.agent;
         if (agent === undefined)
             continue;
@@ -297,6 +429,9 @@ export function boardOf(entries, members, now) {
             chat = { member: entry.author.member, session: agent.session, entry: null, newest: null, work: [], began: entry.at, last: entry.changed };
             chats.set(key, chat);
         }
+        const line = agent.line !== undefined && agent.line !== agent.session ? agent.line : undefined;
+        if (line !== undefined)
+            before.set(key, agentKey(entry.author.member, line));
         if (entry.t === 'agent') {
             if (chat.entry === null || newestFirst(entry, chat.entry) < 0)
                 chat.entry = entry;
@@ -311,9 +446,8 @@ export function boardOf(entries, members, now) {
             chat.last = entry.changed;
     }
     // A chat that carries on from another (`after`, the same person's) is in its line: one asker.
-    const before = new Map();
     for (const [key, chat] of chats)
-        if (chat.entry?.after !== undefined)
+        if (!before.has(key) && chat.entry?.after !== undefined)
             before.set(key, agentKey(chat.member, chat.entry.after));
     const lineOf = (key) => {
         const seen = new Set([key]);
@@ -328,13 +462,19 @@ export function boardOf(entries, members, now) {
         const mine = chat.work.sort(newestFirst);
         const state = agentState(chat.entry, mine, now);
         const open = state === 'ended' ? [] : mine.filter((each) => each.state === 'working' || each.state === 'ready');
+        const newest = mine[0];
+        // Only work that changed paths in a repository: a task that read, or was on a tracker alone, overlaps nothing.
+        const changedFiles = newest?.where.some((touch) => touch.parts.length > 0 && map.resources.some((each) => each.id === touch.resource && each.kind === 'repository')) === true;
+        const held = state !== 'ended' && open.length === 0 && newest?.state === 'finished' && newest.checkedOut === true && newest.movedOn !== true && changedFiles && !workMerged(newest) ? newest : null;
         const shown = open.length > 0 ? open : mine.slice(0, 1);
         const where = new Map();
         for (const each of shown) {
-            const here = where.get(each.repo) ?? new Set();
-            for (const place of placesOf(each, folders))
-                here.add(place);
-            where.set(each.repo, here);
+            for (const { resource, places: touched } of placesByResource(each.where, map)) {
+                const here = where.get(resource) ?? new Set();
+                for (const place of touched)
+                    here.add(place);
+                where.set(resource, here);
+            }
         }
         return {
             key,
@@ -346,15 +486,16 @@ export function boardOf(entries, members, now) {
             state,
             work: mine,
             open,
-            where: [...where].map(([repo, here]) => ({ repo, places: [...folders.map((place) => place.id).filter((id) => here.has(id)), ...(here.has(null) ? [null] : [])] })),
+            held,
+            where: [...where].map(([resource, here]) => ({ resource, places: [...places.map((place) => place.id).filter((id) => here.has(id)), ...(here.has(null) ? [null] : [])] })),
             began: chat.began,
             last: chat.last,
         };
     });
-    // "Used by": for each answer, the agents whose finished or merged work used it.
+    // "Used by": for each answer, the agents whose finished work used it.
     const usedBy = new Map();
     for (const each of work) {
-        if ((each.state !== 'finished' && each.state !== 'merged') || each.used === undefined)
+        if (each.state !== 'finished' || each.used === undefined)
             continue;
         for (const id of each.used) {
             const users = usedBy.get(id) ?? new Set();
@@ -362,16 +503,41 @@ export function boardOf(entries, members, now) {
             usedBy.set(id, users);
         }
     }
-    const questions = [...of('question')].sort(newestFirst).map((question) => {
+    const questions = [...of('question')].map((question) => held(question)).sort(newestFirst).map((question) => {
         const every = answersOf.get(question.id) ?? [];
-        // A reply and an edit can cross in flight. Only responses to this wording
-        // can settle it. Older writers predate revision tracking.
-        const mine = every.filter(answer => !answer.withdrawn &&
-            (answer.revision === undefined || answer.revision === question.changed)).sort(newestFirst);
-        const { accepted, acceptances, leftOut: notCounted } = choicesOf(question, mine, acceptsOf.get(question.id) ?? [], lineOf);
-        leftOut += notCounted;
-        const current = currentAnswer(question, mine, lineOf, accepted);
+        // A reply and an edit can cross in flight: only answers to this wording can settle it.
+        const mine = every.filter((answer) => !answer.withdrawn && answer.revision === question.changed).sort(newestFirst);
         const asker = lineOf(keyOf(question));
+        const ofLine = (entry) => entry.author.member === question.author.member && lineOf(keyOf(entry)) === asker;
+        const stillAsking = (wantsOf.get(question.id) ?? []).filter(ofLine);
+        // The thread as it stood at a time, by its entries up to it: what it is now, and what it was just before a person's answer.
+        const standing = (until) => {
+            const upTo = (list) => (until === null ? list : list.filter((each) => each.changed < until));
+            const answers = until === null ? mine : upTo(mine).filter((answer) => whoseAnswer(answer) !== 'person');
+            const choices = choicesOf(question, answers, upTo(acceptsOf.get(question.id) ?? []), lineOf);
+            const replied = repliesOf(question, answers, upTo(repliesTo.get(question.id) ?? []), lineOf);
+            const current = currentAnswer(question, answers, lineOf, choices.accepted, replied);
+            const at = until ?? now;
+            // The asking line's acts on it, and the last of them.
+            // The question counts at its last rewording, or where that came after, its first writing.
+            const asked = { changed: until === null || question.changed < until ? question.changed : question.at, author: question.author };
+            const acts = [asked, ...upTo((repliesTo.get(question.id) ?? []).filter(ofLine)), ...choices.acceptances, ...upTo(stillAsking)];
+            const last = acts.reduce((newest, each) => (each.changed > newest.changed ? each : newest));
+            const choice = choices.accepted;
+            const quietAt = new Date(Date.parse(last.changed) + ENDED_MS).toISOString();
+            const lastChat = agents.find((each) => each.key === keyOf(last));
+            const carriedOn = [...before.values()].includes(keyOf(last));
+            const said = lastChat?.entry?.ended === true && lastChat.entry.changed >= last.changed && lastChat.entry.changed <= at && !carriedOn ? lastChat.entry.changed : null;
+            const ended = choice !== null && choice.answer === undefined && choice === last ? { how: 'went-on', at: choice.at, interim: choice.did ?? null }
+                : said !== null ? { how: 'chat-ended', at: said, interim: question.goingWith ?? null }
+                    : quietAt <= at ? { how: 'quiet', at: quietAt, interim: question.goingWith ?? null }
+                        : null;
+            return { ...choices, replied, current, state: threadState(question, current, choice, people, members, ended) };
+        };
+        const { accepted, acceptances, leftOut: notCounted, replied, current, state } = standing(null);
+        leftOut += notCounted;
+        const personAt = state.status === 'settled' && state.authority === 'human' ? current.at : null;
+        const prior = personAt === null ? null : (({ state, accepted }) => ({ state, accepted }))(standing(personAt));
         // Agents that want it too: one a line, the asker's own line left out; each named by its earliest key.
         const wanting = new Map();
         for (const want of wantsOf.get(question.id) ?? []) {
@@ -387,21 +553,25 @@ export function boardOf(entries, members, now) {
         return {
             question,
             answers: mine,
-            ...threadState(question, current, accepted, people, members),
+            ...state,
             acceptances,
+            replies: replied,
             usage: new Map(mine.map(answer => [answer.id, [...(usedBy.get(answer.id) ?? [])].sort(byCode)])),
             current,
             accepted,
+            prior,
             joins: [...wanting.values()].sort(firstFirst),
             wants: [...wanting.values()].map(keyOf).sort(byCode),
             usedBy: current === null ? [] : [...(usedBy.get(current.id) ?? [])].sort(byCode),
-            places: placesOf(question.where, folders),
-            repo: question.where?.repo ?? null,
+            places: placesOf(question.where, map),
+            resources: (question.where ?? []).map((each) => each.resource),
             edited: !question.withdrawn && first !== null && question.changed > first,
         };
     });
-    const notices = [...of('notice')].sort(newestFirst);
-    const deliveries = deliveryIndex({ questions, notices, agents, people }, of('receipt'));
+    const notices = [...of('notice')].map((notice) => held(notice)).sort(newestFirst);
+    const receipts = of('receipt');
+    const receiptsKept = receiptsFrom(receipts);
+    const deliveries = deliveryIndex({ questions, notices, agents, people, resources, places, receiptsFrom: receiptsKept }, receipts);
     // Keep explicit requests on each recipient's briefing until that agent answers.
     // Only the asker choosing a response or a human decision settles the thread.
     for (const thread of questions) {
@@ -412,7 +582,9 @@ export function boardOf(entries, members, now) {
             thread.attention = { on: [...new Set(pending.map(r => r.member))], why: null };
     }
     return {
+        workRedirects: workRedirects(work),
         deliveries,
+        receiptsFrom: receiptsKept,
         now,
         owner,
         name: newest('board-name')?.text ?? null,
@@ -420,9 +592,8 @@ export function boardOf(entries, members, now) {
         avatars: newest('board-avatars')?.style ?? 'robots',
         colour: newest('board-colour')?.colour ?? DEFAULT_BOARD_COLOUR,
         people,
-        repositories,
-        places,
         resources,
+        places,
         rules,
         rulesBeyond,
         notices,

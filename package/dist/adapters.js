@@ -60,12 +60,13 @@ export function described(config, product, part, change) {
     const said = part === 'tools' && (change.done === 'added' || change.done === 'replaced') ? productNamed(product).toolsAllowed(count, all) : null;
     const allowed = said === null ? '' : ` ${said}${boards}`;
     const note = change.reason ? ` ${change.reason[0].toUpperCase()}${change.reason.slice(1)}.` : '';
+    const removed = part === 'tools' && productNamed(product).toolsRemoved;
     const also = change.also ? ` ${change.also.replaceAll(`${dirname(config.home)}${sep}`, `~${sep}`)}` : '';
     switch (change.done) {
         case 'added':
         case 'replaced': return `on, in every folder, from the next session.${changed}${note}${allowed}${also}${trust}`;
         case 'already': return `already on${change.reason ? `: ${change.reason}` : ''}.${also}${trust}`;
-        case 'removed': return product === 'codex' && part === 'tools' ? `off. Took out Align's block, and gave the file back as it was.${changed}${also}` : `off. Removed Align's entries, and nothing else.${changed}`;
+        case 'removed': return removed ? `off. ${removed}${changed}${also}` : `off. Removed Align's entries, and nothing else.${changed}`;
         case 'absent': return `was not on. Nothing was changed.${also}`;
         case 'refused': return `not changed: ${change.reason}.${manual}`;
         case 'partly': return `partly changed: ${change.reason}.${changed}${manual}`;

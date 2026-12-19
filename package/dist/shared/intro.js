@@ -57,18 +57,18 @@ export function introductionOf(board, agent) {
     // The newest `places` step of each repository.
     const placesBy = new Map();
     for (const each of mine)
-        if (each.step === 'places' && !placesBy.has(each.repo))
-            placesBy.set(each.repo, each);
+        if (each.step === 'places' && !placesBy.has(each.resource))
+            placesBy.set(each.resource, each);
     const done = [...placesBy.values()].filter((each) => !('unknown' in each && each.unknown === true));
     const placesStep = done[0] ?? placesBy.values().next().value;
-    const order = (id) => { const at = board.repositories.findIndex((each) => each.id === id); return at === -1 ? Number.MAX_SAFE_INTEGER : at; };
-    const repos = done.map((each) => (each.step === 'places' ? each.repo : '')).sort((a, b) => order(a) - order(b));
+    const order = (id) => { const at = board.resources.findIndex((each) => each.id === id); return at === -1 ? Number.MAX_SAFE_INTEGER : at; };
+    const repos = done.map((each) => (each.step === 'places' ? each.resource : '')).sort((a, b) => order(a) - order(b));
     const stepOf = (key) => (key === 'places' ? placesStep
         : INTRO_STEPS.includes(key) ? mine.find((each) => each.step === key)
             : mine.find((each) => each.step === 'answer' && each.ask === key));
     const person = board.people.find((each) => each.uid === agent.member);
     const who = person === undefined ? forms.person.unknown : callName(person.name);
-    const named = repos.flatMap((id) => board.repositories.filter((each) => each.id === id).map((each) => oneLine(each.name)));
+    const named = repos.flatMap((id) => board.resources.filter((each) => each.id === id).map((each) => oneLine(each.title)));
     const repoWords = named.length === 0 ? forms.repo.unknown : named.length === 1 ? forms.repo.one.replaceAll('{name}', named[0]) : forms.repo.many.replaceAll('{names}', listed(named));
     /** What fills a blank once its step is said: words it carries, or what the board shows. */
     const filled = (key, text) => {
@@ -78,7 +78,7 @@ export function introductionOf(board, agent) {
             case 'roles':
                 return person === undefined || person.roles.length === 0 ? forms.roles.none : listed(person.roles.map(oneLine));
             case 'places':
-                return formOf(forms.places, board.places.filter((each) => repos.includes(each.repo)).length).replaceAll('{repo}', repoWords);
+                return formOf(forms.places, board.places.filter((each) => repos.includes(each.resource)).length).replaceAll('{repo}', repoWords);
             case 'rules':
                 return formOf(forms.rules, board.rules.length);
             default: // agent, now, and a plain question's answer: the words it carries

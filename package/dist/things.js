@@ -1,5 +1,5 @@
 // Changing and removing things:
-// what `rule`, `resource` and `map` share. A thing's first entry is never rewritten, by anyone, its
+// what `rule` and `map` share. A thing's first entry is never rewritten, by anyone, its
 // writer included: a change is an `edit`, which carries only the words that can change, and a member
 // has one edit of a thing at most and rewrites it. So a thing is its own blob and at most one more a
 // member, however often it is changed. Removing is the deleting of its blob by its writer; anyone

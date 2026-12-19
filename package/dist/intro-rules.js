@@ -32,7 +32,7 @@ export async function importRules(here, chat, board, raw) {
         if (!file || typeof item.text !== 'string')
             return 'Each rule needs an instruction file name and the exact instruction text.';
         if (!sources.has(file)) {
-            const source = git(here.at.root, 'show', 'HEAD:' + file) ?? '';
+            const source = here.at === null ? '' : git(here.at.root, 'show', 'HEAD:' + file) ?? '';
             sources.set(file, new Set(source.split(/\r?\n/).flatMap(instructions)));
         }
         const text = item.text.trim();

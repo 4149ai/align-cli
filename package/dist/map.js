@@ -1,24 +1,32 @@
-// map: "What the board is."
-// With nothing, it reads the map back: the board's name and about line, and each repository with its
-// places, each with its id. Given any of name, about, places or remove, it checks all of it first, and
-// a problem anywhere saves nothing. Then it writes one change at a time (the board's name and about
-// line, places, then what is removed), and stops at the first the relay does not take: the reply says
-// what was saved and what was not, and the same call again finishes it, since what is saved already is
-// matched (a place by its name) and not written twice. Then it replies with the map as every reader
-// now reads it.
+// map: "What the board is." Its name and about line, its resources of every kind (repositories,
+// trackers, documents, design files, sites), and the places in each. With nothing, it reads the map
+// back, each thing with its id. Given anything to write, it checks all of it first, and a problem
+// anywhere saves nothing. Then it writes one change at a time (the board's name and about line,
+// resources, places, then what is removed), and stops at the first the relay does not take: the reply
+// says what was saved and what was not, and the same call again finishes it, since what is saved
+// already is matched (a resource by its address, a place by its name) and not written twice.
 //
-// A place is matched by id, else by its name in the repository; a place not given is left alone, and
-// nothing is removed but what `remove` names. A change is an edit (things.ts), so a place is its own
-// blob and at most one more a member, however often it changes. Given new folders, a place keeps those
-// it leaves as folders it used to have (`was`), so earlier work there still reads in it.
+// A resource other than a repository is a title, a kind and an https address, which Align never opens;
+// its kind is read from the address where the client knows it. A repository is put on the board by
+// setup, from its clone. A place is a named part of one resource: in a repository, its folders; in any
+// other kind, the place's name is its part, so "Roadmap > Billing" lands in the place called Billing.
+// A place is changed only by its id: given without one it is added, and a name its resource holds already
+// is refused, with that place and how to change it. A thing not given is left alone, and nothing is
+// removed but what `remove` names. Every listing and reply says who set each thing and when, and a
+// reply that changes or removes a teammate's says whose it was; any member may. A change is an edit (things.ts), so a thing is its own
+// blob and at most one more a member, however often it changes. Given new folders, or a new name
+// elsewhere, a place keeps what it leaves as what it used to have (`was`), so earlier work there still
+// reads in it.
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { LIMITS, isBoardName, newId, oneLine, quoted, some } from './shared/index.js';
+import { LIMITS, RESOURCE_KINDS, isBoardName, isId, named, newId, oneLine, providerOf, quoted, rulesFor, some, withoutSecrets } from './shared/index.js';
 import { failed, isReply, openCall, readBoard, readGiven, withNews } from './call.js';
-import { repositoryOf } from './check-in.js';
+import { repositoryOf, rootOf } from './check-in.js';
 import { authorFor } from './on-board.js';
 import { PATH_LEFT_OUT, sortPaths, sortPathsIn } from './paths.js';
 import { Refused, Unreachable, WontSend } from './relay.js';
+import { adapterFor } from './resources/index.js';
+import { letsIn, resourceAt } from './resources/addresses.js';
 import { boardAfter, editOf, noChanges, removeThing, sameWords, unreached } from './things.js';
 import { put, withWritten } from './write.js';
 import { toolNamed } from './tool-table.js';
@@ -29,21 +37,54 @@ const NOT_SAVED = 'NOT SAVED';
 const key = (name) => name.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
 const unique = (list) => [...new Set(list)];
 const PATTERN = /[*?]/;
-// ---- Reading the map back
-/** The map, as every reader reads it now. */
+/** Why an address cannot be kept, or null: https only, and never a user name or a token in it. */
+export function addressProblem(url) {
+    let parsed;
+    try {
+        parsed = new URL(url);
+    }
+    catch {
+        return `${quoted(url)} is not a web address. Give the whole address, starting https://.`;
+    }
+    if (parsed.protocol !== 'https:')
+        return `${quoted(url)} is not an https address. Only https addresses are kept.`;
+    const shape = letsIn(parsed);
+    if (shape !== null)
+        return `That address is ${shape}, which lets someone in or acts for someone, and is never kept on the board. Give the address of the thing itself.`;
+    try {
+        decodeURIComponent(parsed.pathname);
+    }
+    catch {
+        return `${quoted(url)} cannot be read: it has a % that is not followed by two hex digits. Give the address as the browser shows it.`;
+    }
+    return null;
+}
+/** A resource's kind as its address says it, where the client knows the host; else other. */
+export const kindOfAddress = (address) => resourceAt(address)?.kind ?? { linear: 'tracker', figma: 'design', github: 'other', web: 'other' }[providerOf(address)];
+/** Who set a thing and when, and who changed it last: every listing and reply names them. */
+export function setBy(thing, board) {
+    const who = (member, name, agent) => `${board.people.find((each) => each.uid === member)?.name ?? name}${agent ? "'s agent" : ''}`;
+    const set = `set by ${who(thing.author.member, thing.author.name, thing.author.agent !== undefined)} on ${thing.at.slice(0, 10)}`;
+    const { edited } = thing;
+    return edited === null ? set : `${set}, changed by ${who(edited.member, edited.name, edited.agent !== undefined)} on ${edited.at.slice(0, 10)}`;
+}
+/** Whose a thing was, said where an agent changes a teammate's: null where it is the changer's own. */
+const whoseItWas = (thing, board, member) => thing.author.member === member && (thing.edited === null || thing.edited.member === member) ? '' : ` It was ${setBy(thing, board)}.`;
+/** The map, as every reader reads it now: each resource, by kind, with its places. */
 export function mapSaid(board) {
     const lines = ['THE MAP', `Board: ${board.name === null ? 'no name yet' : quoted(board.name)}. ${board.about === null ? 'No line yet on what it is for.' : board.about}`];
-    if (board.repositories.length === 0)
-        lines.push('No repository is on the board yet.');
-    for (const repository of board.repositories) {
-        lines.push('', `REPOSITORY ${quoted(repository.name)}${repository.url === undefined ? '' : `, ${repository.url}`}. id ${repository.id}`);
-        const places = board.places.filter((each) => each.repo === repository.id);
+    if (board.resources.length === 0)
+        lines.push('Nothing is on the board yet.');
+    for (const resource of board.resources) {
+        const repository = resource.kind === 'repository';
+        lines.push('', `${oneLine(resource.kind).toUpperCase()} ${quoted(resource.title)}${resource.address === undefined ? '' : `, ${resource.address}`}. ${setBy(resource, board)}. id ${resource.id}`);
+        const places = board.places.filter((each) => each.resource === resource.id);
         if (places.length === 0)
-            lines.push('  No places yet. Break it into places with map, places.');
+            lines.push(`  No places yet.${repository ? ' Break it into places with map, places.' : ''}`);
         for (const place of places) {
-            lines.push(`  ${quoted(place.name)}: ${place.about} id ${place.id}`, `    folders: ${place.paths.join(', ')}`);
+            lines.push(`  ${quoted(place.name)}: ${place.about} ${setBy(place, board)}. id ${place.id}`, ...(repository ? [`    folders: ${place.parts.join(', ')}`] : []));
             if (place.was.length > 0)
-                lines.push(`    folders it used to have, whose earlier work still reads here: ${place.was.join(', ')}`);
+                lines.push(`    ${repository ? 'folders' : 'names'} it used to have, whose earlier work still reads here: ${place.was.join(', ')}`);
         }
     }
     return lines.join('\n');
@@ -59,15 +100,20 @@ function whyNotSent(error) {
 }
 /** What a reply echoes of a value given, cut short. */
 const cut = (text, most = 60) => (text.length > most ? `${text.slice(0, most)}…` : text);
-/** The folders given for a place, as they are stored; problems and warnings into the plan. */
-function foldersOf(given, call, cwd, from, repo, named, plan, label) {
+/** A repository's folders given for a place, as they are stored; problems and warnings into the plan. */
+function foldersOf(given, call, cwd, from, repo, plan, label) {
     const { here } = call;
-    const sorted = named || here.repo !== repo.id
-        ? sortPathsIn(given, { repo: repo.id, root: repo.root })
-        : sortPaths(given, { cwd, here: here.at, repo: repo.id, board: here.conn.boardId, from });
+    const sorted = here.repo !== repo.id || here.at === null
+        ? sortPathsIn(given, { repo: repo.id, root: repo.root, kinds: false })
+        : sortPaths(given, { cwd, here: here.at, repo: repo.id, board: here.conn.boardId, from, kinds: false, home: here.home });
     let ok = true;
     for (const { path, why } of sorted.leftOut) {
         plan.problems.push(`${label}: the folder ${quoted(cut(path))} ${PATH_LEFT_OUT[why]}.`);
+        ok = false;
+    }
+    // The one rule every reader holds a place's folder to: a folder it refuses would be saved and never shown.
+    for (const { path, problem } of sorted.refused) {
+        plan.problems.push(`${label}: the folder ${quoted(cut(path))} ${problem}.`);
         ok = false;
     }
     for (const [other, paths] of sorted.byRepo) {
@@ -98,12 +144,103 @@ function foldersOf(given, call, cwd, from, repo, named, plan, label) {
     }
     return ok ? paths : null;
 }
+/** A place's name as the part it is, in a resource that is not a repository; problems into the plan. */
+function nameAsPart(name, plan, label) {
+    const read = adapterFor('plain').partOf(name);
+    if (!('problem' in read))
+        return read.part;
+    plan.problems.push(`${label}: its name ${read.problem}.`);
+    return null;
+}
+/** Which resource a place is in: `in`, by title or id, a resource added in the same call among them; else the repository here. */
+function resourceIn(call, board, given, adding, plan, label) {
+    // A place given with no in, in a call that adds or changes a resource other than a repository, is that
+    // resource's: its names are its own, and one it does not hold yet is free there.
+    if (given === undefined && adding !== null && adding.kind !== 'repository')
+        return { id: adding.id, kind: adding.kind, root: null };
+    if (given === undefined) {
+        const found = repositoryOf(call, board);
+        if (typeof found === 'string') {
+            plan.problems.push(`${label}: give in, the resource it is in. ${found}`);
+            return null;
+        }
+        return { id: found.id, kind: 'repository', root: found.root };
+    }
+    if (adding !== null && (key(given) === key(adding.title) || given === adding.id || (adding.address !== undefined && rulesFor(adding.kind).sameAddress(adding.address, given))))
+        return { id: adding.id, kind: adding.kind, root: null };
+    const found = named(board, given);
+    if (found === null || 'unclear' in found || found.place !== undefined) {
+        plan.problems.push(`${label}: in names ${found === null ? 'no resource of the board' : 'unclear' in found ? 'several things on the board' : 'a place, not a resource'}: ${quoted(cut(given))}. Give a resource's title or id, as map with nothing lists them.`);
+        return null;
+    }
+    const kind = board.resources.find((each) => each.id === found.resource).kind;
+    return { id: found.resource, kind, root: kind === 'repository' ? rootOf(call, found.resource) : null };
+}
+const KINDS_ADDED = RESOURCE_KINDS.filter((kind) => kind !== 'repository');
+/** The resource to add or change, into the plan; the one added, for places given in the same call. */
+function planResource(board, entries, input, author, plan) {
+    if (input.title === undefined && input.kind === undefined && input.address === undefined && input.change === undefined)
+        return null;
+    const problem = input.address === undefined ? null : addressProblem(input.address);
+    if (problem !== null) {
+        plan.problems.push(problem);
+        return null;
+    }
+    // Kept without its fragment and any query key that carries a secret, and the reply says so.
+    if (input.address !== undefined) {
+        const kept = withoutSecrets(input.address);
+        if (kept.removed.length > 0) {
+            const what = kept.removed.map((each) => (each === '#' ? 'the part after #' : each));
+            plan.said.push(`The address is kept without ${some(what, 6)}, which can let someone in: ${kept.address}`);
+        }
+        input = { ...input, address: kept.address };
+    }
+    const said = (each) => `${quoted(each.title)}${each.address === undefined ? '' : `, ${oneLine(each.address)}`}, id ${each.id}`;
+    if (input.change !== undefined) {
+        const thing = isId(input.change) ? board.resources.find((each) => each.id === input.change) : undefined;
+        if (thing === undefined)
+            plan.problems.push(`change: no resource with id ${cut(input.change)} is on the board. map with nothing lists them.`);
+        else if (input.kind !== undefined)
+            plan.problems.push('change takes title and address: a resource keeps its kind.');
+        else if (input.title === undefined && input.address === undefined)
+            plan.problems.push('change needs title or address: what to change it to.');
+        else {
+            const title = input.title ?? thing.title;
+            const address = input.address ?? thing.address;
+            if (title === thing.title && address === thing.address)
+                plan.said.push(`That resource says that already: ${said(thing)}.`);
+            else {
+                plan.write.push(editOf(entries, author, thing.id, { what: 'resource', title, ...(address === undefined ? {} : { address }) }));
+                plan.done.push(`Changed the resource ${said(thing)}: now ${quoted(title)}${address === undefined ? '' : `, ${oneLine(address)}`}.${whoseItWas(thing, board, author.member)}`);
+            }
+        }
+        return null;
+    }
+    if (input.title === undefined || input.address === undefined) {
+        plan.problems.push(`To add a resource, give title and address together, and kind (${KINDS_ADDED.join(', ')}) where its address does not say. A repository is put on the board from its clone, by setup.`);
+        return null;
+    }
+    const kind = input.kind ?? kindOfAddress(input.address);
+    const same = board.resources.find((each) => each.address !== undefined && rulesFor(each.kind).sameAddress(each.address, input.address));
+    if (same !== undefined) {
+        plan.said.push(`That address is on the board already: ${said(same)}, ${setBy(same, board)}. To change its title, call map with change ${same.id} and title.`);
+        return { id: same.id, title: same.title, kind: same.kind, ...(same.address === undefined ? {} : { address: same.address }) };
+    }
+    if (board.resources.length >= LIMITS.resources) {
+        plan.problems.push(`The board holds ${LIMITS.resources} resources, the most that count. Ask your person which to remove (map, remove its id).`);
+        return null;
+    }
+    const id = newId();
+    plan.write.push({ t: 'resource', id, author, kind, title: input.title, address: input.address });
+    plan.done.push(`Added the ${kind} ${said({ title: input.title, address: input.address, id })}. Your teammates see it on the board, with who added it.`);
+    return { id, title: input.title, kind, address: input.address };
+}
 function planOf(call, got, input, author, { cwd, from }) {
     const { board, entries } = got;
     const { here } = call;
-    const plan = { write: [], done: [], remove: [], said: [], warnings: [], problems: [] };
+    const plan = { write: [], done: [], remove: [], said: [], warnings: [], problems: [], into: new Set() };
     // The board's name and about line: this member's own entry rewritten, as the newest of all counts.
-    for (const [t, given, now, what] of [['board-name', input.name, board.name, 'name'], ['board-about', input.about, board.about, 'about line']]) {
+    for (const [t, given, now, what] of [['board-name', input.board_name, board.name, 'name'], ['board-about', input.board_about, board.about, 'about line']]) {
         if (given === undefined)
             continue;
         if (t === 'board-name' && !isBoardName(given)) {
@@ -118,106 +255,137 @@ function planOf(call, got, input, author, { cwd, from }) {
         plan.write.push({ t, id: own?.id ?? newId(), author, text: given });
         plan.done.push(`The board's ${what} is now ${quoted(given)}${now === null ? '' : `; it was ${quoted(now)}`}.`);
     }
-    // What is removed, by id: places that count now.
+    const adding = planResource(board, entries, input, author, plan);
+    // What is removed, by id: places, and resources other than a repository, whose id is in its files.
     const removing = new Set();
     for (const id of unique(input.remove ?? [])) {
-        const thing = board.places.find((each) => each.id === id);
+        const place = board.places.find((each) => each.id === id);
+        const resource = board.resources.find((each) => each.id === id);
         const entry = entries.find((each) => each.id === id);
-        if (thing === undefined || entry === undefined || entry.t !== 'place') {
+        if (resource?.kind === 'repository') {
+            plan.problems.push(`${quoted(resource.title)} is a repository, which stays on the board: its id is in its ${'.align-board'}.`);
+            continue;
+        }
+        if ((place === undefined && resource === undefined) || entry === undefined || (entry.t !== 'place' && entry.t !== 'resource')) {
             // Not a problem: a call given again after it stopped partway finds what it removed gone.
-            plan.said.push(`No place with id ${cut(id)} is on the board, so there was nothing to remove: removed already, or never there.`);
+            plan.said.push(`Nothing with id ${cut(id)} is on the board to remove: removed already, or never there.`);
             continue;
         }
         removing.add(id);
-        plan.remove.push({ entry, said: `the place ${quoted(thing.name)}, id ${id}` });
+        const whose = whoseItWas((place ?? resource), board, author.member).replace(/^ It was /, ', ').replace(/\.$/, '');
+        plan.remove.push({ entry, said: place !== undefined ? `the place ${quoted(place.name)}, id ${id}${whose}` : `the resource ${quoted(resource.title)}, id ${id}${whose}` });
     }
-    // Places. The repository they are in: the one this chat works in, or the one `repo` names.
-    const planned = board.places.filter((each) => !removing.has(each.id)).map((each) => ({ id: each.id, name: each.name, repo: each.repo, paths: each.paths, at: each.at }));
-    let repo = null;
-    if (input.places !== undefined || input.repo !== undefined) {
-        const found = repositoryOf(call, board, input.repo);
-        if (typeof found === 'string') {
-            plan.problems.push(found);
-            return plan;
-        }
-        repo = found;
-    }
+    // Places: each in the resource `in` names, else the repository here.
+    const planned = board.places.filter((each) => !removing.has(each.id)).map((each) => ({ id: each.id, name: each.name, resource: each.resource, parts: each.parts, at: each.at }));
     const touched = new Set();
     for (const [i, place] of (input.places ?? []).entries()) {
-        const label = `The place ${quoted(place.name)}`;
-        const there = place.id !== undefined
-            ? board.places.find((each) => each.id === place.id)
-            : board.places.find((each) => each.repo === repo.id && key(each.name) === key(place.name));
+        const label = `The place ${quoted(place.name ?? board.places.find((each) => each.id === place.id)?.name ?? place.id ?? `the ${i + 1}`)}`;
+        const there = place.id !== undefined ? board.places.find((each) => each.id === place.id) : undefined;
         if (place.id !== undefined && there === undefined) {
             plan.problems.push(`places, the ${i + 1}: no place with id ${place.id} is on the board. Leave id out to add one.`);
             continue;
         }
-        if (there !== undefined && there.repo !== repo.id) {
-            plan.problems.push(`${label} is in another repository of the board. Call map with repo naming that one to change it.`);
+        const into = there !== undefined && place.in === undefined
+            ? { id: there.resource, kind: board.resources.find((each) => each.id === there.resource)?.kind ?? 'repository', root: rootOf(call, there.resource) }
+            : resourceIn(call, board, place.in, adding, plan, label);
+        if (into === null)
+            continue;
+        plan.into.add(into.id);
+        // A place is changed only by its id. Given without one it is added, and a name its resource holds
+        // already is refused, with that place and how to change it; one given again just as it is, as a
+        // call given again after it stopped partway gives it, is said to be there.
+        const taken = there !== undefined || place.name === undefined ? undefined : board.places.find((each) => each.resource === into.id && key(each.name) === key(place.name));
+        if (taken !== undefined) {
+            const parts = taken.parts.join('\n');
+            const asGiven = (place.about === undefined || place.about === taken.about) && (into.kind !== 'repository' || place.parts === undefined || unique(place.parts).join('\n') === parts);
+            if (asGiven)
+                plan.said.push(`The place ${quoted(taken.name)} is like that already, ${setBy(taken, board)}. id ${taken.id}`);
+            else
+                plan.problems.push(`${label}: this resource has a place of that name already, ${quoted(taken.name)}, ${setBy(taken, board)}${into.kind === 'repository' ? `, with the folders ${taken.parts.join(', ')}` : ''}. id ${taken.id}. To change it, give that id in the place (map, places, id ${taken.id}); to add another, give it another name.`);
             continue;
         }
-        if (there !== undefined && (touched.has(there.id) || removing.has(there.id))) {
+        const match = there;
+        if (match !== undefined && match.resource !== into.id) {
+            plan.problems.push(`${label} is in another resource of the board: a place stays in its resource. Leave in out to change it.`);
+            continue;
+        }
+        if (match !== undefined && (touched.has(match.id) || removing.has(match.id))) {
             plan.problems.push(`${label} is given twice, or given and removed, in one call.`);
             continue;
         }
-        const clash = planned.find((each) => each.repo === repo.id && key(each.name) === key(place.name) && each.id !== there?.id);
-        if (clash !== undefined) {
-            plan.problems.push(`${label}: another place in this repository has that name, id ${clash.id}.`);
+        const repository = into.kind === 'repository';
+        // Outside a repository a place is one part, its name: one part given is that name (2026-12-19, a real run).
+        const single = !repository && place.parts?.length === 1 && typeof place.parts[0] === 'string' ? place.parts[0].trim() : undefined;
+        const name = place.name ?? (single === '' ? undefined : single) ?? match?.name;
+        if (name === undefined) {
+            plan.problems.push(`places, the ${i + 1}: give its name.`);
             continue;
         }
-        const paths = place.paths === undefined ? undefined : foldersOf(place.paths, call, cwd, from, repo, input.repo !== undefined, plan, label);
-        if (paths === null)
+        const clash = planned.find((each) => each.resource === into.id && key(each.name) === key(name) && each.id !== match?.id);
+        if (clash !== undefined) {
+            plan.problems.push(`${label}: another place in this resource has that name, id ${clash.id}.`);
             continue;
-        if (paths !== undefined && paths.length === 0) {
+        }
+        if (!repository && place.parts !== undefined && (single === undefined || key(single) !== key(name))) {
+            plan.problems.push(`${label}: in a ${into.kind}, a place is one part, its name. Give that one name, as name or as the one part.`);
+            continue;
+        }
+        if (!repository && nameAsPart(name, plan, label) === null)
+            continue;
+        const parts = !repository ? [name] : place.parts === undefined ? undefined : foldersOf(place.parts, call, cwd, from, into, plan, label);
+        if (parts === null)
+            continue;
+        if (parts !== undefined && parts.length === 0) {
             plan.problems.push(`${label} needs at least one folder.`);
             continue;
         }
-        if (there === undefined) {
-            if (place.about === undefined || paths === undefined) {
-                plan.problems.push(`${label} is not on the board, and a new place needs about and paths too.`);
+        if (match === undefined) {
+            if (place.about === undefined || parts === undefined) {
+                plan.problems.push(`${label} is not on the board, and a new place needs about${repository ? ' and parts' : ''} too.`);
                 continue;
             }
-            if (planned.filter((each) => each.repo === repo.id).length >= LIMITS.placesInRepository) {
-                plan.problems.push(`${label}: this repository holds ${LIMITS.placesInRepository} places, the most that count. Remove one, or fold this into one that is there.`);
+            if (planned.filter((each) => each.resource === into.id).length >= LIMITS.placesInResource) {
+                plan.problems.push(`${label}: this resource holds ${LIMITS.placesInResource} places, the most that count. Remove one, or fold this into one that is there.`);
                 continue;
             }
             const id = newId();
-            planned.push({ id, name: place.name, repo: repo.id, paths, at: `\uffff${String(i).padStart(3, '0')}` }); // written after every place there, in the order given
+            planned.push({ id, name, resource: into.id, parts, at: `\uffff${String(i).padStart(3, '0')}` }); // written after every place there, in the order given
             touched.add(id);
-            plan.write.push({ t: 'place', id, author, name: place.name, about: place.about, repo: repo.id, paths });
-            plan.done.push(`Added the place ${quoted(place.name)}, id ${id}: ${paths.join(', ')}.`);
+            plan.write.push({ t: 'place', id, author, name, about: place.about, resource: into.id, ...(repository ? { parts } : {}) });
+            plan.done.push(`Added the place ${quoted(name)}, id ${id}${repository ? `: ${parts.join(', ')}` : ''}.`);
             continue;
         }
-        touched.add(there.id);
-        // Matched by its name, it keeps its name as it is spelled; given by id, the name given is its new one.
-        const name = place.id === undefined ? there.name : place.name;
-        const folders = paths ?? there.paths;
-        // The folders it leaves are kept as folders it used to have, the last twenty, so earlier work stays in it.
-        const was = unique([...there.was, ...there.paths.filter((each) => !folders.includes(each))]).filter((each) => !folders.includes(each)).slice(-LIMITS.placeWas);
-        const about = place.about ?? there.about;
-        const same = name === there.name && about === there.about && folders.join('\n') === there.paths.join('\n') && was.join('\n') === there.was.join('\n');
+        touched.add(match.id);
+        const newName = name;
+        const now = repository ? parts ?? match.parts : [newName];
+        // The parts it leaves are kept as parts it used to have, the last twenty, so earlier work stays in it.
+        const was = unique([...match.was, ...match.parts.filter((each) => !now.includes(each))]).filter((each) => !now.includes(each)).slice(-LIMITS.placeWas);
+        const about = place.about ?? match.about;
+        const same = newName === match.name && about === match.about && now.join('\n') === match.parts.join('\n') && was.join('\n') === match.was.join('\n');
         if (same) {
-            plan.said.push(`The place ${quoted(there.name)} is like that already. id ${there.id}`);
+            plan.said.push(`The place ${quoted(match.name)} is like that already. id ${match.id}`);
             continue;
         }
-        Object.assign(planned.find((each) => each.id === there.id), { name, paths: folders });
-        plan.write.push(editOf(entries, author, there.id, { what: 'place', name, about, paths: folders, was }));
-        const left = there.paths.filter((each) => !folders.includes(each));
-        plan.done.push(`Changed the place ${quoted(there.name)}${name === there.name ? '' : `, now ${quoted(name)}`}, id ${there.id}${paths === undefined ? '' : `: its folders are ${folders.join(', ')}`}${left.length === 0 ? '' : `; ${left.join(', ')} ${left.length === 1 ? 'is' : 'are'} kept as folders it used to have, so earlier work there still reads in it`}.`);
+        Object.assign(planned.find((each) => each.id === match.id), { name: newName, parts: now });
+        plan.write.push(editOf(entries, author, match.id, { what: 'place', name: newName, about, ...(repository ? { parts: now } : {}), was }));
+        const left = match.parts.filter((each) => !now.includes(each));
+        const word = repository ? 'folders' : 'names';
+        const before = board.places.find((each) => each.id === match.id);
+        plan.done.push(`Changed the place ${quoted(match.name)}${newName === match.name ? '' : `, now ${quoted(newName)}`}, id ${match.id}${!repository || place.parts === undefined ? '' : `: its folders are ${now.join(', ')}`}${left.length === 0 ? '' : `; ${left.join(', ')} ${left.length === 1 ? 'is' : 'are'} kept as ${word} it used to have, so earlier work there still reads in it`}.${whoseItWas(before, board, author.member)}`);
     }
-    // A folder two places of one repository both hold, where this call gives one of them: said, since
-    // work there reads in only one, the earlier place (`placesOf`).
+    // A part two places of one resource both hold, where this call gives one of them: said, since work
+    // there reads in only one, the earlier place.
     for (const a of planned) {
         if (!touched.has(a.id))
             continue;
         for (const b of planned) {
-            if (b.id === a.id || b.repo !== a.repo || (touched.has(b.id) && b.id < a.id))
+            if (b.id === a.id || b.resource !== a.resource || (touched.has(b.id) && b.id < a.id))
                 continue;
-            const both = a.paths.filter((folder) => b.paths.includes(folder));
+            const both = a.parts.filter((part) => b.parts.includes(part));
             if (both.length === 0)
                 continue;
             const first = b.at < a.at || (b.at === a.at && b.id < a.id) ? b : a;
-            plan.warnings.push(`${some(both.map(quoted), 3)} ${both.length === 1 ? 'is a folder' : 'are folders'} of both ${quoted(a.name)} and ${quoted(b.name)}. Work there reads in ${quoted(first.name)}, the earlier place, and never in the other: give each folder to one place.`);
+            plan.warnings.push(`${some(both.map(quoted), 3)} ${both.length === 1 ? 'is a part' : 'are parts'} of both ${quoted(a.name)} and ${quoted(b.name)}. Work there reads in ${quoted(first.name)}, the earlier place, and never in the other: give each part to one place.`);
         }
     }
     return plan;
@@ -225,20 +393,24 @@ function planOf(call, got, input, author, { cwd, from }) {
 /** Which part of the map a write belongs to, for the steps of an introduction it says. */
 function partOf(entry) {
     const t = entry.t === 'edit' ? entry.what : entry.t;
-    return t === 'board-name' || t === 'board-about' ? 'board' : 'places';
+    return t === 'board-name' || t === 'board-about' ? 'board' : t === 'resource' ? 'resources' : 'places';
 }
 /**
- * The steps of an introduction a map call says, from what the board shows after it: a part the
- * call was given is said once every write of it is on the board, so a call given again after it stopped
- * partway says it then. `board` once the board has a name; `places` once this repository has a place.
+ * The steps of an introduction a map call says, from what the board shows after it: a part the call
+ * was given is said once every write of it is on the board, so a call given again after it stopped
+ * partway says it then. `board` once the board has a name; `places`, for each resource the call gave
+ * places in, once it has a place.
  */
-function stepsOf(input, plan, wrote, after, repo) {
+function stepsOf(input, plan, wrote, after) {
     const whole = (part) => !plan.write.slice(wrote).some((entry) => partOf(entry) === part);
     const steps = [];
-    if ((input.name !== undefined || input.about !== undefined) && whole('board') && after.name !== null)
+    if ((input.board_name !== undefined || input.board_about !== undefined) && whole('board') && after.name !== null)
         steps.push({ step: 'board' });
-    if (input.places !== undefined && repo !== null && whole('places') && after.places.some((each) => each.repo === repo))
-        steps.push({ step: 'places', repo });
+    if (input.places !== undefined && whole('places')) {
+        for (const resource of plan.into)
+            if (after.places.some((each) => each.resource === resource))
+                steps.push({ step: 'places', resource });
+    }
     return steps;
 }
 export async function map(given, { product, handed, cwd, from, ready }) {
@@ -246,8 +418,8 @@ export async function map(given, { product, handed, cwd, from, ready }) {
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
-    const writing = ['name', 'about', 'places', 'remove'].some((field) => input[field] !== undefined);
-    const call = await openCall({ tool: 'map', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
+    const writing = ['board_name', 'board_about', 'title', 'kind', 'address', 'change', 'places', 'remove'].some((field) => input[field] !== undefined);
+    const call = await openCall({ tool: 'map', product, cwd, from, reads: !writing, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
     const got = await readBoard('map', call);
@@ -286,7 +458,7 @@ export async function map(given, { product, handed, cwd, from, ready }) {
         }
         for (const { entry, said } of stoppedAt === null ? plan.remove : []) {
             try {
-                const how = await removeThing(call.here, got, author, entry, 'place', changes);
+                const how = await removeThing(call.here, got, author, entry, entry.t === 'resource' ? 'resource' : 'place', changes);
                 saved.push(how === 'already' ? `Your person removed ${said} already.` : `Removed ${said}.`);
             }
             catch (error) {
@@ -295,8 +467,7 @@ export async function map(given, { product, handed, cwd, from, ready }) {
             }
         }
         const after = boardAfter(got, changes);
-        const placesIn = input.places === undefined ? null : repositoryOf(call, board, input.repo);
-        const introduced = await saySteps(call, { entries: withWritten(got.entries, changes.written), members: got.members, board: after }, stepsOf(input, plan, wrote, after, placesIn === null || typeof placesIn === 'string' ? null : placesIn.id));
+        const introduced = await saySteps(call, { entries: withWritten(got.entries, changes.written), members: got.members, board: after }, stepsOf(input, plan, wrote, after));
         if (stoppedAt !== null) {
             // An id a write would have had is not said: the same call again gives a new one.
             const left = [...plan.done.slice(saved.length).map((each) => each.replace(/[.,] id [A-Za-z0-9_-]{22}/, '')), ...plan.remove.slice(Math.max(0, saved.length - plan.write.length)).map((each) => `Remove ${each.said}.`)];
@@ -305,7 +476,7 @@ export async function map(given, { product, handed, cwd, from, ready }) {
                     `MAP SAVED IN PART: Align stopped at a change it could not save (${stoppedAt}). What is said as saved is on the board; the rest is not.`,
                     ...(saved.length === 0 ? ['Saved: nothing.'] : ['Saved:', ...saved.map((each) => `  - ${each}`)]),
                     'Not saved:', ...left.map((each) => `  - ${each}`),
-                    'Give the same call again to finish it: what is saved already is matched, by name, and is not saved twice.',
+                    'Give the same call again to finish it: what is saved already is matched, by its address or name, and is not saved twice.',
                     ...(introduced === '' ? [] : ['', introduced]),
                     '',
                     mapSaid(after),

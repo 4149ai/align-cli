@@ -9,7 +9,7 @@
 //   linking                    a code being linked, until it is
 //   link.html                  the page that opens the welcome page (or /link) with the code, for as long as the code at most
 //   waiting                    a setup waiting on its person: how it was run, a join's link, a board made before linking (setup.ts)
-//   repos                      { path of the git folder → { board, repo, root } }: a cache of .align-board, never trusted over it
+//   repos                      { path of the git folder → { board, repo, root } }: setup's record of its own init and join, read only where neither the default branch nor the working tree holds .align-board
 //   adapters                   which products are set up
 //   feedback.json              { askedAt, off }
 //   feedback.log               what was sent, newest last
@@ -59,6 +59,8 @@ export const where = (home) => {
         chatRepos: at('chats'),
         // The copy of a repository each chat's latest step ran in, as its hooks note it (git-facts.ts).
         copies: at('copies'),
+        // The patch id of each main-branch commit read for a squash, by commit (git-evidence.ts, `mergesOf`).
+        patchIds: at('patch-ids.json'),
         board,
         join: (boardId) => join(board(boardId), 'join'),
         store: (boardId) => join(board(boardId), 'store'),
@@ -169,10 +171,13 @@ function lockAt(lock) {
  * `Date.now()`), so a small negative age is young; one further ahead than a lock ever stands (a clock
  * set back) is not.
  */
-function isHeld({ text, age }, staleMs) {
+function isHeld({ text, age }, staleMs, asynchronous) {
+    const [host, pid] = text.split(' ');
+    // An awaited relay call can outlast the lease. Never steal from a live local worker.
+    if (asynchronous && host === HOST)
+        return isRunning(Number(pid));
     if (!(Math.abs(age) < staleMs))
         return false;
-    const [host, pid] = text.split(' ');
     return host !== HOST || isRunning(Number(pid));
 }
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -182,7 +187,7 @@ const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
  * process took the lock in between, and it is left aside, never linked back, so the lock never has two
  * holders: the process whose lock went finds so at its next guard and gives way as `Busy`.
  */
-function tryTake(lock, mine, staleMs) {
+function tryTake(lock, mine, staleMs, asynchronous = false) {
     try {
         linkSync(mine, lock); // fails if the lock is there, and is never seen half-written
         return true;
@@ -192,7 +197,7 @@ function tryTake(lock, mine, staleMs) {
             throw error;
     }
     const judged = lockAt(lock);
-    if (judged === null || isHeld(judged, staleMs))
+    if (judged === null || isHeld(judged, staleMs, asynchronous))
         return false;
     const aside = `${mine}.old`;
     try {
@@ -249,6 +254,33 @@ export function withLock(path, work, { waitMs = 2000, deadline, staleMs = STALE_
         if (stillMine())
             rmSync(lock, { force: true });
     }
+}
+/**
+ * As `withLock`, for work that awaits relay calls: takes the lock of `path`, waiting at most `waitMs` for
+ * another process to let go, and gives back the call that lets go. A lock left by a process that stopped
+ * is taken over after `staleMs`.
+ */
+export async function takeLock(path, { waitMs = 30_000, staleMs = 60_000 } = {}) {
+    const lock = `${path}.lock`;
+    folder(dirname(lock));
+    const mine = `${lock}.${newId()}`;
+    const holder = `${HOST} ${process.pid} ${newId()}\n`;
+    writeFileSync(mine, holder, { mode: 0o600, flag: 'wx' });
+    try {
+        const until = Date.now() + waitMs;
+        for (let wait = 5; !tryTake(lock, mine, staleMs, true); wait = Math.min(wait * 2, 100)) {
+            if (Date.now() >= until)
+                throw new Busy(`${lock} is held by another process`);
+            await new Promise((done) => setTimeout(done, wait));
+        }
+    }
+    finally {
+        rmSync(mine, { force: true });
+    }
+    return () => {
+        if (readText(lock) === holder)
+            rmSync(lock, { force: true });
+    };
 }
 /** Files left beside by a write that stopped, in a folder: removed (pruning). A lock is never touched here: only `withLock` takes one over. */
 export function pruneLeftovers(path) {

@@ -1,4 +1,4 @@
-// Which place a path is in, the folders places used to
+// The repository kind's places (kinds/repository.ts): which place a path is in, the folders places used to
 // have included, so that work, notes and questions written before a folder was renamed stay in their
 // place and nothing stored is rewritten.
 import { PATTERN } from './validate.js';
@@ -25,7 +25,7 @@ const depth = (folder) => folder.split('/').length;
  * folders places have now and those they used to have together. Of two as deep, a folder a place has
  * now wins over one a place used to have; then the earlier place, by `at` and then id.
  */
-function deepest(start, repo, places) {
+function deepest(start, places) {
     let best = null;
     const better = (place, d, now) => {
         if (best === null || d !== best.depth)
@@ -35,9 +35,7 @@ function deepest(start, repo, places) {
         return place.at < best.place.at || (place.at === best.place.at && place.id < best.place.id);
     };
     for (const place of places) {
-        if (place.repo !== repo)
-            continue;
-        for (const [folders, now] of [[place.paths, true], [place.was, false]]) {
+        for (const [folders, now] of [[place.parts, true], [place.was, false]]) {
             for (const folder of folders) {
                 const f = plain(folder);
                 if (start !== f && !start.startsWith(`${f}/`))
@@ -51,19 +49,18 @@ function deepest(start, repo, places) {
     return best?.place ?? null;
 }
 /**
- * The places of a set of paths, for a piece of work and for a question's or a note's `where`, and for
- * nothing else (the owner, 2026-12-13: "I would rather have duplicates of the same agents … than just
- * having it in one place"). Each path gives the one place whose folder holds it, by `deepest`; a
- * pattern counts by its plain start, and one that starts with a pattern (`*.ts`, or `**` and then a
- * folder) has none and is in no place: a known limit. An exclusion (`!…`) is skipped.
- * The answer is those places in the order `places` gives them (the board's own order), then
- * null, "Elsewhere", when a path is in no place, or there are no paths but exclusions, or none.
+ * The places of a repository's paths, of `places`, which are that repository's: each path gives the one
+ * place whose folder holds it, by `deepest` (the owner, 2026-12-13: "I would rather have duplicates of the
+ * same agents … than just having it in one place"). A pattern counts by its plain start, and one that
+ * starts with a pattern (`*.ts`, or `**` and then a folder) has none and is in no place: a known limit.
+ * An exclusion (`!…`) is skipped. The answer is those places in the order `places` gives them, then null,
+ * "Elsewhere", when a path is in no place, or there are no paths but exclusions, or none.
  */
-export function placesOf(where, places) {
+export function pathPlaces(paths, places) {
     const found = new Set();
     let elsewhere = true;
     let some = false;
-    for (const path of where?.paths ?? []) {
+    for (const path of paths) {
         // An exclusion takes away from the paths beside it: it adds neither a place nor "Elsewhere".
         if (path.startsWith('!'))
             continue;
@@ -71,7 +68,7 @@ export function placesOf(where, places) {
             elsewhere = false;
         some = true;
         const start = plainStart(path);
-        const place = start === null ? null : deepest(start, where.repo, places);
+        const place = start === null ? null : deepest(start, places);
         if (place === null)
             elsewhere = true;
         else

@@ -17,7 +17,7 @@ export function fitTo(text, max) {
     return out;
 }
 /** Text that may have several lines. Each line is marked, so none can pass for a heading. */
-export const marked = (text) => text.split(/\r\n|\r|\n/).map(oneLine).filter((line) => line !== '').map((line) => `| ${line}`).join('\n');
+export const marked = (text) => text.split(/\r\n|\r|\n/).map(line => line.replace(/[\s\p{C}]/gu, ' ').trim()).filter(Boolean).map((line) => `| ${line}`).join('\n');
 function span(minutes) {
     if (minutes < 60)
         return `${minutes} min`;
