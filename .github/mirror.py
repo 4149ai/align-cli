@@ -16,7 +16,7 @@ NAME = '@4149ai/align'
 REPO = '4149ai/align-cli'
 FIRST = (0, 3, 7)
 DEST = Path('package')
-ALLOWED = re.compile(r'package/(?:README\.md|package\.json|npm-shrinkwrap\.json|dist/(?:shared/|products/)?[\w-]+\.js)', re.ASCII)
+ALLOWED = re.compile(r'package/(?:README\.md|package\.json|npm-shrinkwrap\.json|dist/(?:shared/|products/|resources/|shared/kinds/)?[\w-]+\.js)', re.ASCII)
 
 
 def download(url):
