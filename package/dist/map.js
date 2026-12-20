@@ -30,6 +30,7 @@ import { letsIn, resourceAt } from './resources/addresses.js';
 import { boardAfter, editOf, noChanges, removeThing, sameWords, unreached } from './things.js';
 import { put, withWritten } from './write.js';
 import { toolNamed } from './tool-table.js';
+import { writeRoles } from './roles.js';
 import { saySteps } from './intro.js';
 const TOOL = toolNamed('map');
 const NOT_SAVED = 'NOT SAVED';
@@ -418,13 +419,19 @@ export async function map(given, { product, handed, cwd, from, ready }) {
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
-    const writing = ['board_name', 'board_about', 'title', 'kind', 'address', 'change', 'places', 'remove'].some((field) => input[field] !== undefined);
+    const assigning = given.set_roles !== undefined || given.for_member !== undefined;
+    const editingMap = Object.keys(input).some(key => key !== 'set_roles' && key !== 'for_member');
+    if (assigning && (editingMap || !input.set_roles || (given.for_member !== undefined && !input.for_member)))
+        return { text: 'NOT SAVED. Use set_roles alone or with a member’s full name or email in for_member.', ok: false };
+    const writing = assigning || editingMap;
     const call = await openCall({ tool: 'map', product, cwd, from, reads: !writing, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
     const got = await readBoard('map', call);
     if (isReply(got))
         return got;
+    if (assigning)
+        return writeRoles(call, got, input.set_roles, true, input.for_member);
     const { board } = got;
     const reply = (text, ok = true) => withNews(call, got, board, { text, ok });
     if (!writing) {

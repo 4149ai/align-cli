@@ -38,6 +38,7 @@ export const KIND_OF = {
     'board-colour': 'board',
     resource: 'board',
     member: 'board',
+    'member-roles': 'board',
     place: 'board',
     'rule-order': 'board',
     rule: 'rule',

@@ -168,6 +168,8 @@ export const TOOLS = [
                 ],
             },
             texts('remove', 'Resources or places to remove, by id.', L.placesInResource, ID_CHARS),
+            text('set_roles', 'Replace work roles on explicit human request. Comma-separated, up to four. Use alone or with for_member.'),
+            text('for_member', 'With set_roles, the teammate’s exact full name or email. Omit for your person.'),
         ],
         required: [],
         needsBoard: true,

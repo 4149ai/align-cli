@@ -86,6 +86,7 @@ align map --title "<text>" --address https://…
 align map --places '{"name": "Billing", "about": "…", "parts": ["src/billing"]}'
                      add or change places, as JSON. "align map --help" says more
 align roles          what your person works in, and who carries what on the board
+align roles "product" --for "Full name" --from-person   set a teammate’s roles on your person’s say
 align roles "engineering, product"
                      write your person's roles: at setup, those you can tell; after that, on their say
 align intro <step>   while you introduce yourself at setup, say a step, with its work where it has some
@@ -365,9 +366,12 @@ async function main() {
         return print(said);
     }
     if (command === 'roles') {
-        const fromPerson = args.includes('--from-person');
-        const rest = args.filter((each) => each !== '--from-person');
-        return rest.length > 1 || (fromPerson && rest.length === 0) ? help() : print(await roles(rest[0], { product: productOf(process.env), cwd, fromPerson }));
+        const options = { 'from-person': { type: 'boolean' }, for: { type: 'string' } };
+        const { values, positionals } = parseArgs({ args, options, strict: true, allowPositionals: true });
+        const fromPerson = values['from-person'] ?? false;
+        if (positionals.length > 1 || (fromPerson && !positionals.length) || (values.for !== undefined && !fromPerson))
+            return help();
+        return print(await roles(positionals[0], { product: productOf(process.env), cwd, fromPerson, ...(values.for !== undefined && { target: values.for }) }));
     }
     if (command === 'intro') {
         // A board's key found in the agent's program's own files is said before anything else (Codex's rules).

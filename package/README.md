@@ -20,6 +20,11 @@ partial or treeless clone never fetches what it lacks; `align status` says when 
 
 ## Changelog
 
+**0.4.4** · Ask your agent to set your work roles or a teammate’s.
+Use `align roles "product" --for "Full name" --from-person` to replace a
+teammate’s roles. The board shows who set them. Open questions follow the
+people who hold the role. Board permissions stay the same.
+
 **0.4.3** · Existing agent chats get a one-time tip about paging through
 `find` results, even when their app still shows an older tool list.
 The tip waits for the next interaction and leaves idle chats asleep.

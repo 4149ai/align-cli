@@ -188,7 +188,8 @@ export function agentState(entry, work, now) {
     // in its turn is heard from well within the window, whether or not it has checked in.
     return work.some((each) => each.state === 'working' || each.state === 'ready') ? 'at work' : 'active';
 }
-const rolesFromOf = (profile) => profile === undefined ? null : profile.author.agent === undefined ? 'person' : profile.voice ?? 'agent';
+export const profileMember = (profile) => profile.t === 'member' ? profile.author.member : profile.forMember;
+const rolesFromOf = (profile) => profile === undefined ? null : profile.t === 'member-roles' || profile.author.agent === undefined ? 'person' : profile.voice ?? 'agent';
 /** The things whose first entry is what they are: its blob is written once, and an edit changes it. */
 const WRITTEN_ONCE = new Set(['rule', 'place', 'resource']);
 /**
@@ -285,19 +286,24 @@ export function boardOf(entries, members, now) {
     const present = (things) => things.filter((thing) => !gone.has(thing.id));
     // People, from the member list; roles from the newest profile of each member.
     const profiles = new Map();
-    for (const profile of of('member')) {
-        const before = profiles.get(profile.author.member);
+    for (const profile of [...of('member'), ...of('member-roles')]) {
+        const uid = profileMember(profile);
+        const before = profiles.get(uid);
         if (before === undefined || newestFirst(profile, before) < 0)
-            profiles.set(profile.author.member, profile);
+            profiles.set(uid, profile);
     }
     // In the order of their names, then account ids, so that the member list's own order changes nothing.
-    const people = members.map((member) => ({
-        uid: member.uid,
-        name: nameOf({ member: member.uid, name: '' }, members),
-        level: member.level,
-        roles: profiles.get(member.uid)?.roles ?? [],
-        rolesFrom: rolesFromOf(profiles.get(member.uid)),
-    })).sort((a, b) => byName(a.name, b.name) || byCode(a.uid, b.uid));
+    const people = members.map((member) => {
+        const profile = profiles.get(member.uid);
+        return {
+            uid: member.uid,
+            name: nameOf({ member: member.uid, name: '' }, members),
+            level: member.level,
+            roles: profile?.roles ?? [],
+            rolesFrom: rolesFromOf(profile),
+            ...(profile?.t === 'member-roles' && { rolesSetBy: profile.author.member }),
+        };
+    }).sort((a, b) => byName(a.name, b.name) || byCode(a.uid, b.uid));
     // Resources, every kind: of two of one kind with the same address as first written, the earlier counts.
     // An edit changes a label and never makes another resource leave the board. A repository's id is
     // committed in its files, so it is never the one left out: of two resources with one address the

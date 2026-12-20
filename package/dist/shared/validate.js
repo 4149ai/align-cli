@@ -319,6 +319,7 @@ const OWN = {
     // Every kind but a repository has an address: Align holds a title and an address (2026-12-18).
     resource: (value) => ({ spec: { kind: required(resourceKind), title: EDIT_ARMS.resource.title, address: value.kind === 'repository' ? optional(url(LIMITS.url)) : required(url(LIMITS.url)) } }),
     // Written on the site (no agent): the person's own, so never marked as an agent's.
+    'member-roles': () => ({ agentOnly: true, spec: { forMember: required(member), roles: required(roles) } }),
     member: (value) => ({ spec: { roles: required(roles), voice: optional(byAgent(value) ? oneOf('person', 'agent') : oneOf('person')) } }),
     place: () => ({
         spec: { name: EDIT_ARMS.place.name, about: EDIT_ARMS.place.about, resource: required(ref), parts: EDIT_ARMS.place.parts },

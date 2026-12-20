@@ -7,7 +7,7 @@
 // Only a reader that holds the whole board may ask, with nothing in it that did not open: one that
 // holds part of a board must not take "I cannot see it" for "it is gone". The caller holds that; this
 // is given the entries it opened.
-import { mayRemove, newestFirst } from './board.js';
+import { mayRemove, newestFirst, profileMember } from './board.js';
 /** What a `removed` can take away. */
 const THINGS = new Set(['rule', 'place', 'resource', 'note']);
 /** Of these, every one but the newest no longer counts, whoever wrote it. */
@@ -29,9 +29,12 @@ export function noLongerCounting(entries, members, uid, { membersAsOf, anyone })
         return [];
     const newestBy = new Map();
     for (const entry of entries) {
-        const before = newestBy.get(entry.author.member);
-        if (before === undefined || entry.changed > before)
-            newestBy.set(entry.author.member, entry.changed);
+        // A teammate's assignment can arrive before the new member list.
+        const members = entry.t === 'member-roles' ? [entry.author.member, entry.forMember] : [entry.author.member];
+        for (const member of members) {
+            if (entry.changed > (newestBy.get(member) ?? ''))
+                newestBy.set(member, entry.changed);
+        }
     }
     const left = (member) => !listed.has(member) && membersAsOf !== null && (newestBy.get(member) ?? '') < membersAsOf;
     const out = new Set();
@@ -57,7 +60,7 @@ export function noLongerCounting(entries, members, uid, { membersAsOf, anyone })
         if (entry.t === 'edit' && !byId.has(entry.of))
             out.add(entry.id);
         // The profile of an account that is no longer a member.
-        if (entry.t === 'member' && left(entry.author.member))
+        if ((entry.t === 'member' || entry.t === 'member-roles') && left(profileMember(entry)))
             out.add(entry.id);
     }
     // Of the board's names, about lines, colours, avatar styles and orders of the rules, every one but the newest.
@@ -65,7 +68,11 @@ export function noLongerCounting(entries, members, uid, { membersAsOf, anyone })
         for (const old of [...group].sort(newestFirst).slice(1))
             out.add(old.id);
     // Of two entries where a member may have one, a profile or an edit of one thing, the older.
-    for (const group of groups((entry) => (entry.t === 'member' ? `member ${entry.author.member}` : entry.t === 'edit' ? `edit ${entry.author.member} ${entry.of}` : null))) {
+    for (const group of groups((entry) => {
+        if (entry.t === 'member' || entry.t === 'member-roles')
+            return `member ${profileMember(entry)}`;
+        return entry.t === 'edit' ? `edit ${entry.author.member} ${entry.of}` : null;
+    })) {
         for (const old of [...group].sort(newestFirst).slice(1))
             out.add(old.id);
     }
