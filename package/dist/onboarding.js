@@ -22,6 +22,7 @@ export function linkingMessage(event, lines = DEFAULT_LINES) {
         event.url,
         'Follow this link, sign in with Google, enter or check the code and choose “Link it”.',
         'Keep this link private. It contains your board’s key.',
+        ...(event.flow === 'create' ? ['After linking, confirm the proposed board in this chat.'] : []),
         '⏳ ' + (event.done === true ? lines.waitingDone : lines.waiting) + ' The code expires in 10 minutes.',
     ];
 }
@@ -48,6 +49,9 @@ export function completionMessage(context, name, url, slack, putOn) {
         default:
             message.push('📋 ' + lines.manual);
     }
+    if (context?.flow === 'create' && context.state !== 'ready' && context.state !== 'manual') {
+        message.push('✅ Created the ' + board + '.');
+    }
     if (typeof context?.also === 'string' && context.state !== 'problem')
         message.push('🔔 ' + oneLine(context.also));
     if (typeof putOn === 'string')
@@ -56,6 +60,8 @@ export function completionMessage(context, name, url, slack, putOn) {
     if (files.length)
         message.push('Commit ' + files.map(file => '`' + file + '`').join(' and ') + ' so teammates can find this board.');
     message.push(`↗️ [Open ${board}](${url})`);
+    if (context?.flow === 'create')
+        message.push(`[Invite teammates](${url}#team/invite)`, 'If your browser needs the key, open the private setup link above first.');
     if (slack)
         message.push(`💬 [Join the Align team on Slack](${slack}) and help shape the technical preview.`);
     return message;

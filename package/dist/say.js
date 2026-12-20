@@ -71,6 +71,14 @@ export function waitsSaid(board, me, each) {
         return '';
     if (each.question.asked.to === 'selected') {
         const rows = board.deliveries.get(each.question.id) ?? [];
+        const line = lineOfChat(board, me.member, me.session);
+        const mine = rows.find(r => r.line === line);
+        if (mine && mine.stage !== 'Answered') {
+            const read = JSON.stringify({ id: each.question.id, act: 'read' });
+            const receipt = mine.stage === 'Acknowledged' ? 'You acknowledged it. A reply is still due.'
+                : `If you need time, acknowledge first with ask ${read}. That leaves the question open.`;
+            return `For you. Reply independently with answer. ${receipt}`;
+        }
         const answered = rows.filter(r => r.stage === 'Answered').length;
         return rows.length === 1 ? 'Waiting for the selected agent to reply.'
             : answered + ' of ' + rows.length + ' selected agents have answered. Each should reply independently.';

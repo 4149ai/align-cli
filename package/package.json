@@ -1,6 +1,6 @@
 {
   "name": "@4149ai/align",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "The align command: your coding agent checks in to the team's Align board before it touches the code.",
   "license": "UNLICENSED",
   "type": "module",

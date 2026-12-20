@@ -1,7 +1,7 @@
 // What a call replies when it could not do its work. Each is written for an agent to act on: what
 // happened, what to tell its person, and what to do next.
 import { SUGGEST_ALIGN } from './agent-settings.js';
-import { BOARD_FILE, nearSaid, ruleSaid } from './paths.js';
+import { BOARD_FILE, nearSaid, pendingMove, ruleSaid } from './paths.js';
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 export { nearSaid };
 /** The one line a folder in no repository is told about putting the folder itself on a board: only a repository goes on one. */
@@ -67,16 +67,21 @@ export function notHereReply(tool, why) {
                 ok: false, person: true,
             };
         case 'board-not-held':
+            if (why.pending)
+                return {
+                    text: ['BOARD MOVE PENDING', `The default branch still names ${why.board}, so ${didNothing}.`, pendingMove(why.pending)].join('\n'),
+                    ok: false, person: true,
+                };
             return {
                 text: ['NOT JOINED', `${why.by === undefined ? `This repository's ${BOARD_FILE}` : `${capital(ruleSaid(why.by))}${why.by.rule === 'default' ? ',' : ''}`} names the Align board ${why.board ?? 'it is on'}, which this computer has not joined, so ${didNothing}, and nothing goes to another board.`,
-                    'Tell your person. They ask a teammate for the join line and run it here. Do not run "align init": the board already exists. Carry on with your work meanwhile.'].join('\n'),
+                    'The reference may be stale. To create a new board, propose it with boards using create (shell: "align init --new"). To join instead, ask for the private join line. Never request access as part of creating a board.'].join('\n'),
                 ok: false, person: true,
             };
         case 'gone':
             return {
                 text: ['BOARD GONE', `The relay says the board this repository is on no longer exists, or your person's account is not in it, so ${didNothing}.`,
                     'This computer has forgotten the board: its key, its copy of the board and its chats.',
-                    'Tell your person. Someone on the team must send a join line again, or they can run "align init" to start a new board. Carry on with your work meanwhile.'].join('\n'),
+                    'Tell your person. Someone on the team must send a join line again, or on their request propose a new board with boards using create (shell: "align init --new"). Carry on with your work meanwhile.'].join('\n'),
                 ok: false, person: true,
             };
     }

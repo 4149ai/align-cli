@@ -16,12 +16,12 @@ import { openWorkOn } from './route.js';
 import { accountFor, homeOf } from './context.js';
 import { Problem, readConfig } from './config.js';
 import { DEFAULT_RELAY, boardsHeld, joinLinkOf } from './home.js';
-import { labelsOf, repoAt, whichBoard } from './paths.js';
+import { labelsOf, pendingMove, repoAt, whichBoard } from './paths.js';
 import { isKnown, shellWord } from './product.js';
 import { Refused, Unreachable, WontSend, fillBoardName, me, requestAccess } from './relay.js';
 import { PLAIN_FOLDER, nearSaid } from './replies.js';
 import { sealerFor } from './seal.js';
-import { init, join } from './setup.js';
+import { confirmCreation, init, join } from './setup.js';
 import { boardOf } from './sync.js';
 import { toolNamed } from './tool-table.js';
 const TOOL = toolNamed('boards');
@@ -36,6 +36,10 @@ export async function boards(given, { product, cwd, from, handed }) {
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
+    if (input.confirm !== undefined && Object.keys(input).length !== 1)
+        return { ok: false, text: 'Confirm the exact proposal alone. For changes, propose it again.' };
+    if (input.include && input.create === undefined)
+        return { ok: false, text: 'Use include only with create.' };
     if (input.create !== undefined && !isBoardName(input.create))
         return { ok: false, text: 'Choose a board name without a private link, key or control characters. Nothing was changed.' };
     if (input.space !== undefined && ((input.space !== 'home' && !isId(input.space)) || input.create === undefined))
@@ -72,7 +76,7 @@ export async function boards(given, { product, cwd, from, handed }) {
             }
             return await requested(account, input.request);
         }
-        if (input.create === undefined && input.join === undefined)
+        if (input.confirm === undefined && input.create === undefined && input.join === undefined)
             return await list(product, cwd, from, handed);
         // Do not create or join a board and only then discover that we cannot
         // attribute the introduction to the invoking chat.
@@ -153,12 +157,15 @@ async function setUp(input, product, cwd, from, handed) {
     };
     const lines = [];
     const say = (text) => lines.push(text);
-    const args = input.create !== undefined ? `--create ${shellWord(input.create)}` : `--join ${input.join}`;
-    const again = from === 'server' ? { call: 'boards' } : { run: `align boards ${args}${input.space ? ` --space ${input.space}` : ''}${input.repo === undefined ? '' : ` --repo ${input.repo}`}` };
+    const args = input.confirm !== undefined ? '--confirm ' + input.confirm : input.create !== undefined ? `--create ${shellWord(input.create)}` : `--join ${input.join}`;
+    const folders = (input.include ?? []).map(folder => ' --include ' + shellWord(folder)).join('');
+    const again = from === 'server' ? { call: 'boards' } : { run: `align boards ${args}${folders}${input.space ? ` --space ${input.space}` : ''}${input.repo === undefined ? '' : ` --repo ${input.repo}`}` };
     const run = { from, again, byBoards: true, ...(input.space === undefined ? {} : { space: input.space }), ...(input.repo === undefined ? {} : { choice: input.repo }), ...(input.create === undefined ? {} : { name: input.create }), ...(handed === undefined ? {} : { handed }), ...(from === 'server' ? { product } : {}) };
     // Whole, or waiting on its person: either way the call did what it should (setup.ts `Ended`).
-    if (input.create !== undefined)
-        await init(config, say, cwd, { own: true, run });
+    if (input.confirm !== undefined)
+        await confirmCreation(config, say, cwd, input.confirm, run);
+    else if (input.create !== undefined)
+        await init(config, say, cwd, { own: true, run: { ...run, ...(input.include && { include: input.include }) } });
     else if (isId(input.join))
         await init(config, say, cwd, { board: input.join, run });
     else
@@ -200,11 +207,12 @@ async function list(product, cwd, from, handed) {
     });
     const notIn = [...held].filter((board) => !said.boards.some((each) => each.boardId === board));
     const repo = found.on || found.why !== 'no-repository' ? labelsOf(found.on ? found.at.root : cwd).title : null;
-    const where = !found.on && found.why === 'board-not-held' && found.board && !said.boards.some(b => b.boardId === found.board)
-        ? `This repository names board ${found.board}. Only if your person asks, request access with ${from === 'shell' ? 'align boards --request ' : 'boards with request '}${found.board}. Its admin receives their name and email in Align and by email.`
-        : repo === null ? (chosen === null ? `To work on one of these boards from this folder: ${from === 'server' ? 'boards with use and its id' : 'align boards --use <its id>'}. ${PLAIN_FOLDER}` : choiceSaid(choice, rows.find(({ each }) => each.boardId === chosen)?.name ?? null))
-            : thisOne !== null ? '' : [`This repository (${quoted(repo)}) is on none of them. To put it on one: ${how.join}. To start a board of its own: ${how.create}.`,
-                ...(!found.on && found.near !== undefined ? [nearSaid(found.near)] : [])].join(' ');
+    const where = !found.on && found.pending ? pendingMove(found.pending)
+        : !found.on && found.why === 'board-not-held' && found.board && !said.boards.some(b => b.boardId === found.board)
+            ? `This repository references board ${found.board}. It may be stale. To create a new board, propose replacing the reference with ${how.create}. Only if your person wants to join that board, request access with ${from === 'shell' ? 'align boards --request ' : 'boards with request '}${found.board}. Its admin receives their name and email in Align and by email.`
+            : repo === null ? (chosen === null ? `To work on one of these boards from this folder: ${from === 'server' ? 'boards with use and its id' : 'align boards --use <its id>'}. ${PLAIN_FOLDER}` : choiceSaid(choice, rows.find(({ each }) => each.boardId === chosen)?.name ?? null))
+                : thisOne !== null ? '' : [`This repository (${quoted(repo)}) is on none of them. To put it on one: ${how.join}. To start a board of its own: ${how.create}.`,
+                    ...(!found.on && found.near !== undefined ? [nearSaid(found.near)] : [])].join(' ');
     return {
         text: [
             said.boards.length === 0 ? 'YOUR PERSON\'S BOARDS\nNone yet.' : `YOUR PERSON'S BOARDS (${said.boards.length})`,

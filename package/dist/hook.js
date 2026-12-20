@@ -26,7 +26,7 @@ export const isHookEvent = (value) => HOOK_EVENTS.includes(value);
 const OURS = ALIGN_HOOK;
 /** An entry an earlier client wrote (`align news --hook …`): it runs a command this client does not have, so it does nothing. */
 const EARLIER = / news --hook (session-start|after-step) 2>\/dev\/null; exit 0$/;
-/** What turning them on adds: the product's own entries for the three events (products/). */
+/** What turning them on adds: the product's own entries for its events (products/). */
 export function hookEntries(agent, start = thisProgram()) {
     return productNamed(agent).hookEntries((event) => hookCommand(agent, event, start));
 }
@@ -57,12 +57,15 @@ function without(settings, put = {}) {
         return withKey(settings, 'hooks', undefined);
     return withKey(settings, 'hooks', hooks);
 }
-function ourCommands(settings) {
+function ourHooks(settings) {
     if (!isObject(settings.hooks))
         return [];
-    return Object.values(settings.hooks).flatMap((groups) => (Array.isArray(groups) ? groups : []))
+    return Object.entries(settings.hooks).flatMap(([event, groups]) => (Array.isArray(groups) ? groups : [])
         .flatMap((group) => (isObject(group) && Array.isArray(group.hooks) ? group.hooks : []))
-        .filter(isOurs).map((handler) => handler.command);
+        .filter(isOurs).map((handler) => ({
+        event, command: handler.command, action: handler.command.match(OURS)?.[0],
+        type: handler.type, asyncRewake: handler.asyncRewake === true,
+    })));
 }
 /** Turns it on: Align's entries, in place of any Align entries already there. */
 export function turnOn(config, agent, start = thisProgram()) {
@@ -72,7 +75,7 @@ export function turnOn(config, agent, start = thisProgram()) {
     const path = hookPlace(config, agent);
     let had = false;
     const changed = changeSettings(config, path, (file) => {
-        had = ourCommands(file.settings).length > 0;
+        had = ourHooks(file.settings).length > 0;
         return without(file.settings, hookEntries(agent, start));
     });
     if (!changed)
@@ -85,7 +88,7 @@ export function turnOff(config, agent) {
     if (custom != null)
         return custom.off(config);
     const path = hookPlace(config, agent);
-    const changed = changeSettings(config, path, (file) => (ourCommands(file.settings).length === 0 ? null : without(file.settings)));
+    const changed = changeSettings(config, path, (file) => (ourHooks(file.settings).length === 0 ? null : without(file.settings)));
     return changed ? { done: 'removed', files: [path] } : { done: 'absent', files: [] };
 }
 /**
@@ -96,16 +99,23 @@ export function hookState(config, agent) {
     const custom = productNamed(agent).hooks;
     if (custom != null)
         return custom.state(config);
-    let commands;
+    let installed;
     try {
-        commands = ourCommands(readSettings(hookPlace(config, agent)).settings);
+        installed = ourHooks(readSettings(hookPlace(config, agent)).settings);
     }
     catch (error) {
         return { state: 'unknown', gone: null, reason: error.message };
     }
+    const commands = installed.map(hook => hook.command);
     if (commands.length === 0)
         return { state: 'off', gone: null };
     if (commands.some((command) => EARLIER.test(command)))
         return { state: 'stale', gone: null };
+    // A package update can add hooks without rewriting a person's settings.
+    // Compare event and behavior independently of where the client was installed.
+    const expected = ourHooks({ hooks: hookEntries(agent) });
+    const complete = expected.every(want => installed.some(have => have.event === want.event && have.action === want.action && have.type === want.type && have.asyncRewake === want.asyncRewake));
+    if (!complete)
+        return { state: 'incomplete', gone: null };
     return { state: 'on', gone: [...new Set(commands.flatMap(hookPathsIn))].find((each) => !existsSync(each)) ?? null };
 }

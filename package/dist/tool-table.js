@@ -175,8 +175,10 @@ export const TOOLS = [
         name: 'boards',
         help: "Your person's boards. With nothing, lists them and says which one this repository is on. Create, join or request access only on your person's say.",
         params: [
-            text('create', 'Create here with the name your person gave. Align can read it.', L.boardName),
-            text('space', 'With create, only when a reply asks which Space the board goes in: the Space\'s id, or "home".', ID_CHARS),
+            text('create', 'Propose a new board here. Give its suggested name. Align can read it once confirmed.', L.boardName),
+            texts('include', 'With create, additional repository folders named by your person. Do not scan siblings.'),
+            text('confirm', 'Proposal id alone, only after your person confirms the name, Space and repositories in chat.', ID_CHARS),
+            text('space', 'With create, the proposed destination: the Space\'s id, or "home".', ID_CHARS),
             text('request', 'Request access by board ID only. Align emails the board admin your person’s name and email address.', ID_CHARS),
             text('join', 'Put this repository on a board: its id, where this computer holds its key, or an invite link.'),
             text('repo', 'Only when a reply asks which repository of the board this is: its id, or "new".', ID_CHARS),

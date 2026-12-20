@@ -143,13 +143,13 @@ function fileUriToPath(uri) {
     return trimmed.startsWith('/') ? trimmed : null;
 }
 /**
- * Resolves the workspace git root of a specific verified Antigravity conversation via the
+ * Resolves the workspace folders of a specific verified Antigravity conversation via the
  * documented `agentapi get-conversation-metadata` command (loopback LS env required). Returns null if
- * unavailable or ambiguous. An MCP server is
+ * unavailable. The caller checks that the folders agree on one board. An MCP server is
  * not given the address and token (seen 2026-12-17), so there it is always null and the server finds the
  * repository from the call's _meta, roots or the chat's last binding.
  */
-async function workspaceOfConversation(chat, env) {
+async function workspacesOfConversation(chat, env) {
     if (!chat || chat.startsWith('-') || /[\s\0]/.test(chat))
         return null;
     if (!isLoopbackLsAddress(env.ANTIGRAVITY_LS_ADDRESS) || !env.ANTIGRAVITY_CSRF_TOKEN?.trim())
@@ -175,7 +175,7 @@ async function workspaceOfConversation(chat, env) {
                     candidates.add(folder);
             }
         }
-        return candidates.size === 1 ? [...candidates][0] : null;
+        return candidates.size ? [...candidates] : null;
     }
     catch {
         return null;
@@ -269,7 +269,7 @@ export const antigravity = {
     // belongs to whichever chat opened last, so prefer the invoking shell's id.
     shellChat: (env) => field(env, 'ANTIGRAVITY_CONVERSATION_ID'),
     chatFromEnv: (env) => field(env, 'ANTIGRAVITY_CONVERSATION_ID'),
-    workspaceOfChat: (chat, env) => workspaceOfConversation(chat, env),
+    workspacesOfChat: workspacesOfConversation,
     wakeEnabled: (env) => wakeMissing(env) === null,
     wakeMissing,
     wake: (session) => wakeConversation(session, process.env),

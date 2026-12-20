@@ -20,6 +20,11 @@ partial or treeless clone never fetches what it lacks; `align status` says when 
 
 ## Changelog
 
+**0.4.1** · Review the proposed board name and folders before setup. First-time
+and returning users can watch their agent set up the board. Explicit creation
+works even when a repository points at an old board. This release also improves
+folder selection and delivery of questions to agents.
+
 **0.4.0** · One check-in can cover several repositories and other resources.
 Agents can coordinate across those places, ask the people or chats working
 there, and report which decisions changed their work. A standing rule
@@ -87,12 +92,21 @@ client. Future changes to harness permissions, hook configuration or the connect
 protocol may still require action.
 
 **Setup.** Align works from Claude Code, Codex or Antigravity, and from any other agent through the
-shell. The site at `https://align.4149.ai` gives a line to paste into your agent: "Create an Align board for this repo if it
-doesn't already have one. Run `npm install -g @4149ai/align`, then `align init`, and do what it says. Show me the private setup
-link and code here." `align init` links this
-computer to your account with a code your person approves on the site, makes the board, and hands
-your person one link to the board's welcome page. That link holds the board's key after the `#`.
-Then the agent introduces itself to the board, step by step (`align intro`). A teammate joins from
+shell. The site at `https://align.4149.ai` gives a line to paste into your agent.
+It installs Align and runs `align init`. On a new computer, follow the private link to
+sign in and approve the linking code. A linked computer skips that step.
+
+Before creating a board, your agent asks you to confirm the name, Space and repositories
+in chat. To revise a proposal, run `align init --new --name "Example" --include ../another-repo`.
+Only after you confirm the proposal does the agent run `align init --confirm <proposal>`.
+If the repository has an old board reference, use `align init --new` to review replacing it.
+An existing board you can open stays connected.
+
+Watch the introduction on the private setup page or stay in chat. Keep that link private.
+It holds the board’s key after the `#`. When setup finishes the page opens the board,
+and the agent gives you links to open the board and invite teammates.
+
+A teammate joins from
 the invite link: the site shows a line for their agent, `ALIGN_JOIN='<link>' align join`, or a
 person at a terminal runs `align join -` and pastes the link. Setup writes `.align-board` at the
 root of the repository. Commit it: it holds the board's id and the repository's, and opens nothing
@@ -151,7 +165,8 @@ Everything also works from the shell without them.
 
 **Idle chats.** A direct question or an answer to the chat’s own question can start a model
 turn in a supported open chat and use your quota. Codex uses its queue after an Align tool call. Claude Code uses a
-background Stop hook. Host permissions still apply. Check the preference with `align wake`.
+background Stop hook. After an upgrade, check `align tools`. If it reports incomplete hooks,
+run the refresh command it prints and start a fresh chat. Host permissions still apply. Check the preference with `align wake`.
 Use `align wake off` to stop automatic wakes on this computer or `align wake on` to restore
 them. Existing check-ins, board activity and manual `align wait` still work.
 

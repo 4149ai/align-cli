@@ -16,11 +16,11 @@ align roles "engineering, product" [--from-person]
       person's say. --from-person only for roles your person told you: saved as their words. Never "owner":
       owning the board is not a role.
       Roles often used: ${SUGGESTED_ROLES.join(', ')}. Any word will do.`;
-export async function roles(given, { product, cwd, fromPerson = false }) {
+export async function roles(given, { product, cwd, ready, fromPerson = false }) {
     const wanted = given === undefined ? null : rolesGiven(given);
     if (wanted !== null && !wanted.ok)
         return { text: `NOT SAVED\n${wanted.why}\n\n${ROLES_HELP}`, ok: false };
-    const call = await openCall({ tool: 'roles', product, cwd, from: 'shell' });
+    const call = await openCall({ tool: 'roles', product, cwd, from: 'shell', ...(ready && { ready }) });
     if (isReply(call))
         return call;
     const got = await readBoard('roles', call);

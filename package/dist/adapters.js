@@ -149,10 +149,11 @@ export function adaptersStatus(config, cwd) {
         const tools = productNamed(product).tools.state(config, cwd, thisProgram());
         const hook = hookState(config, product);
         const hookSaid = hook.state === 'unknown' ? `unknown (${hook.reason})`
-            : hook.state === 'stale' ? `from an earlier version of Align, so they do nothing; "align hook on --agent ${product}" puts in this version's`
-                : hook.state === 'on' && hook.gone !== null ? `on, but it runs ${hook.gone}, which is no longer there, so it does nothing; "align hook on --agent ${product}" puts in this copy`
-                    : hook.state === 'on' && notTrusted(config, product) !== null ? `in its settings, but ${notTrusted(config, product)}, so ${productNamed(product).name} does not run them. Tell your person: ${trustStep(product)}`.replace(/\.$/, '')
-                        : hook.state;
+            : hook.state === 'incomplete' ? `incomplete. Run "align hook on --agent ${product}" to refresh them`
+                : hook.state === 'stale' ? `from an earlier version of Align, so they do nothing; "align hook on --agent ${product}" puts in this version's`
+                    : hook.state === 'on' && hook.gone !== null ? `on, but it runs ${hook.gone}, which is no longer there, so it does nothing; "align hook on --agent ${product}" puts in this copy`
+                        : hook.state === 'on' && notTrusted(config, product) !== null ? `in its settings, but ${notTrusted(config, product)}, so ${productNamed(product).name} does not run them. Tell your person: ${trustStep(product)}`.replace(/\.$/, '')
+                            : hook.state;
         const off = PARTS.filter((part) => turnedOff(config, product, part));
         const host = hook.state === 'on' ? productNamed(product).wakeHost?.(config) : undefined;
         return `${productNamed(product).name}: tools ${tools}; hooks ${hookSaid}.${host && !host.running ? ` ${host.said}` : ''}${off.length > 0 ? ` Your person turned ${listed(off.map((part) => `the ${part}`))} off, so setup leaves ${off.length === 1 ? 'it' : 'them'} off.` : ''}`;
@@ -177,6 +178,8 @@ export function hookStateFor(config, product) {
         return `${productNamed(product).name}'s hooks: unknown (${hook.reason}).`;
     if (hook.state === 'off')
         return `${productNamed(product).name}'s hooks are off, so a chat is seen only at its first Align call. On: align hook on --agent ${product}.`;
+    if (hook.state === 'incomplete')
+        return `${productNamed(product).name}'s hooks are incomplete. Run "align hook on --agent ${product}" to refresh them.`;
     if (hook.state === 'stale')
         return `${productNamed(product).name}'s hooks are from an earlier version of Align, so they do nothing, and a chat is seen only at its first Align call. "align hook on --agent ${product}" puts in this version's.`;
     const untrusted = hook.gone === null ? notTrusted(config, product) : null;

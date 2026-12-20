@@ -137,7 +137,7 @@ function pickRepo(candidates, home, given, source) {
  */
 export async function resolveMcpCwd({ startupCwd, meta, envelope, getRoots, product, env = process.env, home, given = {}, tool }) {
     newCall();
-    const fromMeta = workspaceFromMeta(meta, envelope);
+    let fromMeta = workspaceFromMeta(meta, envelope);
     const exactChat = product.chatFromMeta(meta, envelope);
     // On a refusal of folders on two boards, the chat's remembered repository is forgotten: no later call goes there.
     const refused = (picked) => {
@@ -154,6 +154,9 @@ export async function resolveMcpCwd({ startupCwd, meta, envelope, getRoots, prod
             return refused({ ok: false, error: routed.error });
         return { ok: true, cwd: routed.cwd, given: routed.given, ...(routed.outside === undefined ? {} : { outside: routed.outside }) };
     };
+    if (!fromMeta.length && exactChat && product.workspacesOfChat) {
+        fromMeta = await product.workspacesOfChat(exactChat, env).catch(() => null) ?? [];
+    }
     if (fromMeta.length > 0) {
         const picked = pickRepo(fromMeta, home, given, 'this chat\'s workspace');
         if (!picked.ok)
@@ -161,11 +164,6 @@ export async function resolveMcpCwd({ startupCwd, meta, envelope, getRoots, prod
         if (picked.cwd === null)
             return { ok: false, error: 'The workspace supplied for this call names no folder Align can read.' };
         return (repoAt(picked.cwd) === null ? await byPaths(picked.cwd) : null) ?? { ok: true, cwd: picked.cwd, ...(picked.note === undefined ? {} : { note: picked.note }) };
-    }
-    if (exactChat && product.workspaceOfChat !== undefined) {
-        const folder = await product.workspaceOfChat(exactChat, env).catch(() => null);
-        if (folder !== null && repoAt(folder) !== null)
-            return { ok: true, cwd: folder };
     }
     if (repoAt(startupCwd) !== null)
         return { ok: true, cwd: startupCwd };

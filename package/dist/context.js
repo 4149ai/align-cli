@@ -65,7 +65,7 @@ export async function hereFor({ home, folder, product, deadline, board, chat, ch
     if (!inRepo.on && picked === null) {
         const by = inRepo.by === undefined ? {} : { by: inRepo.by };
         if (inRepo.why === 'board-not-held')
-            return { why: 'board-not-held', board: inRepo.board ?? null, ...by };
+            return { why: 'board-not-held', board: inRepo.board ?? null, ...(inRepo.pending && { pending: inRepo.pending }), ...by };
         if (inRepo.why === 'malformed')
             return { why: 'malformed', problem: inRepo.problem ?? '', ...by };
         if (inRepo.why === 'no-board')

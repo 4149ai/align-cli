@@ -212,6 +212,7 @@ export function recordRepo(home, repo, entry) {
 /** The rule, as a reply says it. */
 export const ruleSaid = (by) => by.rule === 'default' ? `the ${BOARD_FILE} on this repository's default branch, ${by.branch.replace(/^refs\/(remotes|heads)\//, '')}`
     : by.rule === 'tree' ? `the ${BOARD_FILE} in this copy's working tree` : `this computer's record of an init or join in this repository`;
+export const pendingMove = (board) => `This copy’s ${BOARD_FILE} already names board ${board}, which this computer holds. Ordinary calls follow the default branch. If this move is intended, commit ${BOARD_FILE} and merge it into the default branch with your person’s approval. Do not create another board or request access.`;
 /** The nearest existing folder of a path, through links: a path not made yet resolves through it. */
 export function existingFolder(path) {
     let from = resolve(path);
@@ -302,8 +303,11 @@ export function whichBoard(home, path, held, near_ = true) {
     const { by } = marker;
     if ('problem' in file)
         return { on: false, why: 'malformed', problem: file.problem, by };
-    if (!held(file.board))
-        return { on: false, why: 'board-not-held', board: file.board, by };
+    if (!held(file.board)) {
+        // Report a possible move without routing ordinary work off the default branch.
+        const pending = marker.other?.board;
+        return { on: false, why: 'board-not-held', board: file.board, by, ...(pending && held(pending) ? { pending } : {}) };
+    }
     const note = marker.other !== undefined ? { kind: 'branch-names-another', ...marker.other } : marker.record !== undefined ? { kind: 'record-disagrees', record: marker.record } : by.rule === 'record' ? { kind: 'recorded' } : null;
     return { on: true, board: file.board, repo: file.repo, at, note, by };
 }
@@ -641,7 +645,7 @@ export function mainRef(root) {
  * not joined, a file it cannot read) counts as a board: the call never goes past it to another. Two
  * boards refuse.
  */
-export function oneBoardOf(home, folders, held) {
+export function oneBoardOf(home, folders, held, preferred) {
     const unique = new Map();
     for (const folder of folders) {
         const at = repoOnce(folder);
@@ -670,5 +674,7 @@ export function oneBoardOf(home, folders, held) {
         return !found.on && found.near !== undefined ? [`${basename(root)}: ${nearSaid(found.near)}`] : [];
     });
     const note = byBoard.size === 1 && off.length > 0 ? [`Left out as on no board: ${off.map((root) => basename(root)).join(', ')}.`, ...nearby].join(' ') : undefined;
-    return { cwd: on[0], ...(note === undefined ? {} : { note }) };
+    // Keep the hook's working directory only when it belongs to the selected roots.
+    const cwd = preferred && on.includes(repoOnce(preferred)?.root ?? existingFolder(preferred)) ? preferred : on[0];
+    return { cwd, ...(note === undefined ? {} : { note }) };
 }

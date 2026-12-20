@@ -27,9 +27,9 @@ import { Refused, Unreachable, WontSend } from './relay.js';
 import { forShell, helpOf, shellOptions, toolNamed, unknownSaid } from './tool-table.js';
 import { newsNow, waitFor } from './news-wait.js';
 import { ROLES_HELP, roles } from './roles.js';
-import { INTRO_HELP, intro, notTheWork } from './intro.js';
+import { INTRO_HELP, intro, introductionTarget, notTheWork } from './intro.js';
 import { feedback, feedbackCommand } from './feedback.js';
-import { CARRY_ON, droppedWords, forgetWaiting, forgetWhatRanOut, init, join, keepWaiting, keyWarning, login, logout, open, pendingLink, waitingHere } from './setup.js';
+import { CARRY_ON, confirmCreation, droppedWords, forgetWaiting, forgetWhatRanOut, init, join, keepWaiting, keyWarning, login, logout, open, pendingLink, waitingHere } from './setup.js';
 import { homeOf } from './context.js';
 import { hostWake, keepListeningFromShell } from './wake.js';
 import { whichBoard } from './paths.js';
@@ -42,14 +42,16 @@ import { update } from './update.js';
 import { ownVersion } from './version.js';
 const HELP = `align login          link this computer to your account
 align logout         unlink it
-align init           link if needed, make a board for this repository, print the join line
+align init           link if needed, then propose a board for review
 align init --board <id>
                      add this repository to a board you are in: one board serves several
 align init --board <id> --in "<folder>"
                      the same for the repository checked out in that folder, from where you are: at setup,
                      the team's other repositories come on the board so, and your introduction goes on there
 align init --space <id|home>  make a board in the selected Space
-align init --new     make a board of its own for this repository, when you are in another already
+align init --new [--name "<name>"] [--include "<folder>" ...]
+                     propose a new board with this and any named additional repositories
+align init --confirm <proposal>  only after your person confirms this proposal in chat
 align join           link if needed, and join the board whose link is in ALIGN_JOIN
 align join -         the same, reading the link from standard input
 align join '<link>'  the same, but other people on a shared computer can see the link
@@ -377,7 +379,7 @@ async function main() {
             console.log(pendingLink(homeOf(), cwd));
             return 0;
         }
-        const work = introWork(args, cwd);
+        const work = await introWork(args, cwd);
         if (work !== null)
             return await work;
     }
@@ -395,8 +397,16 @@ async function main() {
     if (command === 'logout')
         return logout(config, say);
     if (command === 'init' || command === 'join') {
-        const options = { space: { type: 'string' }, board: { type: 'string' }, new: { type: 'boolean' }, repo: { type: 'string' }, in: { type: 'string' } };
+        const options = { confirm: { type: 'string' }, name: { type: 'string' }, include: { type: 'string', multiple: true }, space: { type: 'string' }, board: { type: 'string' }, new: { type: 'boolean' }, repo: { type: 'string' }, in: { type: 'string' } };
         const { values, positionals } = parseArgs({ args: tied(given, options), options, strict: true, allowPositionals: command === 'join' });
+        if (values.confirm !== undefined) {
+            if (command !== 'init' || Object.keys(values).length !== 1)
+                throw new Problem('Use align init --confirm <proposal> alone, after your person confirms.');
+            await confirmCreation(config, say, cwd, values.confirm, { from: 'shell', again: { run: 'align init --confirm ' + values.confirm } });
+            return 0;
+        }
+        if ((values.name !== undefined || values.include) && (command !== 'init' || values.board !== undefined || values.in !== undefined))
+            throw new Problem('Name and additional repositories are for a new board only.');
         if (values.space !== undefined && (command !== 'init' || (values.space !== 'home' && !isId(values.space)) || values.board !== undefined || values.in !== undefined)) {
             throw new Problem('Use --space with a Space ID or home when creating a new board.');
         }
@@ -424,7 +434,8 @@ async function main() {
         // A line setup prints for the agent to run next goes on in that folder: the same --board and --in.
         const again = values.in === undefined ? undefined : `align init --board ${values.board} --in ${quoteWord(values.in)}`;
         return await setUp(config, say, {
-            command, cwd: at, ...(values.space === undefined ? {} : { space: values.space }), ...(values.board === undefined ? {} : { board: values.board }), ...(values.new ? { own: true } : {}),
+            command, cwd: at, ...(values.space === undefined ? {} : { space: values.space }), ...(values.board === undefined ? {} : { board: values.board }), ...(values.new || values.name !== undefined || values.include ? { own: true } : {}),
+            ...(values.name === undefined ? {} : { name: values.name }), ...(values.include && { include: values.include }),
             ...(repo === undefined ? {} : { repo }), ...(link === undefined ? {} : { link }), ...(withoutTools ? { noTools: true } : {}),
         }, again);
     }
@@ -478,7 +489,7 @@ async function setUp(config, say, left, againLine) {
     }
     if (dropped !== null)
         say(droppedWords(dropped));
-    const run = { from: 'shell', again: { run: againLine ?? CARRY_ON }, ...(left.space === undefined ? {} : { space: left.space }), ...(left.repo === undefined ? {} : { choice: left.repo }) };
+    const run = { from: 'shell', again: { run: againLine ?? CARRY_ON }, ...(left.name !== undefined && { name: left.name }), ...(left.include && { include: left.include }), ...(left.space === undefined ? {} : { space: left.space }), ...(left.repo === undefined ? {} : { choice: left.repo }) };
     try {
         const ended = left.command === 'init'
             ? await init(config, say, left.cwd, { ...(left.board === undefined ? {} : { board: left.board }), own: left.own === true, run })
@@ -500,7 +511,7 @@ async function setUp(config, say, left, againLine) {
  * check-in; never rule, which the person is asked about), so that every step of setup is under one prefix, align intro, which the agent's
  * program can be told once not to ask about again. Null for a step said with no work.
  */
-function introWork(args, cwd) {
+async function introWork(args, cwd) {
     const [step, ...rest] = args;
     if (rest.length === 0 || rest.includes('--unknown') || rest.includes('--model') || (step === 'places' && !rest.some((each) => each === '--places' || each.startsWith('--places='))))
         return null;
@@ -511,9 +522,10 @@ function introWork(args, cwd) {
             throw new Problem(`align intro ${step} takes ${allowed.map((each) => `--${each}`).join(', ')}, not --${wrong}.\n\n${INTRO_HELP}`);
     };
     const product = productOf(process.env);
+    const target = await introductionTarget(cwd, product);
     const tool = (command, allowed) => {
         only(allowed);
-        return TOOL_COMMANDS[command](toolOptions(command, [...rest]), { product, cwd, from: 'shell' }).then(print);
+        return TOOL_COMMANDS[command](toolOptions(command, [...rest]), { product, cwd, from: 'shell', ...target }).then(print);
     };
     switch (step) {
         case 'board': return tool('map', ['board-name', 'board-about']);
@@ -527,7 +539,7 @@ function introWork(args, cwd) {
             const not = notTheWork(String(options.intent ?? ''), Array.isArray(options.paths) ? options.paths.map(String) : []);
             if (not !== null)
                 return Promise.resolve(print({ text: `NOT SAID\nNothing was checked in. ${not}\nalign intro now --intent "<what you two have been working on lately>" --paths <its paths>; or, where nothing tells you, align intro now.`, ok: false }));
-            return checkIn({ ...options, state: 'recent' }, { product, cwd, from: 'shell' }).then(print);
+            return checkIn({ ...options, state: 'recent' }, { product, cwd, from: 'shell', ...target }).then(print);
         }
         case 'rules':
             // align intro runs without asking on Codex (its rule), and a rule is saved only when the person is asked (2026-12-17).
@@ -539,7 +551,7 @@ function introWork(args, cwd) {
             const words = rest.filter((each) => each !== '--from-person');
             if (words.length !== 1)
                 throw new Problem(`align intro roles takes what your person works in, in one quoted word or list, and --from-person where they said it.\n\n${INTRO_HELP}`);
-            return roles(words[0], { product, cwd, fromPerson: rest.includes('--from-person') }).then(print);
+            return roles(words[0], { product, cwd, ...target, fromPerson: rest.includes('--from-person') }).then(print);
         }
         default: return null;
     }
