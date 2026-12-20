@@ -5,6 +5,7 @@ import { automatic, candidate, failed, globalInstall, takeSuccess } from './auto
 import { DEFAULT_RELAY, Busy, MISSING, isUnwritable, readJson, withLock } from './home.js';
 import { join } from 'node:path';
 import { ownVersion } from './version.js';
+import { TOOL_TIP } from './products/words.js';
 const MOST_SAID = 200;
 const pathOf = (home) => join(home.root, 'notices.json');
 function read(home) {
@@ -59,9 +60,36 @@ export function releaseStatus(home) {
     const mode = automatic(home) ? (globalInstall() ? 'on' : 'unavailable for this install') : 'off';
     return text + ' Automatic updates are ' + mode + '.' + (offer ? ' Run align update.' : ' Run align update --check to check public npm.');
 }
+// A local capability hint belongs to the agent. Never wake a chat for it, consume it
+// on a preview, or place it inside the message the agent passes to its person.
+async function toolTip({ here, chat, chats, file }, options) {
+    const due = (state) => (state.toolTipSeen ?? 0) < TOOL_TIP.revision;
+    if (options.preview || options.waiting || !file || !due(file))
+        return null;
+    let claimed = false;
+    try {
+        await chats.change(chat, here.product.id, was => {
+            if (!due(was))
+                return was;
+            claimed = true;
+            return { ...was, toolTipSeen: TOOL_TIP.revision };
+        }, options);
+    }
+    catch (error) {
+        if (error instanceof Busy || isUnwritable(error))
+            return null;
+        throw error;
+    }
+    return claimed ? TOOL_TIP.text : null;
+}
+export async function newerLine(call, options = {}) {
+    const tip = await toolTip(call, options);
+    const update = await releaseLine(call, options);
+    return [tip, update].filter(Boolean).join('\n\n') || null;
+}
 /** One offer per release per chat, even if a hook and an MCP call race.
  * A newly raised minimum can warrant another warning for the same release. */
-export async function newerLine({ here, chat, chats, file }, options = {}) {
+async function releaseLine({ here, chat, chats, file }, options) {
     let info;
     try {
         info = release(here.home);

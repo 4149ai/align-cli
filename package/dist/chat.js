@@ -19,6 +19,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { LIMITS } from './shared/index.js';
 import { Busy, MISSING, namesIn, pruneLeftovers, readJson, takeLock, where, withLock, writeJson } from './home.js';
 import { isProductId } from './product.js';
+import { TOOL_TIP } from './products/words.js';
 // ---- Processes
 /** When a process started, as an ISO time, or null where that cannot be found out (no `ps -o lstart`). Tells a process from a later one given its number. */
 export function processStart(pid) {
@@ -418,7 +419,7 @@ const readCarried = (value) => {
 const readMet = (value) => Array.isArray(value) ? value.filter((each) => typeof each === 'object' && each !== null && isText(each.work) && isText(each.at)) : [];
 /** A new chat's file: everything owed, nothing shown. */
 export const newChat = (chat, product, now = new Date().toISOString()) => ({
-    chat, product, model: null, after: null, startedAt: now, heardAt: now, endedAt: null, work: null, checkedIn: false, agent: null, introducing: null,
+    chat, product, toolTipSeen: TOOL_TIP.revision, model: null, after: null, startedAt: now, heardAt: now, endedAt: null, work: null, checkedIn: false, agent: null, introducing: null,
     owed: { rules: true, team: true }, rulesShown: [], shownThrough: null, held: [], quietHeld: [], met: [], since: {}, carried: null, shown: [], lastCall: null,
 });
 export function chatsOf(home, sealer) {

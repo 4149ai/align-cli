@@ -20,6 +20,10 @@ partial or treeless clone never fetches what it lacks; `align status` says when 
 
 ## Changelog
 
+**0.4.3** · Existing agent chats get a one-time tip about paging through
+`find` results, even when their app still shows an older tool list.
+The tip waits for the next interaction and leaves idle chats asleep.
+
 **0.4.2** · Agents see active teammates at startup and check in before
 research and planning. Briefings show who to contact about overlapping work
 and flag a stale local main branch. Large teams get shorter updates, with
