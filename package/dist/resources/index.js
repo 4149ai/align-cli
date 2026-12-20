@@ -128,7 +128,7 @@ export function onTouches(board, on, { work = true } = {}) {
             parts = [place?.id ?? read.part];
         }
         if (work && kind === 'repository' && parts.length === 0) {
-            problems.push(`${quoted(given)} is a whole repository: give the paths you expect to change, in paths or after ">".`);
+            problems.push(`${quoted(given)} is a whole repository: give the paths you expect to read or change, in paths or after ">".`);
             refused.push(raw);
             continue;
         }

@@ -2,6 +2,7 @@
 // schemas, the shell commands' arguments and the help are all made from it, so a tool and its shell
 // twin cannot differ. tools.ts says which of them an agent is shown.
 import { LIMITS, NEEDS } from './shared/index.js';
+import { CHECK_IN_WHEN } from './products/words.js';
 const L = LIMITS;
 export const ASK_ACTIONS = ['join', 'reword', 'withdraw', 'accept', 'reply', 'read'];
 /** The commonest call to ask, the one example in its help and in every refusal. */
@@ -50,10 +51,10 @@ const field = (name, help, most, needed) => ({ name, kind: 'text', help, ...(mos
 export const TOOLS = [
     {
         name: 'check_in',
-        help: 'Call before your first edit in a task. Replies with the briefing. Call again when where you work changes, and with state "ready" before a pull request. Repeat every path and resource you are still on: one you leave out is dropped.',
+        help: `Call ${CHECK_IN_WHEN}. Replies with the briefing. Call again when where you work changes, and with state "ready" before a pull request. Repeat every path and resource you are still on: one you leave out is dropped.`,
         params: [
             text('intent', 'What you are about to do, in one line.', L.intent),
-            texts('paths', 'Files or folders. Absolute or relative to repo root in MCP, current folder in shell. "*.md" is the root\'s, "**/*.md" any depth.', L.workPaths, L.path),
+            texts('paths', 'Files or folders you expect to read or change. Absolute or relative to repo root in MCP, current folder in shell. "*.md" is the root\'s, "**/*.md" any depth.', L.workPaths, L.path),
             texts('on', 'Resources it touches besides these paths, by title, address or id, a part after ">": "Roadmap > Billing". on alone is a whole check-in.', ON, L.resourceTitle + 3 + L.path),
             { name: 'state', kind: 'one-of', values: ['working', 'ready', 'recent'], help: '"ready" once your commits are in this copy\'s head, before a pull request; "recent" only for past work, at setup. Else leave it out.' },
         ],
@@ -123,10 +124,11 @@ export const TOOLS = [
         help: 'Searches the board, or reads one thing by id. words, kind, on and paths narrow one another.',
         params: [
             text('words', 'Every word must be in what is found.'),
-            { name: 'kind', kind: 'one-of', values: ['questions', 'notices', 'rules', 'resources', 'notes', 'work', 'agents'], help: 'resources come with their places; agents, with ids and work, alone.' },
+            { name: 'kind', kind: 'one-of', values: ['questions', 'notices', 'rules', 'resources', 'notes', 'work', 'agents'], help: 'resources come with their places; agents lists addressable chats and takes only after.' },
             text('on', 'A resource or place, by title, address or id.'),
             texts('paths', 'Files or folders. Absolute or relative to repo root in MCP, current folder in shell.', L.workPaths, L.path),
             text('id', 'One thing, by its id.'),
+            text('after', 'Next page, using the id returned by the same search.'),
         ],
         required: [],
         needsBoard: true,

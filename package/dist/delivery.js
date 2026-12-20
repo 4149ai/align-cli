@@ -2,6 +2,11 @@ import { forAgent, keyOf, lineOf, lineOfChat, newId, pastReceipts, waitsFor, wai
 import { authorFor } from './on-board.js';
 import { body, nameOf, productName, who } from './say.js';
 import { put } from './write.js';
+// boardOf orders each chat's work newest first. A heartbeat after checkout does not undo it.
+export function checkedOut(agent) {
+    const last = agent.work[0];
+    return agent.open.length === 0 && last?.state === 'finished' && last.checkedOut === true;
+}
 /** The same opaque handles are advertised by find and accepted by ask.
  * Exclude the sender (including a chat continued after compaction). */
 export function addressBook(board, sender) {

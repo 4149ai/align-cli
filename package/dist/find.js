@@ -8,7 +8,7 @@ import { LIMITS, cutTo, workLinks, lineOfChat, ago, isId, oneLine, quoted, searc
 import { isReply, meOf, openCall, readBoard, readGiven, withNews } from './call.js';
 import { KEEPS_FADE_DAYS, keepState, liveKeep } from './keeps.js';
 import { narrowness } from './briefing.js';
-import { addressBook, deliverySaid, noticeSaid } from './delivery.js';
+import { addressBook, checkedOut, deliverySaid, noticeSaid } from './delivery.js';
 import { setUpWords } from './check-in.js';
 import { PATH_LEFT_OUT, refusedSaid, sortPaths } from './paths.js';
 import { joined, onTouches, partsSaid, resourceName, whereSaid } from './resources/index.js';
@@ -17,7 +17,18 @@ import { toolNamed } from './tool-table.js';
 const TOOL = toolNamed('find');
 /** How many things a reply gives whole; after them, the next in one line each, FOUND_LISTED in all; the rest are counted. */
 export const FOUND_MOST = 10;
-const FOUND_LISTED = 60;
+const FOUND_LISTED = 25;
+/** Page the ordered results locally. A missing cursor must not silently restart the search. */
+function pageOf(rows, id, after) {
+    const start = after === undefined ? 0 : rows.findIndex(row => id(row) === after) + 1;
+    if (after !== undefined && !start)
+        return null;
+    const page = rows.slice(start, start + FOUND_LISTED);
+    const more = rows.length - start - page.length;
+    const next = more > 0 ? [`  (${more} more. Repeat this find with after "${id(page[page.length - 1])}".)`] : [];
+    return { page, next };
+}
+const missingCursor = { ok: false, text: 'That after id is no longer in these results. Repeat the same search without after.' };
 /** The kinds find is asked for: the board's, a place under its resource. */
 const ASKED_KINDS = ['questions', 'notices', 'rules', 'resources', 'notes', 'work', 'agents'];
 /** A resource, by kind, with its places. */
@@ -126,15 +137,17 @@ export async function find(given, { product, handed, cwd, from, ready }) {
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
-    if (input.id !== undefined && (input.words !== undefined || input.kind !== undefined || input.on !== undefined || input.paths !== undefined))
+    if (input.id !== undefined && Object.keys(read.value).length > 1)
         return { text: `id finds one thing, and takes nothing else.\n\n${TOOL.help}`, ok: false };
     const listing = input.kind === 'agents';
-    if (listing && Object.keys(read.value).length > 1)
-        return { text: 'kind agents lists every agent you can address, and takes nothing else.', ok: false };
+    if (listing && Object.keys(read.value).some(key => key !== 'kind' && key !== 'after'))
+        return { text: 'kind agents takes only after for the next page.', ok: false };
     if (input.id === undefined && input.words === undefined && input.kind === undefined && input.on === undefined && input.paths === undefined)
         return { text: `find needs words, kind, on, paths or id.\n\n${TOOL.help}`, ok: false };
     if (input.id !== undefined && !isId(input.id))
         return { text: 'id takes an id, as a briefing or another reply gives it.', ok: false };
+    if (input.after !== undefined && !isId(input.after))
+        return missingCursor;
     const call = await openCall({ tool: 'find', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
@@ -149,11 +162,12 @@ export async function find(given, { product, handed, cwd, from, ready }) {
         // The site's words for a chat's state (2026-12-16): working, active (talking, not checked in), idle.
         // A chat with no open work whose last work it checked out is checked out, not active.
         const stateWord = { 'at work': 'working', active: 'active', quiet: 'idle', ended: 'ended' };
-        const last = (a) => a.work.reduce((was, each) => was === undefined || each.changed > was.changed ? each : was, undefined);
-        const checkedOut = (a) => { const work = last(a); return a.open.length === 0 && work !== undefined && 'checkedOut' in work && work.checkedOut === true; };
-        const lines = agents.map(a => a.entry.id + ' · ' + who(board, me, a.entry.author) + ' · ' + (checkedOut(a) ? 'checked out' : stateWord[a.state]) +
+        const result = pageOf(agents, a => a.entry.id, input.after);
+        if (!result)
+            return missingCursor;
+        const lines = result.page.map(a => a.entry.id + ' · ' + who(board, me, a.entry.author) + ' · ' + (checkedOut(a) ? 'checked out' : stateWord[a.state]) +
             (a.open[0] ? ' · ' + quoted(a.open[0].intent) : ''));
-        return withNews(call, got, board, { text: stale + (lines.join('\n') || 'No other agents available.'), ok: true });
+        return withNews(call, got, board, { text: stale + ([...lines, ...result.next].join('\n') || 'No other agents available.'), ok: true });
     }
     if (input.id !== undefined) {
         const found = byId(board, entries, me, input.id, call.here.repo);
@@ -197,17 +211,21 @@ export async function find(given, { product, handed, cwd, from, ready }) {
         ...(input.words === undefined ? [] : [`holding ${quoted(input.words)}`]),
         ...(narrowed === undefined ? [] : [`about ${[some(partsSaid(board, both, call.here.repo), 4), whereSaid(board, both, call.here.repo)].filter((each) => each !== '').join(', ')}`]),
     ].join(', ');
-    const listed = hits.slice(FOUND_MOST, FOUND_LISTED);
+    const result = pageOf(hits, hit => hit.id, input.after);
+    if (!result)
+        return missingCursor;
+    const { page, next } = result;
+    const listed = page.slice(FOUND_MOST);
     const first = kind === 'notes' ? 'those that must survive first, then what was asked for and not done, and faded notes last' : 'the newest first';
     const lines = [
-        `${stale}FOUND ${hits.length === 0 ? 'nothing' : hits.length === 1 ? 'one thing' : `${hits.length} things`}, ${asked}${hits.length > FOUND_MOST ? `; ${first}: ${FOUND_MOST} whole, then ${listed.length} in one line each, which find with its id gives whole` : ''}.`,
+        `${stale}FOUND ${hits.length === 0 ? 'nothing' : hits.length === 1 ? 'one thing' : `${hits.length} things`}, ${asked}${listed.length ? `; ${first}: ${FOUND_MOST} whole, then ${listed.length} in one line each, which find with its id gives whole` : ''}.`,
         ...leftOut,
-        ...hits.slice(0, FOUND_MOST).map((hit) => `  - ${said(board, me, hit, call.here.repo).replace(/\n/g, '\n  ')}`),
+        ...page.slice(0, FOUND_MOST).map((hit) => `  - ${said(board, me, hit, call.here.repo).replace(/\n/g, '\n  ')}`),
         ...listed.map((hit) => `  - ${lineOf(board, me, hit, call.here.repo)}`),
-        ...(hits.length > FOUND_LISTED ? [`  (${hits.length - FOUND_LISTED} more: narrow it with kind, words or paths.)`] : []),
+        ...next,
         ...(hits.length === 0 ? [`Kinds there are: ${ASKED_KINDS.join(', ')}. Every word given must be in what is found.`] : []),
     ];
-    return withNews(call, got, board, { text: lines.join('\n'), ok: true }, hits.slice(0, FOUND_MOST).flatMap(shownBy));
+    return withNews(call, got, board, { text: lines.join('\n'), ok: true }, page.slice(0, FOUND_MOST).flatMap(shownBy));
 }
 /** Whether an id is a merged work's: reading it is not being told it merged onto your work (`shownBy`). */
 const mergedWork = (board, id) => board.agents.some((agent) => agent.work.some((work) => work.id === id && workMerged(work)));

@@ -269,7 +269,7 @@ align intro <step>, with the step's work where it has some
         roles    "<what your person works in>", --from-person where they told you (as align roles does); alone for existing or unknown roles
         places   --places '{"name": …, "about": …, "parts": […]}', one --places each (as align map does); alone to keep the current map, even if empty.
         now      --intent "<what you two have been working on lately>" --paths <its paths> (as align check-in does):
-                 recent context only. Alone if there is no evidence. Check in separately before editing.
+                 recent context only. Alone if there is no evidence. Check in separately when starting work, including investigation and planning.
         board    --board-name "<its name>" --board-about "<what it is for>" (as align map does); alone where it is named already or your person did not make it
         rules    alone to keep existing rules, or for the admin on a new board, --import '[{"file":"AGENTS.md","text":"exact committed instruction"}]'
 align intro <step> --unknown

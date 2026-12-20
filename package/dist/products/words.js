@@ -1,5 +1,6 @@
-// What an agent is told of checking out, in modules that every product's own file imports (the
+// What an agent is told of checking in and out, in modules that every product's own file imports (the
 // briefing, the server's instructions): a leaf, importing nothing, so that no import goes round.
+export const CHECK_IN_WHEN = 'before substantive work, including read-only investigation and planning';
 /**
  * When an agent checks out, after "Call check_out": the same for every product, and the same words as
  * the AGENTS.md line and check_out's help (2026-12-19: Codex and Claude Code checked out at turns' ends).

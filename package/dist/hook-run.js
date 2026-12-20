@@ -37,7 +37,7 @@ import { plainOf } from './say.js';
 import { newerLine } from './notices.js';
 import { recordShown } from './delivery.js';
 import { RELAY_KINDS, boardOf } from './shared/index.js';
-import { afterCompaction, askedFor, betweenSteps, metOf, news, openOf, overlapsOf, owedLine, pendingIds, seenAfter, seenWhole, shownOf, startWords, withOwed } from './briefing.js';
+import { afterCompaction, askedFor, betweenSteps, metOf, news, openOf, owedLine, pendingIds, seenAfter, seenWhole, shownOf, startWords, withOwed } from './briefing.js';
 import { afterRefusal, hereFor, homeOf, isHere } from './context.js';
 import { chatsOf, noteProcessChat, pruneBoard, rememberChatRepo, startChat } from './chat.js';
 import { copyFor, copyKey, gitFacts, noteCopy, seenByGit } from './git-facts.js';
@@ -311,7 +311,7 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
     const told = betweenSteps(board, me, work, file, readAt, product.hookChars);
     say(told.text === '' ? 'Nothing new that may interrupt this chat: what is new waits for its next check-in.' : 'Something new may interrupt this chat: for it or its person, a collision on its work, or a person\'s word.');
     // Work met here before any check-in has: kept in the chat's own file for the next call to write (no hook writes the board).
-    const met = open === null ? [] : metSince(open, file, [...overlapsOf(board, me, open).map((each) => each.work.id), ...told.met], board.now);
+    const met = open === null ? [] : metSince(open, file, told.met, board.now);
     const quietChanged = told.quiet.length !== file.quietHeld.length || told.quiet.some((id) => !file.quietHeld.includes(id));
     if (!preview && (told.text !== '' || told.rulesShown !== null || quietChanged || met.length > 0 || (readAt !== null && readAt !== file.judgedThrough))) {
         await chats.change(chat, product.id, (was) => ({

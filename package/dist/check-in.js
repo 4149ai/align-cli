@@ -316,7 +316,7 @@ export async function checkIn(given, { product, handed, cwd, from, ready, outsid
     const input = read.value;
     const paths = input.paths ?? [];
     if (paths.length === 0 && (input.on ?? []).length === 0)
-        return { text: `NOT SAVED\ncheck_in needs paths, the files you expect to change here, or on, the other resources it touches.\n\n${TOOL.help}`, ok: false };
+        return { text: `NOT SAVED\ncheck_in needs paths, the files you expect to read or change here, or on, the other resources it touches.\n\n${TOOL.help}`, ok: false };
     const call = await openCall({ tool: 'check_in', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
