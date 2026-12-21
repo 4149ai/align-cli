@@ -14,10 +14,9 @@ const THINGS = new Set(['rule', 'place', 'resource', 'note']);
 const NEWEST_ONLY = new Set(['board-name', 'board-about', 'board-colour', 'board-avatars', 'rule-order']);
 /**
  * The ids of the blobs that no longer count and that `uid` may delete: its own, and, with `anyone`,
- * anyone's when `uid` owns the board (the site; a linked computer deletes only its own, since the
- * relay lets the owner delete another's blob only on the site). `membersAsOf` is the relay's time the
- * member list was read: a profile reads as a member's who left only by a list read after its newest
- * blob. A removal whose thing is gone is listed only once the thing is gone, never in the same sweep
+ * anyone's when the admin's site performs cleanup. An agent only cleans up its own entries.
+ * `membersAsOf` is when the relay read the member list. Only a list read after the newest profile
+ * blob can establish that the member left. A removal whose thing is gone is listed only once the thing is gone, never in the same sweep
  * as the thing, so that no reader meets the removal gone while the thing is still there.
  */
 export function noLongerCounting(entries, members, uid, { membersAsOf, anyone }) {

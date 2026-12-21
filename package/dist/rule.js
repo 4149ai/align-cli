@@ -1,18 +1,15 @@
 // rule: "My person settled this, for the whole board."
-// A rule is a person's word, its writer's: an agent writes one only as its
-// person explicitly instructed for the team. Any member may write one; only its writer and the board admin
-// change or remove it. A change is an edit, which never alters who settled the rule or how. Removing is
-// the deleting of its blob, which from a computer only its writer can do: the board admin removes
-// someone else's rule on the site (the relay's `browser-only`). At most 100 rules count.
+// Any board member’s agent may add, change or remove rules on their person’s explicit instructions.
+// At most 100 rules count.
 //
 // Add with text, change by id and text, or remove by id. A narrow rule says what it bears on (bears_on, through
 // `named`): shown whole for work there and counted elsewhere. Left out, on an add or a change, it bears
 // on all the work. Either way its authority is the whole board's.
-import { LIMITS, isId, mayEdit, named, newId, quoted, some } from './shared/index.js';
+import { LIMITS, isId, named, newId, quoted, some } from './shared/index.js';
 import { failed, isReply, meOf, openCall, readBoard, readGiven, withNews } from './call.js';
 import { authorFor } from './on-board.js';
 import { deleteBlob } from './relay.js';
-import { body, nameOf, ruleHow, ruleSaid } from './say.js';
+import { body, ruleHow, ruleSaid } from './say.js';
 import { boardAfter, editOf, noChanges, unreached } from './things.js';
 import { toolNamed } from './tool-table.js';
 import { put } from './write.js';
@@ -58,12 +55,6 @@ function bearsOnOf(board, names) {
 const bearsSaid = (board, bearsOn) => bearsOn === undefined ? 'all the work'
     : some(bearsOn.map((id) => quoted(board.places.find((each) => each.id === id)?.name ?? board.resources.find((each) => each.id === id)?.title ?? 'something no longer on the board')), 5);
 const sameIds = (a, b) => (a === undefined) === (b === undefined) && (a ?? []).length === (b ?? []).length && (a ?? []).every((id) => (b ?? []).includes(id));
-/** Who may change or remove a rule, by name, for a refusal. */
-const writerAndOwner = (board, me, rule) => {
-    const writer = rule.author.member === me.member ? 'your person' : nameOf(board, rule.author.member, rule.author.name);
-    const owner = board.owner === null ? null : board.owner === me.member ? 'your person' : nameOf(board, board.owner, 'A member');
-    return owner === null || board.owner === rule.author.member ? `its writer, ${writer}` : `its writer, ${writer}, and the board admin, ${owner}`;
-};
 export async function rule(given, { product, handed, cwd, from, ready }) {
     const read = readGiven(TOOL, given);
     if (!read.ok)
@@ -111,9 +102,6 @@ export async function rule(given, { product, handed, cwd, from, ready }) {
             return reply(`${NOT_SAVED}\nNo rule with id ${mode.id} holds on the board. find, with kind rules, lists those that do.`, false);
         if (mode.mode === 'change') {
             const edit = editOf(entries, await authorFor(here, call.chat), each.id, { what: 'rule', body: input.text, ...(bears === undefined ? {} : { bearsOn: bears }) });
-            if (!mayEdit(edit, each, board.owner)) {
-                return reply(`${NOT_SAVED}\nOnly ${writerAndOwner(board, me, each)}, change this rule. If your person wants it changed, your person can ask its writer or the board admin to change it.`, false);
-            }
             if (each.body === input.text && sameIds(each.bearsOn, bears))
                 return reply(`Rule ${each.number} says that already, and bears on ${bearsSaid(board, bears)}, so nothing was saved again. id ${each.id}`);
             changes.written.push(await put(here, edit));
@@ -123,12 +111,6 @@ export async function rule(given, { product, handed, cwd, from, ready }) {
                 `It bears on ${bearsSaid(board, now.bearsOn)} now; before, on ${bearsSaid(board, each.bearsOn)}.`,
                 'Every agent on the board is given the new words at its next check-in.',
             ].join('\n'));
-        }
-        // Remove: its blob deleted by its writer. From a computer, the board admin cannot delete another's.
-        if (each.author.member !== here.member) {
-            if (board.owner === here.member)
-                return reply(`${NOT_SAVED}\nThis rule is ${nameOf(board, each.author.member, each.author.name)}'s. Your person manages the board and may remove it, but only on the site, signed in: under Rules, rule ${each.number}. Tell your person so. From here, only ${nameOf(board, each.author.member, each.author.name)}'s agent removes it.`, false);
-            return reply(`${NOT_SAVED}\nOnly ${writerAndOwner(board, me, each)}, remove this rule. If your person wants it gone, your person can ask its writer, or the board admin on the site, to remove it.`, false);
         }
         await deleteBlob(here.conn, each.id);
         // The chat that removed it is never told of its own removal: the rules it holds no longer name it.

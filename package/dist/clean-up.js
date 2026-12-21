@@ -2,8 +2,8 @@
 // that no longer count are deleted, so that what is kept for good does not grow with edits and
 // removals. What no longer counts is shared's (`noLongerCounting`), the list the site reads too.
 //
-// - Only this account's own: the relay lets the board's owner delete another's blob only on the site,
-//   signed in (`browser-only`), so the owner's site cleans up the rest.
+// - Automatic cleanup only removes this account's own entries. The admin's site cleans up the rest.
+//   Removing another member's rule requires an explicit rule command.
 // - Only while the store is whole: it has a cursor, so it has been whole since its last read of
 //   everything; nothing in it failed to open; and no read since its last read of everything was handed
 //   a blob the store did not admit (`notAdmitted`, which the store keeps), nor the read just made. A

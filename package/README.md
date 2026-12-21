@@ -20,6 +20,11 @@ partial or treeless clone never fetches what it lacks; `align status` says when 
 
 ## Changelog
 
+**0.4.5** · Any board member can ask their agent to add, edit or remove a rule.
+Open Manage in Rules to copy a prompt. Edits keep the original author and show
+who made the latest change. Update all agents on the board so they see edits
+from other members.
+
 **0.4.4** · Ask your agent to set your work roles or a teammate’s.
 Use `align roles "product" --for "Full name" --from-person` to replace a
 teammate’s roles. The board shows who set them. Open questions follow the

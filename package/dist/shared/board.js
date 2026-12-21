@@ -22,8 +22,9 @@ function wordsOf(edit) {
         case 'resource': return { title: edit.title, address: edit.address };
     }
 }
-/** An edit of a rule counts from its writer or the board's owner; of anything else, from any writer. */
-export const mayEdit = (edit, thing, owner) => edit.what === thing.t && (thing.t !== 'rule' || edit.author.member === thing.author.member || edit.author.member === owner);
+/** Any member’s agent can edit rules. Keep the writer/admin check for legacy site edits. */
+export const mayEdit = (edit, thing, owner) => edit.what === thing.t && (thing.t !== 'rule' || edit.author.agent !== undefined
+    || edit.author.member === thing.author.member || edit.author.member === owner);
 /**
  * A member's own edit of a thing, which that member rewrites rather than writing another: "a member has
  * one `edit` of a thing at most and rewrites it". The newest, if a race left two.
