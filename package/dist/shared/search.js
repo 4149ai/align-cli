@@ -30,7 +30,7 @@ function hasEvery(text, words) {
 const questionText = (each) => [each.question.body, each.question.details ?? '', ...(each.question.conflict ? [each.question.conflict.first, each.question.conflict.second].flatMap(side => [side.source, side.claim]) : []), each.question.goingWith ?? '', ...each.answers.flatMap((answer) => [answer.body, answer.details ?? ''])].join('\n');
 // ---- find
 export const KINDS = ['questions', 'notices', 'rules', 'resources', 'notes', 'places', 'work'];
-/** What is searched in each thing: its words, and for a place its folders too. */
+/** What is searched in each thing: its words, and for a place its paths too. */
 function textOf(hit) {
     switch (hit.kind) {
         case 'notices': return [hit.notice.body, hit.notice.details ?? '', ...(hit.notice.references ?? [])].join('\n');

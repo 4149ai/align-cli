@@ -473,8 +473,7 @@ function withKind(path, slash, disk) {
 const FINAL_SLASH = /[\\/]\s*$/;
 /**
  * Where a given path is and what it is stored as. `kinds`, for the paths of work and of a search: a
- * path with no wildcard is stored by what it is (`withKind`). A place's folders are folders already,
- * and are stored as given.
+ * path with no wildcard is stored by what it is (`withKind`). Place paths stay literal for files and folders.
  */
 export function pathIs(given, { cwd, here, from, kinds = true }) {
     const trimmed = given.trim();
@@ -606,34 +605,33 @@ export function sortPathsIn(given, { repo, root, kinds = true }) {
     }
     return { byRepo: kept.length === 0 ? new Map() : new Map([[repo, kept]]), roots: root === null || kept.length === 0 ? new Map() : new Map([[repo, root]]), twoCopies: new Map(), leftOut, refused, notThere };
 }
-// ---- When a folder moved (asked of git, never remembered)
-/**
- * Where a folder of a place went, when it is not there: in `ref` (the main branch where known) or in
- * the checkout. Null when it is there, or git cannot say where its files went. Found from the commit
- * that last touched it, by rename detection: the new folder most of its files moved into.
- */
-export function movedTo(root, folder, ref = mainRef(root)) {
-    const there = ref === null ? existsSync(join(root, folder)) : git(root, 'ls-tree', '-d', '--name-only', ref, '--', folder) === folder;
-    if (there)
-        return { there: true };
-    const last = git(root, 'log', '-1', '--format=%H', ...(ref === null ? [] : [ref]), '--', folder);
+// For a missing Place path, prefer an exact rename. For a directory
+// use the destination retaining the most relative file names.
+export function movedTo(root, path, ref) {
+    const last = git(root, '--literal-pathspecs', 'log', '--no-show-signature', '-1', '--format=%H', ref, '--', path);
     if (!last)
-        return { there: false, to: null };
-    const changes = git(root, 'show', '-M', '--name-status', '--format=', last) ?? '';
+        return null;
+    const changes = git(root, 'show', '--no-show-signature', '-M', '--diff-filter=R', '--name-status', '-z', '--format=', last)?.split('\0') ?? [];
     const counts = new Map();
-    const prefix = `${folder}/`;
-    for (const line of changes.split('\n')) {
-        const [status, from, to] = line.split('\t');
-        if (!status?.startsWith('R') || !from?.startsWith(prefix) || !to)
+    const prefix = `${path}/`;
+    // Each rename is three NUL-separated fields: score, old path, new path.
+    for (let i = 0; i + 2 < changes.length; i += 3) {
+        const from = changes[i + 1];
+        const to = changes[i + 2];
+        if (from === path)
+            return { to: REPOSITORY.partProblem(to, true) ? null : to };
+        if (!from.startsWith(prefix))
             continue;
         const inner = from.slice(prefix.length);
         if (!to.endsWith(`/${inner}`))
             continue;
         const moved = to.slice(0, to.length - inner.length - 1);
+        if (REPOSITORY.partProblem(moved, true))
+            continue;
         counts.set(moved, (counts.get(moved) ?? 0) + 1);
     }
     const best = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'en'))[0];
-    return { there: false, to: best?.[0] ?? null };
+    return { to: best?.[0] ?? null };
 }
 /** The main branch as this copy knows it, for a work's own range of commits; null where it knows none. */
 export function mainRef(root) {

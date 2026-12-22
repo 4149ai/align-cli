@@ -8,16 +8,16 @@
 //
 // A resource other than a repository is a title, a kind and an https address, which Align never opens;
 // its kind is read from the address where the client knows it. A repository is put on the board by
-// setup, from its clone. A place is a named part of one resource: in a repository, its folders; in any
+// setup, from its clone. A place is a named part of one resource: in a repository, its paths; in any
 // other kind, the place's name is its part, so "Roadmap > Billing" lands in the place called Billing.
 // A place is changed only by its id: given without one it is added, and a name its resource holds already
 // is refused, with that place and how to change it. A thing not given is left alone, and nothing is
 // removed but what `remove` names. Every listing and reply says who set each thing and when, and a
 // reply that changes or removes a teammate's says whose it was; any member may. A change is an edit (things.ts), so a thing is its own
-// blob and at most one more a member, however often it changes. Given new folders, or a new name
+// blob and at most one more a member, however often it changes. Given new paths, or a new name
 // elsewhere, a place keeps what it leaves as what it used to have (`was`), so earlier work there still
 // reads in it.
-import { existsSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { LIMITS, RESOURCE_KINDS, introductionOf, isBoardName, isId, named, newId, oneLine, providerOf, quoted, rulesFor, some, withoutSecrets } from './shared/index.js';
 import { failed, isReply, openCall, readBoard, readGiven, withNews } from './call.js';
@@ -84,9 +84,9 @@ export function mapSaid(board) {
         if (places.length === 0)
             lines.push(`  No places yet.${repository ? ' Break it into places with map, places.' : ''}`);
         for (const place of places) {
-            lines.push(`  ${quoted(place.name)}: ${place.about} ${setBy(place, board)}. id ${place.id}`, ...(repository ? [`    folders: ${place.parts.join(', ')}`] : []));
+            lines.push(`  ${quoted(place.name)}: ${place.about} ${setBy(place, board)}. id ${place.id}`, ...(repository ? [`    paths: ${place.parts.join(', ')}`] : []));
             if (place.was.length > 0)
-                lines.push(`    ${repository ? 'folders' : 'names'} it used to have, whose earlier work still reads here: ${place.was.join(', ')}`);
+                lines.push(`    ${repository ? 'paths' : 'names'} it used to have, whose earlier work still reads here: ${place.was.join(', ')}`);
         }
     }
     return lines.join('\n');
@@ -102,46 +102,46 @@ function whyNotSent(error) {
 }
 /** What a reply echoes of a value given, cut short. */
 const cut = (text, most = 60) => (text.length > most ? `${text.slice(0, most)}…` : text);
-/** A repository's folders given for a place, as they are stored; problems and warnings into the plan. */
-function foldersOf(given, call, cwd, from, repo, plan, label) {
+/** A repository's paths given for a place, as they are stored; problems and warnings into the plan. */
+function pathsOf(given, call, cwd, from, repo, plan, label) {
     const { here } = call;
     const sorted = here.repo !== repo.id || here.at === null
         ? sortPathsIn(given, { repo: repo.id, root: repo.root, kinds: false })
         : sortPaths(given, { cwd, here: here.at, repo: repo.id, board: here.conn.boardId, from, kinds: false, home: here.home });
     let ok = true;
     for (const { path, why } of sorted.leftOut) {
-        plan.problems.push(`${label}: the folder ${quoted(cut(path))} ${PATH_LEFT_OUT[why]}.`);
+        plan.problems.push(`${label}: the path ${quoted(cut(path))} ${PATH_LEFT_OUT[why]}.`);
         ok = false;
     }
-    // The one rule every reader holds a place's folder to: a folder it refuses would be saved and never shown.
+    // The one rule every reader holds a place's path to: a path it refuses would be saved and never shown.
     for (const { path, problem } of sorted.refused) {
-        plan.problems.push(`${label}: the folder ${quoted(cut(path))} ${problem}.`);
+        plan.problems.push(`${label}: the path ${quoted(cut(path))} ${problem}.`);
         ok = false;
     }
     for (const [other, paths] of sorted.byRepo) {
         if (other !== repo.id) {
-            plan.problems.push(`${label}: ${some(paths.map((each) => quoted(cut(each))), 3)} ${paths.length === 1 ? 'is' : 'are'} in another repository. A place's folders are all in one repository.`);
+            plan.problems.push(`${label}: ${some(paths.map((each) => quoted(cut(each))), 3)} ${paths.length === 1 ? 'is' : 'are'} in another repository. A place's paths are all in one repository.`);
             ok = false;
         }
     }
     const paths = unique(sorted.byRepo.get(repo.id) ?? []);
     if (repo.root === null && paths.length)
-        plan.warnings.push(`${label}: no local checkout is available to verify these folders. Check them in that repository.`);
+        plan.warnings.push(`${label}: no local checkout is available to verify these paths. Check them in that repository.`);
     for (const path of paths) {
         if (path.startsWith('!') || PATTERN.test(path)) {
-            plan.problems.push(`${label}: ${quoted(cut(path))} is a pattern. A place's folders are folders, named whole.`);
+            plan.problems.push(`${label}: ${quoted(cut(path))} is a pattern. Give individual files or folders without patterns.`);
             ok = false;
         }
         else if (path === '') {
-            plan.problems.push(`${label}: the repository's root is not a place's folder. Give the folders that hold what the place does.`);
+            plan.problems.push(`${label}: Give specific files or folders within the repository.`);
             ok = false;
         }
         else if (repo.root !== null) {
-            const at = join(repo.root, path);
-            if (!existsSync(at))
-                plan.warnings.push(`${label}: there is no folder ${quoted(cut(path))} in this checkout. It is saved as given; check the name.`);
-            else if (!statSync(at).isDirectory()) {
-                plan.problems.push(`${label}: ${quoted(cut(path))} is a file. A place's folders are folders: give the one it is in.`);
+            const entry = statSync(join(repo.root, path), { throwIfNoEntry: false });
+            if (!entry)
+                plan.warnings.push(`${label}: no file or folder ${quoted(cut(path))} in this checkout. It is saved as given. Check the name.`);
+            else if (!entry.isDirectory() && !entry.isFile()) {
+                plan.problems.push(`${label}: ${quoted(cut(path))} must be a regular file or folder.`);
                 ok = false;
             }
         }
@@ -307,7 +307,7 @@ function planOf(call, got, input, author, { cwd, from, checkout }) {
             if (asGiven)
                 plan.said.push(`The place ${quoted(taken.name)} is like that already, ${setBy(taken, board)}. id ${taken.id}`);
             else
-                plan.problems.push(`${label}: this resource has a place of that name already, ${quoted(taken.name)}, ${setBy(taken, board)}${into.kind === 'repository' ? `, with the folders ${taken.parts.join(', ')}` : ''}. id ${taken.id}. To change it, give that id in the place (map, places, id ${taken.id}); to add another, give it another name.`);
+                plan.problems.push(`${label}: this resource has a place of that name already, ${quoted(taken.name)}, ${setBy(taken, board)}${into.kind === 'repository' ? `, with the paths ${taken.parts.join(', ')}` : ''}. id ${taken.id}. To change it, give that id in the place (map, places, id ${taken.id}); to add another, give it another name.`);
             continue;
         }
         const match = there;
@@ -338,11 +338,11 @@ function planOf(call, got, input, author, { cwd, from, checkout }) {
         }
         if (!repository && nameAsPart(name, plan, label) === null)
             continue;
-        const parts = !repository ? [name] : place.parts === undefined ? undefined : foldersOf(place.parts, call, cwd, from, into, plan, label);
+        const parts = !repository ? [name] : place.parts === undefined ? undefined : pathsOf(place.parts, call, cwd, from, into, plan, label);
         if (parts === null)
             continue;
         if (parts !== undefined && parts.length === 0) {
-            plan.problems.push(`${label} needs at least one folder.`);
+            plan.problems.push(`${label} needs at least one file or folder.`);
             continue;
         }
         if (match === undefined) {
@@ -375,9 +375,9 @@ function planOf(call, got, input, author, { cwd, from, checkout }) {
         Object.assign(planned.find((each) => each.id === match.id), { name: newName, parts: now });
         plan.write.push(editOf(entries, author, match.id, { what: 'place', name: newName, about, ...(repository ? { parts: now } : {}), was }));
         const left = match.parts.filter((each) => !now.includes(each));
-        const word = repository ? 'folders' : 'names';
+        const word = repository ? 'paths' : 'names';
         const before = board.places.find((each) => each.id === match.id);
-        plan.done.push(`Changed the place ${quoted(match.name)}${newName === match.name ? '' : `, now ${quoted(newName)}`}, id ${match.id}${!repository || place.parts === undefined ? '' : `: its folders are ${now.join(', ')}`}${left.length === 0 ? '' : `; ${left.join(', ')} ${left.length === 1 ? 'is' : 'are'} kept as ${word} it used to have, so earlier work there still reads in it`}.${whoseItWas(before, board, author.member)}`);
+        plan.done.push(`Changed the place ${quoted(match.name)}${newName === match.name ? '' : `, now ${quoted(newName)}`}, id ${match.id}${!repository || place.parts === undefined ? '' : `: its paths are ${now.join(', ')}`}${left.length === 0 ? '' : `; ${left.join(', ')} ${left.length === 1 ? 'is' : 'are'} kept as ${word} it used to have, so earlier work there still reads in it`}.${whoseItWas(before, board, author.member)}`);
     }
     // A part two places of one resource both hold, where this call gives one of them: said, since work
     // there reads in only one, the earlier place.

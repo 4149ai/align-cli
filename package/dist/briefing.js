@@ -6,7 +6,7 @@
 //
 // Its order (2026-12-18, live work first): questions for your person, and you; the rules; what waits
 // for this chat (questions for it, notices, answers to its questions, its own still waiting, before you
-// open the pull request, work a chat of yours left open, a place whose folder is not here); who is at
+// open the pull request, work a chat of yours left open, a place whose path is not here); who is at
 // work near it (overlaps, your person's other agents and their finished work, teammates' agents, the
 // team, what is new); what was asked before; and what was handed over (must survive, asked for and
 // not done, notes). Every section with something gets its first lines before any section takes more,
@@ -313,21 +313,14 @@ function notDoneSection(input) {
     };
 }
 function movedSection(input) {
-    const { board } = input;
-    const lines = input.moved.map(({ place, folder, to }) => {
-        const found = board.places.find((each) => each.id === place);
-        const name = quoted(found?.name ?? 'A place');
-        // A whole call map takes, by the place's id, in JSON as JSON writes it: a name holding a quote or a
-        // backslash is matched all the same. Where no folder is left, the call that removes the place.
-        const parts = [...(found?.parts ?? []).filter((each) => each !== folder), ...(to === null ? [] : [to])];
-        const call = parts.length === 0 ? `map ${JSON.stringify({ remove: [place] })}` : `map ${JSON.stringify({ places: [{ id: place, name: found?.name ?? '', parts }] })}`;
-        if (to === null)
-            return `${name} lists ${folder}, which the main branch no longer holds, and git cannot say where its files went. ${parts.length === 0
-                ? `It has no other folder: if the place is gone, remove it: ${call}. If its files are elsewhere, give it that folder with map instead.`
-                : `Give it the folders it has now, adding any its files are in: ${call}`}`;
-        return `${name} lists ${folder}, which the main branch no longer holds; its files moved to ${to}. If that is right, give the place its folders as they are now: ${call}. The folder it had is kept as one it used to have, so earlier work there stays in the place.`;
+    const lines = input.moved.map(({ place, changes }) => {
+        const summary = [...changes].map(([path, to]) => to ? `${path} moved to ${to}` : `${path} is gone`);
+        const parts = [...new Set(place.parts.flatMap(path => changes.has(path) ? changes.get(path) ?? [] : path))];
+        const call = parts.length ? { places: [{ id: place.id, name: place.name, parts }] } : { remove: [place.id] };
+        const action = parts.length ? 'update the place' : 'remove the place if it is no longer needed';
+        return `${quoted(place.name)}: ${summary.join(', ')}. Check the paths, then ${action} with map ${JSON.stringify(call)}.`;
     });
-    return { title: 'PLACES WHOSE FOLDER MOVED, on the main branch', lines, most: SHOWN.agents, rest: 'find with kind resources lists the places.' };
+    return { title: 'PLACES WHOSE PATH MOVED, on the main branch', lines, most: SHOWN.agents, rest: 'find with kind resources lists the places.' };
 }
 function readySection(input, asked) {
     const { board, me, work, git } = input;

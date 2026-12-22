@@ -9,7 +9,7 @@ export const LIMITS = {
     role: 24,
     placeName: 30,
     placeAbout: 140,
-    placeFolders: 20,
+    placePaths: 20,
     placeWas: 20,
     path: 160,
     placesInResource: 20,
@@ -121,7 +121,7 @@ export const BLOBS_ON_BOARD = {
  * failing.
  */
 export const BLOB_CHARS = {
-    board: 29_000, // an edit of a place: twenty folders now and twenty it used to have
+    board: 29_000, // an edit of a place: twenty paths now and twenty it used to have
     rule: 6_000, // a rule made from an answer, with the question's words
     question: 40_000, // a conflict, its audience snapshot, interim plan and five touches
     receipt: 2_000,

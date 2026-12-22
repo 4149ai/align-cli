@@ -2,9 +2,9 @@
 // places are paths.ts's, unchanged; this file only puts them behind the one shape every kind has.
 import { overlappingPaths } from '../overlap.js';
 import { pathPlaces, sameAddress } from '../paths.js';
-import { folder, pattern } from '../validate.js';
+import { placePath, pattern } from '../validate.js';
 export const REPOSITORY = {
-    partProblem: (part, inPlace) => (inPlace ? folder : pattern)(part),
+    partProblem: (part, inPlace) => (inPlace ? placePath : pattern)(part),
     overlap: overlappingPaths,
     placesOf: pathPlaces,
     sameAddress,

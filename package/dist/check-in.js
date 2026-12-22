@@ -104,30 +104,32 @@ function holds(root, commit) {
 /** Asked again for 30 days after it finished: a work not merged by then is left as it is. */
 const RECENT_MS = 30 * 24 * 60 * 60 * 1000;
 const recent = (work) => work.finishedAt !== undefined && Date.now() - Date.parse(work.finishedAt) <= RECENT_MS;
-/**
- * The places of a repository whose folder the main branch no longer holds, as this computer knows the
- * main branch (local refs, never fetched), never the checkout, and where git says the files went. A
- * folder the main branch never held here is one this copy has not got yet: it is behind, and is told
- * nothing. Where the main branch is not known, or git cannot list its folders (a clone without its
- * trees), nothing is said of places.
- */
+// Only report paths that once existed on this copy's main branch. A
+// teammate's new path may simply be ahead of this checkout.
 export function movedPlaces(board, repo, root) {
-    const ref = mainRef(root);
-    const listed = ref === null ? null : git(root, 'ls-tree', '-r', '-d', '--name-only', ref);
-    if (ref === null || listed === null)
+    const places = board.places.filter(p => p.resource === repo);
+    const paths = [...new Set(places.flatMap(p => p.parts))];
+    if (!paths.length)
         return [];
-    const folders = new Set(listed.split('\n'));
+    const ref = mainRef(root);
+    if (!ref)
+        return [];
+    const listed = git(root, '--literal-pathspecs', 'ls-tree', '-t', '-z', '--name-only', ref, '--', ...paths);
+    if (listed === null)
+        return [];
+    const present = new Set(listed.split('\0'));
     const out = [];
-    for (const place of board.places) {
-        if (place.resource !== repo)
-            continue;
-        for (const folder of place.parts) {
-            if (folders.has(folder) || !git(root, 'log', '-1', '--format=%H', ref, '--', folder))
+    for (const place of places) {
+        const changes = new Map();
+        for (const path of place.parts) {
+            if (present.has(path))
                 continue;
-            const went = movedTo(root, folder, ref);
-            if (!went.there)
-                out.push({ place: place.id, folder, to: went.to });
+            const move = movedTo(root, path, ref);
+            if (move)
+                changes.set(path, move.to);
         }
+        if (changes.size)
+            out.push({ place, changes });
     }
     return out;
 }
@@ -605,7 +607,7 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
         ...fileNotes(call, after_, root, toldNow), ...(copy === null ? [] : [...copyBoardNote(call, after_, copy, root, toldNow), ...copyNote(copy, facts)])
     ];
     const told = briefing({
-        board: after_, me, work, byGit: seenByGit(here, chat, call.from, work?.id), repo, ...(copy === null ? {} : { root: copy.root }), git: facts, moved: copy === null || repo === null ? [] : movedPlaces(after_, repo, copy.root).filter((each) => toldOnce(call, `moved:${each.place}:${each.folder}`, toldNow)), leftOpen, leftOut, notThere: sorted.notThere,
+        board: after_, me, work, byGit: seenByGit(here, chat, call.from, work?.id), repo, ...(copy === null ? {} : { root: copy.root }), git: facts, moved: copy === null || repo === null ? [] : movedPlaces(after_, repo, copy.root).filter((each) => toldOnce(call, `moved:${each.place.id}:${JSON.stringify([...each.changes])}`, toldNow)), leftOpen, leftOut, notThere: sorted.notThere,
         team: file === null || file.owed.team, seen, whole: file === null || file.owed.rules, rulesShown: file?.rulesShown ?? [], asOf: null,
     });
     await chats.change(chat, product.id, (was) => ({

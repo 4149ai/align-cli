@@ -114,7 +114,7 @@ export function onTouches(board, on, { work = true } = {}) {
             continue;
         }
         const kind = kindOf(board, found.resource);
-        // A plain kind's place is stored as its id, a repository's as its folders.
+        // A plain kind's place is stored as its id, a repository's as its paths.
         const plain = kind !== 'repository';
         let parts = found.place === undefined ? [] : plain ? [found.place] : [...board.places.find((place) => place.id === found.place).parts];
         if (part !== null && part !== '') {

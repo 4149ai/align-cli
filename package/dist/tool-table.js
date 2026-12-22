@@ -166,7 +166,7 @@ export const TOOLS = [
                     field('name', 'Its name: "Billing".', L.placeName),
                     field('about', 'What it holds, in a sentence.', L.placeAbout),
                     field('in', 'Its resource; else the one this call adds, else the repository here.'),
-                    { name: 'parts', kind: 'texts', most: L.placeFolders, each: L.path, help: 'In a repository, its folders. Elsewhere its name is the part.', aka: 'paths' },
+                    { name: 'parts', kind: 'texts', most: L.placePaths, each: L.path, help: 'Repository folders or individual files. Prefer folders. No globs. Elsewhere its name is the part.', aka: 'paths' },
                 ],
             },
             texts('remove', 'Resources or places to remove, by id.', L.placesInResource, ID_CHARS),

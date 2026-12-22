@@ -55,7 +55,7 @@ export const PATTERN = /[*?]/;
  * A path relative to its repository's root, the one rule every writer asks before it saves and every
  * reader holds a stored part to: `/` between names, no leading `./`, no trailing `/`, never absolute
  * (`/…`, `~…`, a drive letter), never climbing out. A pattern may start with one `!`, right before the
- * path, which takes it away from the others. A folder of a place is never a pattern (no `*` or `?`, no
+ * path, which takes it away from the others. A path of a place is never a pattern (no `*` or `?`, no
  * `!`); a piece of work's paths may be.
  */
 const path = (patterns) => (value) => {
@@ -70,7 +70,7 @@ const path = (patterns) => (value) => {
         return 'must not start or end with a space';
     const away = given.startsWith('!');
     if (away && !patterns)
-        return 'must be a plain folder, not a pattern';
+        return 'must be a literal file or folder path';
     if (away && /^!(\s|!)/.test(given))
         return 'must have one ! at most, right before the path';
     const bare = away ? given.slice(1) : given;
@@ -86,10 +86,10 @@ const path = (patterns) => (value) => {
     if (names.some((name) => name === '..'))
         return 'must not climb out of its repository';
     if (!patterns && PATTERN.test(given))
-        return 'must be a plain folder, not a pattern';
+        return 'must be a literal file or folder path';
     return null;
 };
-export const folder = path(false);
+export const placePath = path(false);
 export const pattern = path(true);
 const atLeastOne = (check) => (value) => check(value) ?? (value.length === 0 ? 'must have at least one item' : null);
 /** An account's id: as the relay's documents hold it, and checked like any text, wherever one appears. */
@@ -236,7 +236,7 @@ const EDIT_ARMS = {
     place: {
         name: required(line(LIMITS.placeName)),
         about: required(line(LIMITS.placeAbout)),
-        parts: optional(atLeastOne(list(part, LIMITS.placeFolders))),
+        parts: optional(atLeastOne(list(part, LIMITS.placePaths))),
         was: required(list(part, LIMITS.placeWas)),
     },
     resource: { title: required(line(LIMITS.resourceTitle)), address: optional(url(LIMITS.url)) },

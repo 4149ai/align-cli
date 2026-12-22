@@ -323,7 +323,7 @@ export function boardOf(entries, members, now) {
     const placesByResourceId = grouped(present(of('place')), (place) => place.resource);
     const places = [];
     // One order of places everywhere: by resource, then name, then id, as Places draws them. A repository's
-    // place holds folders, and one whose folder the kind refuses is left out; every other kind's place is
+    // place holds paths, and one whose path the kind refuses is left out; every other kind's place is
     // its name, which is its one part.
     for (const resource of resources) {
         const here = [];

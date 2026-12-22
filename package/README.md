@@ -20,6 +20,12 @@ partial or treeless clone never fetches what it lacks; `align status` says when 
 
 ## Changelog
 
+**0.4.9** · Repository Places can include individual files alongside folders.
+An exact file match takes priority over its containing folder. Use the same
+`parts` list for both, including files at the repository root.
+Use 0.4.9 or later on boards with file Places. Older versions can mistakenly
+suggest removing a valid file from the map. Update before following such advice.
+
 **0.4.8** · Setup tracks each confirmed repository through mapping and
 default branch verification. Agents can suggest roles from project context
 and flag gaps in Places. A teammate’s agent joining the board can see related

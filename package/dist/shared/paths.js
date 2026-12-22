@@ -1,5 +1,5 @@
-// The repository kind's places (kinds/repository.ts): which place a path is in, the folders places used to
-// have included, so that work, notes and questions written before a folder was renamed stay in their
+// The repository kind's places (kinds/repository.ts): which place a path is in, the paths places used to
+// have included, so that work, notes and questions written before a path was renamed stay in their
 // place and nothing stored is rewritten.
 import { PATTERN } from './validate.js';
 /** Paths are compared as overlap.ts compares them: in one Unicode form and lower case. */
@@ -19,10 +19,10 @@ function plainStart(path) {
     const cut = before.slice(0, Math.max(0, before.lastIndexOf('/')));
     return cut === '' ? null : plain(cut);
 }
-const depth = (folder) => folder.split('/').length;
+const depth = (path) => path.split('/').length;
 /**
- * The place, in the same repository, with the deepest folder `start` is inside or equal to, the
- * folders places have now and those they used to have together. Of two as deep, a folder a place has
+ * The place, in the same repository, with the deepest path `start` is inside or equal to, the
+ * paths places have now and those they used to have together. Of two as deep, a path a place has
  * now wins over one a place used to have; then the earlier place, by `at` and then id.
  */
 function deepest(start, places) {
@@ -35,9 +35,9 @@ function deepest(start, places) {
         return place.at < best.place.at || (place.at === best.place.at && place.id < best.place.id);
     };
     for (const place of places) {
-        for (const [folders, now] of [[place.parts, true], [place.was, false]]) {
-            for (const folder of folders) {
-                const f = plain(folder);
+        for (const [paths, now] of [[place.parts, true], [place.was, false]]) {
+            for (const path of paths) {
+                const f = plain(path);
                 if (start !== f && !start.startsWith(`${f}/`))
                     continue;
                 const d = depth(f);
@@ -50,7 +50,7 @@ function deepest(start, places) {
 }
 /**
  * The places of a repository's paths, of `places`, which are that repository's: each path gives the one
- * place whose folder holds it, by `deepest` (the owner, 2026-12-13: "I would rather have duplicates of the
+ * place whose path matches it, by `deepest` (the owner, 2026-12-13: "I would rather have duplicates of the
  * same agents … than just having it in one place"). A pattern counts by its plain start, and one that
  * starts with a pattern (`*.ts`, or `**` and then a folder) has none and is in no place: a known limit.
  * An exclusion (`!…`) is skipped. The answer is those places in the order `places` gives them, then null,
