@@ -21,7 +21,7 @@ import { isKnown, shellWord } from './product.js';
 import { Refused, Unreachable, WontSend, fillBoardName, me, requestAccess } from './relay.js';
 import { PLAIN_FOLDER, nearSaid } from './replies.js';
 import { sealerFor } from './seal.js';
-import { confirmCreation, init, join } from './setup.js';
+import { cancelCreation, confirmCreation, init, join } from './setup.js';
 import { boardOf } from './sync.js';
 import { toolNamed } from './tool-table.js';
 const TOOL = toolNamed('boards');
@@ -36,20 +36,21 @@ export async function boards(given, { product, cwd, from, handed }) {
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
+    if (input.cancel && Object.keys(input).length !== 1)
+        return { ok: false, text: 'Review cancellation alone.' };
     if (input.confirm !== undefined && Object.keys(input).length !== 1)
         return { ok: false, text: 'Confirm the exact proposal alone. For changes, propose it again.' };
-    if (input.include && input.create === undefined)
-        return { ok: false, text: 'Use include only with create.' };
+    const proposing = input.create !== undefined || input.include !== undefined || input.space !== undefined;
     if (input.create !== undefined && !isBoardName(input.create))
         return { ok: false, text: 'Choose a board name without a private link, key or control characters. Nothing was changed.' };
-    if (input.space !== undefined && ((input.space !== 'home' && !isId(input.space)) || input.create === undefined))
-        return { ok: false, text: 'Use space with create and a Space ID or home.' };
-    if (input.create !== undefined && input.join !== undefined)
+    if (input.space !== undefined && input.space !== 'home' && !isId(input.space))
+        return { ok: false, text: 'Use a Space ID or home.' };
+    if (proposing && input.join !== undefined)
         return { text: `Give create or join, not both. Nothing was changed.\n\n${TOOL.help}`, ok: false };
     if (input.repo !== undefined && input.join === undefined && input.create === undefined)
         return { text: 'repo goes with join, when setup asked which repository of the board this one is. Nothing was changed.', ok: false };
-    if (input.repo !== undefined && input.repo !== 'new' && !isId(input.repo))
-        return { text: 'repo is the id of a repository of the board, or "new". Nothing was changed.', ok: false };
+    if (input.repo !== undefined && input.repo !== 'new' && input.repo !== 'alias' && !isId(input.repo))
+        return { text: 'repo is the id of a repository of the board, "alias" for a verified alternate address, or "new". Nothing was changed.', ok: false };
     // In the shell, an invite link goes in ALIGN_JOIN, as `align join` takes it: an argument can be seen
     // by other people on the computer, and stays in the shell's history.
     if (from === 'shell' && input.join !== undefined && !isId(input.join)) {
@@ -62,7 +63,7 @@ export async function boards(given, { product, cwd, from, handed }) {
             return await use(input.use, product, cwd, handed);
         }
         if (input.request !== undefined) {
-            if (!isId(input.request) || input.create !== undefined || input.join !== undefined || input.repo !== undefined) {
+            if (!isId(input.request) || proposing || input.join !== undefined || input.repo !== undefined) {
                 return { ok: false, text: 'Give request only a board ID. Nothing was sent.' };
             }
             const account = accountFor(homeOf(), product);
@@ -76,13 +77,15 @@ export async function boards(given, { product, cwd, from, handed }) {
             }
             return await requested(account, input.request);
         }
-        if (input.confirm === undefined && input.create === undefined && input.join === undefined)
+        if (!input.cancel && input.confirm === undefined && !proposing && input.join === undefined)
             return await list(product, cwd, from, handed);
         // Do not create or join a board and only then discover that we cannot
         // attribute the introduction to the invoking chat.
         if (from === 'server' && product.sharedProcess && !isChatId(product.chatFromMeta(handed?.meta, handed?.envelope))) {
             return { ok: false, text: `Nothing was changed. ${product.name} did not identify this chat. Run setup in the repository with the Align CLI.` };
         }
+        if (input.cancel)
+            return { ok: true, text: await cancelCreation(cwd, from === 'server' ? 'server' : 'boards') };
         return await setUp(input, product, cwd, from, handed);
     }
     catch (error) {
@@ -157,14 +160,14 @@ async function setUp(input, product, cwd, from, handed) {
     };
     const lines = [];
     const say = (text) => lines.push(text);
-    const args = input.confirm !== undefined ? '--confirm ' + input.confirm : input.create !== undefined ? `--create ${shellWord(input.create)}` : `--join ${input.join}`;
+    const args = input.confirm !== undefined ? '--confirm ' + input.confirm : input.create !== undefined ? `--create ${shellWord(input.create)}` : input.join !== undefined ? `--join ${input.join}` : '';
     const folders = (input.include ?? []).map(folder => ' --include ' + shellWord(folder)).join('');
     const again = from === 'server' ? { call: 'boards' } : { run: `align boards ${args}${folders}${input.space ? ` --space ${input.space}` : ''}${input.repo === undefined ? '' : ` --repo ${input.repo}`}` };
     const run = { from, again, byBoards: true, ...(input.space === undefined ? {} : { space: input.space }), ...(input.repo === undefined ? {} : { choice: input.repo }), ...(input.create === undefined ? {} : { name: input.create }), ...(handed === undefined ? {} : { handed }), ...(from === 'server' ? { product } : {}) };
     // Whole, or waiting on its person: either way the call did what it should (setup.ts `Ended`).
     if (input.confirm !== undefined)
         await confirmCreation(config, say, cwd, input.confirm, run);
-    else if (input.create !== undefined)
+    else if (input.join === undefined)
         await init(config, say, cwd, { own: true, run: { ...run, ...(input.include && { include: input.include }) } });
     else if (isId(input.join))
         await init(config, say, cwd, { board: input.join, run });

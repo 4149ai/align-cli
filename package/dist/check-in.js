@@ -785,10 +785,11 @@ function fileNotes(call, board, root, told) {
     const at = `${here.at.gitDir}:${here.conn.boardId}`;
     const repository = repositoriesOf(board).find((each) => each.id === here.repo);
     const remote = root === here.at.root ? remoteOf(here.at.root) : null;
-    if (repository !== undefined && copiedHere(repository, remote) && toldOnce(call, `copied:${at}:${repository.id}`, told)) {
+    if (repository !== undefined && copiedHere(repository, remote, readRecords(here.home)[here.at.gitDir]) && toldOnce(call, `copied:${at}:${repository.id}`, told)) {
         const labels = labelsOf(here.at.root);
         said.push(['ALIGN: IS THIS THE SAME REPOSITORY?', `This repository's ${BOARD_FILE} names ${quoted(repository.title)} on the board, whose address is ${repository.address}, but this clone's is ${labels.address ?? 'not an https address'}. The file may have been copied from that repository.`,
             'Ask your person once which it is, then do what they choose, here:',
+            `  verified alias or older redirect, keep the board address: ${setUpWords(call.from, here.conn.boardId, 'alias')}`,
             `  ${quoted(repository.title)} moved to this address: ${setUpWords(call.from, here.conn.boardId, repository.id)}`,
             `  another repository, to add to the board: ${setUpWords(call.from, here.conn.boardId, 'new')}`,
             'Until then, your work here is counted as that repository\'s.'].join('\n'));

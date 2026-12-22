@@ -20,6 +20,11 @@ partial or treeless clone never fetches what it lacks; `align status` says when 
 
 ## Changelog
 
+**0.4.7** · Review the board name, Space and repositories together before
+creating a board. Resume interrupted setup on the same board or use a clean
+worktree to protect local edits. Teammates can confirm a different local
+repository address without changing the address shared with the team.
+
 **0.4.6** · Agents can add a short, optional headline when accepting an
 answer or checking out work that used someone else’s contribution. The board
 groups related work and decisions into one moment and links back to the evidence.
@@ -120,11 +125,32 @@ shell. The site at `https://align.4149.ai` gives a line to paste into your agent
 It installs Align and runs `align init`. On a new computer, follow the private link to
 sign in and approve the linking code. A linked computer skips that step.
 
-Before creating a board, your agent asks you to confirm the name, Space and repositories
-in chat. To revise a proposal, run `align init --new --name "Example" --include ../another-repo`.
-Only after you confirm the proposal does the agent run `align init --confirm <proposal>`.
-If the repository has an old board reference, use `align init --new` to review replacing it.
-An existing board you can open stays connected.
+Your agent asks you to review the board name, Space and repositories together in chat.
+Align can suggest a name and related repositories from local project files. Only include
+folders you want on the board. For example, `align init --name "Example"` keeps the
+proposed Space and folders. Use `--include` once per extra folder to replace that list,
+or `--include .` to keep just this repository. Confirm the latest proposal in chat
+before your agent runs `align init --confirm <proposal>`.
+
+An existing board you can open stays connected. If your account belongs to the board
+but this computer lacks its key, recover the private invite on a linked device.
+Replacing an old reference requires your approval. When setup files have local changes,
+the proposal shows a separate Git worktree. Continue setup there and leave your edits
+in the original checkout. Keep that worktree until its setup files are merged.
+Removing it early allows a later `align init` to restore files in the original checkout.
+
+Before the first Git commit, review the proposed additions to existing instructions
+in place. Align stops if an instruction link would edit
+an unrelated file.
+
+If setup stops partway through, retry the original confirmation in its original
+folder. If the files changed or the proposal expired, run `align init --new`
+there to review setup again on the same board. For the boards tool, repeat
+`create` with the same name. Reconnect the original account if prompted.
+If you can no longer finish, `align init --cancel` or the boards tool with
+`cancel: true` proposes discarding local setup progress. Review and confirm
+that separately. The board may already exist. Its key, files and worktrees stay
+in place. A verified repository alias stays local even when restoring a missing marker.
 
 Watch the introduction on the private setup page or stay in chat. Keep that link private.
 It holds the board’s key after the `#`. When setup finishes the page opens the board,
@@ -135,6 +161,10 @@ the invite link: the site shows a line for their agent, `ALIGN_JOIN='<link>' ali
 person at a terminal runs `align join -` and pastes the link. Setup writes `.align-board` at the
 root of the repository. Commit it: it holds the board's id and the repository's, and opens nothing
 without the key.
+
+If your clone uses a different address, check whether it is a fork, a move or an
+alias. For a verified alias, choose `--repo alias` when prompted. This keeps the
+team's address and remembers the alternate address on this computer.
 
 To ask for an invitation, run `align boards --request <board-id>` on a linked computer.
 Use the board ID from a trusted teammate or the board field in `.align-board`. Your agent

@@ -408,11 +408,13 @@ export function findRepository(clone, repositories) {
 /**
  * Whether the file was copied here from another repository: its `repo` id is one the board has with
  * another web address than this clone's. The client then writes nothing and puts it to the person
- * once: this is that repository moved, or another repository to add to the board. A clone with no
+ * once. An explicitly confirmed alias is valid only for the recorded pair. A clone with no
  * remote, or one with no web address (a clone of a folder on this computer), is taken at its word.
  */
-export function copiedHere(repository, remote) {
+export function copiedHere(repository, remote, record) {
     const shown = shownUrl(remote);
+    if (record?.repo === repository.id && record.alias && shown && repository.address && sameAddress(record.alias.local, shown) && sameAddress(record.alias.shared, repository.address))
+        return false;
     return repository.address !== undefined && shown !== undefined && !sameAddress(repository.address, shown);
 }
 /** What a path left out means, in words for the agent. */

@@ -29,7 +29,7 @@ import { newsNow, waitFor } from './news-wait.js';
 import { ROLES_HELP, roles } from './roles.js';
 import { INTRO_HELP, intro, introductionTarget, notTheWork } from './intro.js';
 import { feedback, feedbackCommand } from './feedback.js';
-import { CARRY_ON, confirmCreation, droppedWords, forgetWaiting, forgetWhatRanOut, init, join, keepWaiting, keyWarning, login, logout, open, pendingLink, waitingHere } from './setup.js';
+import { CARRY_ON, cancelCreation, confirmCreation, droppedWords, forgetWaiting, forgetWhatRanOut, init, join, keepWaiting, keyWarning, login, logout, open, pendingLink, waitingHere, waitingOf } from './setup.js';
 import { homeOf } from './context.js';
 import { hostWake, keepListeningFromShell } from './wake.js';
 import { whichBoard } from './paths.js';
@@ -48,9 +48,10 @@ align init --board <id>
 align init --board <id> --in "<folder>"
                      the same for the repository checked out in that folder, from where you are: at setup,
                      the team's other repositories come on the board so, and your introduction goes on there
-align init --space <id|home>  make a board in the selected Space
+align init --space <id|home>  propose a board in the selected Space
 align init --new [--name "<name>"] [--include "<folder>" ...]
                      propose a new board with this and any named additional repositories
+align init --cancel  review stopping an interrupted setup without deleting board data
 align init --confirm <proposal>  only after your person confirms this proposal in chat
 align join           link if needed, and join the board whose link is in ALIGN_JOIN
 align join -         the same, reading the link from standard input
@@ -61,8 +62,8 @@ align join '<link>'  the same, but other people on a shared computer can see the
                      files they changed; --no-tools sets up without them
 align intro          carries on an init or join that waited for a person, with what it was given
 align intro --link   show the private link and code again while setup is waiting in this repository
-align intro --repo <id>|new
-                     when setup asks which repository of the board this one is: that one, or another to add
+align intro --repo <id>|alias|new
+                     when setup asks which repository of the board this one is: moved, a verified alias, or another to add
 align open           open this repository's board in the browser, and print its private link containing the key
 align open <id>      the same for the board with this id
 align boards         your person's boards, and which one this repository is on. Also --create "<name>",
@@ -401,8 +402,14 @@ async function main() {
     if (command === 'logout')
         return logout(config, say);
     if (command === 'init' || command === 'join') {
-        const options = { confirm: { type: 'string' }, name: { type: 'string' }, include: { type: 'string', multiple: true }, space: { type: 'string' }, board: { type: 'string' }, new: { type: 'boolean' }, repo: { type: 'string' }, in: { type: 'string' } };
+        const options = { cancel: { type: 'boolean' }, confirm: { type: 'string' }, name: { type: 'string' }, include: { type: 'string', multiple: true }, space: { type: 'string' }, board: { type: 'string' }, new: { type: 'boolean' }, repo: { type: 'string' }, in: { type: 'string' } };
         const { values, positionals } = parseArgs({ args: tied(given, options), options, strict: true, allowPositionals: command === 'join' });
+        if (values.cancel) {
+            if (command !== 'init' || Object.keys(values).length !== 1 || withoutTools)
+                throw new Problem('Use align init --cancel alone.');
+            say(await cancelCreation(cwd, 'init'));
+            return 0;
+        }
         if (values.confirm !== undefined) {
             if (command !== 'init' || Object.keys(values).length !== 1)
                 throw new Problem('Use align init --confirm <proposal> alone, after your person confirms.');
@@ -432,8 +439,8 @@ async function main() {
         }
         const at = values.in === undefined ? cwd : resolve(cwd, values.in);
         const repo = values.repo;
-        if (repo !== undefined && repo !== 'new' && !isId(repo))
-            throw new Problem('--repo is the id of a repository of the board, or "new". Nothing was changed.');
+        if (repo !== undefined && repo !== 'new' && repo !== 'alias' && !isId(repo))
+            throw new Problem('--repo is the id of a repository of the board, "alias" for a verified alternate address, or "new". Nothing was changed.');
         const link = command === 'join' ? (positionals[0] === '-' ? await readLink(config.interactive) : positionals[0] ?? JOIN_LINK) : undefined;
         // A line setup prints for the agent to run next goes on in that folder: the same --board and --in.
         const again = values.in === undefined ? undefined : `align init --board ${values.board} --in ${quoteWord(values.in)}`;
@@ -458,8 +465,8 @@ async function main() {
         if (waiting !== null) {
             const { left } = waiting;
             const repo = given[1] ?? left.repo;
-            if (repo !== undefined && repo !== 'new' && !isId(repo))
-                throw new Problem('--repo is the id of a repository of the board, or "new". Nothing was changed.');
+            if (repo !== undefined && repo !== 'new' && repo !== 'alias' && !isId(repo))
+                throw new Problem('--repo is the id of a repository of the board, "alias" for a verified alternate address, or "new". Nothing was changed.');
             const { repo: _was, ...rest } = left;
             return await setUp({ ...config, ...(left.noTools ? { withoutTools: true } : {}) }, say, { ...rest, ...(repo === undefined ? {} : { repo }) });
         }
@@ -484,6 +491,13 @@ const quoteWord = (word) => (/^[\w./~-]+$/.test(word) ? word : `'${word.replaceA
  */
 async function setUp(config, say, left, againLine) {
     const home = homeOf();
+    // A plain init must not replace a teammate's join while they approve its code.
+    if (left.command === 'init' && !left.own && left.board === undefined && left.space === undefined) {
+        const pending = waitingHere(home, left.cwd);
+        if (pending?.here && pending.left.command === 'join') {
+            throw new Problem('A join is already waiting in this repository. Run align intro here to continue it.');
+        }
+    }
     let dropped = null;
     try {
         dropped = keepWaiting(home, left); // a carry-on keeps the first try's time and folder
@@ -505,7 +519,9 @@ async function setUp(config, say, left, againLine) {
     catch (error) {
         // Refused or wrong, it is not carried on. Anything else, the relay out of reach or its answer lost,
         // may have left a board made: what waits keeps its key, and align intro tries again with it.
-        if (error instanceof Refused || error instanceof Problem)
+        // A rejected edit (for example a mistyped folder) must not throw away
+        // the Space and repositories of the last valid proposal.
+        if ((error instanceof Refused || error instanceof Problem) && !waitingOf(home)?.proposal)
             forgetWaiting(home);
         throw error;
     }

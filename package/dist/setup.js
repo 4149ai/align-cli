@@ -17,6 +17,8 @@
 // computer is linked, then in `waiting` (`welcomed`) until that setup is done. A setup for another
 // board hands its own page and says it replaces the one sent before; once linked, a setup that
 // replaces the one whose page is open says that page will not show a board.
+import { beginCreation, checkpoint, creationAt, creationLock, finishCreation, resume } from './creation-state.js';
+import { candidate, guardCheckout, preflight, prepare, resumedRepository } from './creation-repository.js';
 import { candidates, propose, proposalText } from './board-proposal.js';
 import { launch, openForSetup, openingPage } from './browser.js';
 import { realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,7 +26,7 @@ import { dirname, join as joinPath } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DISPLAY, completionMessage, copyOf, linkingMessage } from './onboarding.js';
-import { AVATAR_STYLES, DEFAULT_RETENTION_DAYS, boardOf as boardNow, hashAccessToken, hashDeviceToken, isId, newDeviceToken, newId, ownEdit, quoted, readCode, showCode } from './shared/index.js';
+import { AVATAR_STYLES, DEFAULT_RETENTION_DAYS, boardOf as boardNow, hashAccessToken, hashDeviceToken, isId, newDeviceToken, newId, ownEdit, quoted, sameAddress, readCode, showCode } from './shared/index.js';
 import { adaptersAtSetup } from './adapters.js';
 import { agentNote } from './agent-settings.js';
 import { DEFAULT_RELAY, Problem } from './config.js';
@@ -32,7 +34,7 @@ import { hereFor, homeOf, isHere } from './context.js';
 import { chatOf } from './chat.js';
 import { productNamed, productOf } from './products/index.js';
 import { MISSING, boardsHeld, deviceOf, forgetBoard, joinLinkOf, linksWaiting, readJson, saveAccount, saveDevice, saveJoinLink, where, writeJson, writeWhole } from './home.js';
-import { BOARD_FILE, SETUP_FILES, copiedHere, existingFolder, readBoardFile, findRepository, labelsOf, git, linkedOut, pendingMove, recordRepo, remoteOf, repoAt, ruleSaid, whichBoard } from './paths.js';
+import { BOARD_FILE, SETUP_FILES, copiedHere, existingFolder, findRepository, labelsOf, git, linkedOut, pendingMove, readBoardFile, readRecords, recordRepo, remoteOf, repoAt, ruleSaid, whichBoard } from './paths.js';
 import { repositoriesOf } from './resources/index.js';
 import { Refused, createBoard, joinBoard, me, startLinking, unlink } from './relay.js';
 import { NotAJoinLink, boardOfJoinLink, newJoinLink, sealerFor, welcomeLink, welcomePage } from './seal.js';
@@ -311,8 +313,15 @@ Your person linked this computer on the welcome page of the board that the setup
 export const keepWaiting = (home, waiting) => {
     const root = waiting.root ?? rootFor(waiting.cwd);
     const was = waitingOf(home);
+    // A confirmed request may already have reached the relay. Keep its exact
+    // proposal and key together until a retry can check ownership.
+    if (waiting.command === 'init' && !waiting.board && !waiting.made && initIn(was, root) && was.attempted)
+        return null;
     const carried = waiting.command === 'init' && waiting.made === undefined && initIn(was, root) && was.made !== undefined
-        ? { made: was.made, at: waiting.at ?? was.at, ...(was.welcomed === undefined ? {} : { welcomed: was.welcomed }) }
+        ? { made: was.made, at: waiting.at ?? was.at,
+            ...(was.by === waiting.by && was.proposal && !waiting.board ? { proposal: was.proposal, ...(was.noTools && { noTools: true }) } : {}),
+            ...(was.welcomed === undefined ? {} : { welcomed: was.welcomed }),
+        }
         : {};
     const record = { ...waiting, root, at: waiting.at ?? Date.now(), ...carried };
     writeJson(where(home).waiting, record, { sync: true });
@@ -551,14 +560,14 @@ const repositorySaid = (each) => `${quoted(each.title)}${each.address === undefi
  * remote's address, else by name. Where that cannot be told, or the file
  * names a repository with another address, it writes nothing and puts the question to the person.
  */
-async function setUpRepo(home, say, at, account, joinLink, { creating = false, choice, again, handed, product = productOf(process.env) }) {
+async function setUpRepo(home, say, at, account, joinLink, { step, guard, choice, again, handed, product = productOf(process.env) }) {
     const sealer = await sealerFor(account.relay, joinLink);
     const conn = { ...account, boardId: sealer.boardId, accessToken: sealer.accessToken };
     // Nothing is written in the repository until setup knows what to write: the board is named to
     // hereFor, not found through the file.
     // Which repository of the board this is, as every route judges it (paths.ts, whichBoard): a file
     // on the default branch or in the working tree that names this board already is not written again.
-    const before = whichBoard(home, at.root, () => true);
+    const before = whichBoard(home, at.root, () => true, false);
     const known = before.on && before.board === sealer.boardId ? before.repo : null;
     const here = await hereFor({ home, folder: at.root, product, board: sealer.boardId });
     if (!isHere(here))
@@ -572,19 +581,28 @@ async function setUpRepo(home, say, at, account, joinLink, { creating = false, c
     const { chat } = chatOf({ home, product, ...(handed === undefined ? {} : { handed }) });
     const choose = (verb) => (choice === undefined ? '' : verb);
     const withRepo = (id) => ('run' in again ? `${again.run} --repo ${id}` : `${again.call} again with repo "${id}"`);
-    if (choice !== undefined && choice !== 'new' && !repositories.some((each) => each.id === choice)) {
+    if (choice !== undefined && choice !== 'new' && choice !== 'alias' && !repositories.some((each) => each.id === choice)) {
         throw new Problem(`No repository of this board has the id ${choice}. Its repositories: ${repositories.map(repositorySaid).join('; ') || 'none yet'}. Nothing was written in this repository.`);
     }
     let repo = null;
     let moved = false;
     const named = known === null ? undefined : repositories.find((each) => each.id === known);
-    if (named !== undefined) {
+    const record = readRecords(home)[at.gitDir];
+    if (choice === 'alias' && (!named || !copiedHere(named, remote))) {
+        throw new Problem('An alias needs a known repository marker and two different addresses. Nothing was changed in this repository.');
+    }
+    if (step) {
+        // Use the preallocated ID on replay, even when this repository has no URL.
+        repo = entries.some(e => e.t === 'resource' && e.kind === 'repository' && e.id === step.repo) ? step.repo : null;
+    }
+    else if (named !== undefined) {
         // The file names a repository of the board. Copied from another repository, its address is another.
-        if (copiedHere(named, remote) && choice === undefined) {
+        if (copiedHere(named, remote, record) && choice === undefined) {
             say([
                 'NOTHING WAS WRITTEN IN THIS REPOSITORY YET. IS THIS THE SAME REPOSITORY?',
                 `This repository's ${BOARD_FILE} names ${repositorySaid(named)} on the board, but this clone's address is ${labels.address ?? 'not an https address'}. The file may have been copied here from that repository.`,
                 'Ask your person which it is, then run what they choose:',
+                `  verified alias or older redirect, keep the board address: ${withRepo('alias')}`,
                 `  ${quoted(named.title)} moved to this address: ${withRepo(named.id)}`,
                 `  another repository, to add to the board: ${withRepo('new')}`,
             ].join('\n'));
@@ -593,7 +611,7 @@ async function setUpRepo(home, say, at, account, joinLink, { creating = false, c
         if (choice === 'new')
             repo = null;
         else {
-            repo = choice ?? named.id;
+            repo = choice === 'alias' ? named.id : choice ?? named.id;
             moved = choice === named.id && copiedHere(named, remote);
         }
     }
@@ -613,12 +631,13 @@ async function setUpRepo(home, say, at, account, joinLink, { creating = false, c
         }
         repo = found[0]?.id ?? null;
     }
+    guard?.();
     let added = false;
     if (repo === null) {
         // Its name and address as labels (paths.ts, labelsOf): https only, with no user name or token.
-        const entry = { t: 'resource', kind: 'repository', id: newId(), author: await authorFor(here, chat), ...labels };
+        const entry = { t: 'resource', kind: 'repository', id: step?.repo ?? newId(), author: await authorFor(here, chat), ...labels };
         // Pick once on creation. A retry or another repository joining must leave the team's choice alone.
-        if (creating && !entries.some((each) => each.t === 'board-avatars')) {
+        if (step && !entries.some((each) => each.t === 'board-avatars')) {
             const style = AVATAR_STYLES[Math.floor(Math.random() * AVATAR_STYLES.length)];
             await put(here, { t: 'board-avatars', id: newId(), author: entry.author, style });
         }
@@ -630,6 +649,7 @@ async function setUpRepo(home, say, at, account, joinLink, { creating = false, c
         // The person said it is that repository, moved: its address is this clone's from now on.
         await put(here, { t: 'edit', id: ownEdit(entries, here.member, repo)?.id ?? newId(), author: await authorFor(here, chat), of: repo, what: 'resource', title: labels.title, address: labels.address });
     }
+    guard?.();
     if (linkedOut(at.root, BOARD_FILE))
         throw new Problem(`${BOARD_FILE} in this repository is a link to a file outside it, so Align did not write it.`);
     // Where the default branch carries the repository's file for this board, its files are the default
@@ -637,15 +657,21 @@ async function setUpRepo(home, say, at, account, joinLink, { creating = false, c
     // from before them, where an untracked file would stop a checkout or a merge. Elsewhere the file is
     // written where nothing here names the repository on this board; never one a repository left (paths.ts).
     const onDefault = before.on && before.by.rule === 'default' && known === repo ? before.by.branch : null;
-    const writeBoardFile = onDefault === null && (known !== repo || (before.on && before.by.rule === 'record'));
+    const local = readBoardFile(at.root);
+    const writeBoardFile = onDefault === null && (step
+        ? !(local && 'board' in local && local.board === sealer.boardId && local.repo === repo)
+        : known !== repo || (before.on && before.by.rule === 'record'));
     if (writeBoardFile)
-        writeFileSync(joinPath(at.root, BOARD_FILE), boardFileText(sealer.boardId, repo));
-    recordRepo(home, at, { board: sealer.boardId, repo });
+        writeFileSync(joinPath(at.root, BOARD_FILE), boardFileText(sealer.boardId, repo), { flag: local ? 'w' : 'wx' });
+    const alias = named?.address && labels.address && repo === named.id && !moved &&
+        (choice === 'alias' || (record?.repo === repo && record.alias && sameAddress(record.alias.local, labels.address) && sameAddress(record.alias.shared, named.address)))
+        ? { local: labels.address, shared: named.address } : undefined;
     const main = onDefault?.replace(/^refs\/(remotes|heads)\//, '');
     const did = onDefault === null ? [...writeInstruction(at.root)]
         : (git(at.root, 'show', `${onDefault}:AGENTS.md`) ?? '').includes(MARK)
             ? [{ file: 'AGENTS.md', changed: false, line: `The default branch carries this repository's ${BOARD_FILE} and its AGENTS.md line, so nothing was written in this copy: a merge of ${main} brings them.` }]
             : [{ file: 'AGENTS.md', changed: false, line: `The default branch carries this repository's ${BOARD_FILE}, so nothing was written in this copy, but its AGENTS.md has no Align line: on your person's say, in a copy up to date with ${main}, on a new branch, add this paragraph to AGENTS.md, then commit and merge it: ${JSON.stringify(INSTRUCTION)}` }];
+    recordRepo(home, at, { board: sealer.boardId, repo, ...(alias && { alias }) });
     for (const { line } of did)
         say(line);
     const repoName = repositories.find((each) => each.id === repo)?.title ?? labels.title;
@@ -656,7 +682,7 @@ async function setUpRepo(home, say, at, account, joinLink, { creating = false, c
     const moving = before.on && before.board !== sealer.boardId && before.by.rule === 'default' ? { from: before.board, branch: before.by.branch.replace(/^refs\/(remotes|heads)\//, '') } : undefined;
     if (moving !== undefined)
         say(`The repository moves to this board once ${BOARD_FILE} is committed and merged into ${moving.branch}; until then it stays on the board ${moving.from}. On your person's say, commit ${BOARD_FILE} and merge it.`);
-    return { changed: [...(writeBoardFile ? [BOARD_FILE] : []), ...did.filter(({ changed }) => changed).map(({ file }) => file)], repoName, repo, added, ...(moving === undefined ? {} : { moving }) };
+    return { changed: [...new Set([...(step?.changed ?? []), ...(writeBoardFile ? [BOARD_FILE] : []), ...did.filter(({ changed }) => changed).map(({ file }) => file)])], repoName, repo, added, ...(moving === undefined ? {} : { moving }) };
 }
 /** "a, b and c" */
 const listed = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
@@ -684,8 +710,9 @@ async function closing(config, say, cwd, asked, { changed, team, from, made, int
     const warning = keyWarning(config, homeOf());
     if (warning !== '')
         say(warning);
-    // Set up, from the shell or from the boards tool: nothing waits any more, and its link is off the disk.
-    forgetWaiting(homeOf());
+    // Creation keeps its checkpoint through the final introduction handoff.
+    if (!made)
+        forgetWaiting(homeOf());
     // Another repository for an introduction this chat is making: the person watches already, the tools
     // and hooks were set up with the first, and the agent carries its introduction on into this one.
     if (!introduction.started && introduction.added) {
@@ -750,7 +777,7 @@ const onAnotherBoard = (named, wanted) => new Problem([
 export const moveSaid = (board) => `in a copy of it on a new branch, write ${BOARD_FILE} as the one line "board: ${board}", run align init --board ${board} there, then commit ${BOARD_FILE} and merge it into the default branch. Until it is merged, the repository stays on the board it is on.`;
 /** A copy whose own working tree names the board asked for: a move under way (moveSaid), which init and join carry on. Judged as every route judges it (paths.ts, `whichBoard`). */
 const moving = (home, at, board) => {
-    const found = whichBoard(home, at.root, () => true);
+    const found = whichBoard(home, at.root, () => true, false);
     return found.on && (found.board === board || (found.note?.kind === 'branch-names-another' && found.note.board === board));
 };
 /**
@@ -758,13 +785,13 @@ const moving = (home, at, board) => {
  * refuse there in one line, since a file written on that old head would be void.
  */
 const fromBeforeTheLeave = (home, at) => {
-    const found = whichBoard(home, at.root, () => true);
+    const found = whichBoard(home, at.root, () => true, false);
     if (!found.on && found.left?.before === true)
         throw new Problem(`This copy is from before the repository left its board, so nothing was changed: bring it up to ${found.left.branch} first, then run this again.`);
 };
 /** The board this repository is on, and by which rule, as every route judges it (paths.ts, `whichBoard`); a damaged file or none is null. */
 const boardNamed = (home, at) => {
-    const found = whichBoard(home, at.root, () => true);
+    const found = whichBoard(home, at.root, () => true, false);
     return found.on ? { board: found.board, repo: found.repo, by: found.by } : null;
 };
 /**
@@ -784,10 +811,43 @@ const inRepository = (cwd, say) => {
         say(`Setup writes at the repository's root, ${at.root}, not in ${existingFolder(cwd)}: a marker below a repository's root is never read.`);
     return at;
 };
+// A missing folder or unavailable account must not lock a checkout forever.
+// A fresh, separate confirmation only discards local progress, never a key.
+export async function cancelCreation(cwd, source, id) {
+    const home = homeOf();
+    const root = rootFor(cwd);
+    const unlock = await creationLock(home);
+    try {
+        const state = creationAt(home, root);
+        if (!state)
+            throw new Problem('There is no interrupted board creation in this checkout.');
+        if (id === undefined) {
+            const cancel = { id: newId(), until: Date.now() + DAY };
+            checkpoint(home, { ...state, cancel });
+            const confirm = source === 'server' ? 'boards with confirm "' + cancel.id + '" alone' : 'align ' + source + ' --confirm ' + cancel.id;
+            return 'Stop setup in ' + quoted(root) + '? This forgets only local setup progress. The board may already exist. Its saved key, files and worktrees stay in place. Starting over may create a second board. Ask your person first. Only after approval, run ' + confirm + '.';
+        }
+        if (state.cancel?.id !== id || Date.now() >= state.cancel.until)
+            throw new Problem('Review cancellation again before confirming.');
+        const left = waitingOf(home);
+        if (initIn(left, root) && (!left.made || boardOfLeft(left) === state.board))
+            forgetWaiting(home);
+        finishCreation(home, root);
+        return 'Stopped local setup. No board, key or repository files were removed.';
+    }
+    finally {
+        unlock();
+    }
+}
 /** Only this local, unexpired proposal can be accepted. Never combine a yes with edited options. */
 export async function confirmCreation(config, say, cwd, id, run) {
     const home = homeOf();
-    const pending = waitingOf(home);
+    const state = creationAt(home, rootFor(cwd));
+    if (state?.cancel?.id === id) {
+        say(await cancelCreation(cwd, run.from === 'server' ? 'server' : run.byBoards ? 'boards' : 'init', id));
+        return 'done';
+    }
+    const pending = state ? resume(home, state) : waitingOf(home);
     const plan = pending?.proposal;
     if (!plan || !isId(id) || plan.id !== id || plan.repositories[0]?.root !== rootFor(cwd) ||
         Boolean(pending?.by === 'boards') !== Boolean(run.byBoards)) {
@@ -801,13 +861,22 @@ export async function init(config, say, cwd, { board, own = false, run = { from:
     const home = homeOf();
     const at = inRepository(cwd, say);
     fromBeforeTheLeave(home, at);
-    if (board === undefined) {
+    const state = creationAt(home, at.root);
+    const prior = state ? resume(home, state) : waitingOf(home);
+    const cancel = run.from === 'server' ? 'boards with cancel true' : run.byBoards ? 'align boards --cancel' : 'align init --cancel';
+    const retry = board === undefined && initIn(prior, at.root) && prior.attempted ? prior : undefined;
+    if (retry?.proposal && !run.confirm && !own) {
+        const resume = retry.by === 'boards' && run.from === 'server' ? 'boards with confirm "' + retry.proposal.id + '"'
+            : 'align ' + (retry.by ?? 'init') + ' --confirm ' + retry.proposal.id;
+        throw new Problem('Creation was interrupted. Resume the confirmed board with ' + resume + ' from this folder. If the files changed, review again with ' + (retry.by === 'boards' ? 'boards with create and the same name.' : 'align init --new.') + ' To review stopping local setup, run ' + cancel + '.');
+    }
+    if (board === undefined && !retry) {
         const current = whichBoard(home, at.root, id => joinLinkOf(home, id) !== null, false);
         if (!current.on && current.pending)
             throw new Problem(pendingMove(current.pending));
     }
     const named = boardNamed(home, at);
-    if (own && named !== null && joinLinkOf(home, named.board) !== null)
+    if (own && !retry && named !== null && joinLinkOf(home, named.board) !== null)
         throw onAnotherBoard(named);
     // A new board has no repositories, so no id can name one: refused before the board is made.
     if (own && run.choice !== undefined && run.choice !== 'new')
@@ -822,108 +891,203 @@ export async function init(config, say, cwd, { board, own = false, run = { from:
             throw new Problem('This computer does not have the key of a board with that id. Run "align init" to see those it has, or align join with a join link from someone on it. Nothing was made.');
         return join(config, say, cwd, link, run);
     }
-    if (!own && named !== null) {
+    // The website supplies the chosen Space. Keep it through a stale-marker
+    // review, while a connected repository still opens its existing board.
+    if (!own && !retry && named) {
         const link = joinLinkOf(home, named.board);
-        if (!link)
-            throw new Problem(`This repository references board ${named.board}. This computer has no key, so it cannot verify that the board still exists. No request was sent and no new board was made. For a new board, run align init --new to review replacing the reference. Only for joining, ask a teammate for the private join line.`);
-        if (named.by.rule === 'record') {
-            say(`This repository's ${BOARD_FILE} was missing. This computer noted that it is on the board ${named.board}, so it is written again.`);
-            return join(config, say, cwd, link, { ...run, ...(run.choice ?? named.repo) === null ? {} : { choice: (run.choice ?? named.repo) } });
-        }
-        return join(config, say, cwd, link, run);
+        if (link)
+            return join(config, say, cwd, link, run);
+        // A plain init in a teammate's clone must stop before device linking.
+        if (run.space === undefined)
+            throw new Problem(`This repository references board ${named.board}. This computer has no key, so it cannot verify that the board still exists. No request was sent and no new board was made. To join, ask a teammate for the private join line. To review replacing an old reference, run align init --new.`);
     }
     const linked = await ensureLinked(config, home, say, run.again, undefined, (relay) => madeFor(home, cwd, own, relay, run.byBoards === true, say));
     if (!linked)
         return 'waiting';
-    const targets = candidates(cwd, run.include ?? [], folder => inRepository(folder, say));
-    const repositories = targets.map(target => {
+    // Serialize proposal replacement and confirmation, including two processes
+    // confirming the same revision. This is separate from all board data locks.
+    const unlock = await creationLock(home);
+    try {
+        return await create(config, say, cwd, at, linked, own, run, version);
+    }
+    catch (error) {
+        if (error instanceof Problem && creationAt(home, at.root)) {
+            throw new Problem(error.message + ' If you cannot resume, review stopping local setup with ' + cancel + '.');
+        }
+        throw error;
+    }
+    finally {
+        unlock();
+    }
+}
+async function create(config, say, cwd, at, linked, own, run, version) {
+    const home = homeOf();
+    const state = creationAt(home, at.root);
+    if (state?.cancel) {
+        delete state.cancel;
+        checkpoint(home, state);
+    }
+    const pending = state ? resume(home, state) : waitingOf(home);
+    const saved = pending?.proposal;
+    const draft = saved?.uid === linked.uid && saved.repositories[0]?.root === at.root &&
+        Boolean(pending?.by === 'boards') === Boolean(run.byBoards) && pending?.made &&
+        new URL(pending.made).origin === linked.account.relay ? saved : undefined;
+    if (state && !draft)
+        throw new Problem('Resume with the original account and ' + (state.byBoards ? 'boards command.' : 'align init command.') + ' The original board key is still saved.');
+    if (run.confirm && draft?.id !== run.confirm)
+        throw new Problem('No matching proposal. Review the latest proposal first.');
+    const attempted = draft && pending?.attempted ? boardOfLeft(pending) : null;
+    const existing = attempted ? await ownedBoard(linked.account, attempted) : undefined;
+    const include = run.include ?? draft?.repositories.slice(1).map(r => r.root) ?? [];
+    const id = run.confirm ?? newId();
+    const inspect = (folder) => inRepository(folder, say);
+    const resumed = new Map();
+    const repositories = candidates(cwd, include, inspect).map((target, index) => {
         fromBeforeTheLeave(home, target);
+        const reviewed = draft?.repositories[index];
+        if (attempted && (!reviewed || target.root !== reviewed.root || target.gitDir !== reviewed.gitDir)) {
+            throw new Problem('Resume setup in the original repositories. Check their paths and Git folders before retrying.');
+        }
+        if (existing && reviewed) {
+            const prior = resumedRepository(home, existing.boardId, reviewed, target, inspect, state?.steps[index]?.repo);
+            if (prior) {
+                resumed.set(prior.root, prior.repo);
+                return reviewed;
+            }
+        }
         const found = whichBoard(home, target.root, () => true, false);
         if (!found.on && found.why === 'malformed')
             throw new Problem(found.problem ?? 'Fix the unreadable board file before setup.');
-        if (found.on) {
-            if (joinLinkOf(home, found.board) !== null || found.note?.kind === 'branch-names-another')
-                throw onAnotherBoard(found);
-            const file = readBoardFile(target.root);
-            if (found.by.rule === 'default' && (!file || !('board' in file) || file.board !== found.board || git(target.root, 'status', '--porcelain', '--', BOARD_FILE) !== '')) {
-                throw new Problem('The board file has local changes or differs from the default branch. Review it in a clean checkout first.');
-            }
-        }
-        return { ...target, ...labelsOf(target.root), previous: found.on ? found.board : null };
+        const restoring = found.on && found.board === attempted && found.by.rule === 'record';
+        if (found.on && !restoring && joinLinkOf(home, found.board))
+            throw onAnotherBoard(found);
+        const repo = candidate(target, found.on && !restoring ? found.board : null, id + '-' + (index + 1));
+        if (repo.local && joinLinkOf(home, repo.local))
+            throw new Problem(pendingMove(repo.local));
+        return repo;
     });
-    if (repositories.some(r => r.previous)) {
+    if (attempted && draft && (repositories.length !== draft.repositories.length || (run.name && run.name !== draft.name) ||
+        (existing && run.space && run.space !== draft.space)))
+        throw new Problem('Finish the original board before changing its name, Space or repositories.');
+    const referenced = new Set(repositories.flatMap(r => [r.previous, r.local]).filter(Boolean));
+    if (referenced.size) {
         const person = await me(linked.account);
-        if (!person.linked || repositories.some(r => person.boards.some(b => b.boardId === r.previous))) {
+        if (!person.linked || person.boards.some(b => referenced.has(b.boardId))) {
             throw new Problem('Your account is already on the referenced board. Open it on a linked device to recover the private join instructions. No access request was sent.');
         }
     }
-    const proposal = await propose(linked.account, linked.uid, run, repositories);
+    // Once the board exists, a renamed or archived Space cannot change its identity.
+    const proposal = existing && draft ? { plan: { ...draft, id, repositories }, choices: [], related: [] }
+        : await propose(linked.account, linked.uid, id, run, repositories, draft);
+    const source = run.from === 'server' ? 'server' : run.byBoards ? 'boards' : 'init';
     if (!run.confirm) {
-        const made = madeFor(home, cwd, own, linked.account.relay, run.byBoards === true, say);
-        const waiting = waitingOf(home);
-        if (!made || waiting?.made !== made)
-            throw new Problem('Cannot save the proposal locally. Retry setup with write access to the Align home.');
-        keepWaiting(home, { ...waiting, proposal: proposal.plan });
-        say(proposalText(proposal, run.from === 'server' ? 'server' : run.byBoards ? 'boards' : 'init'));
+        if (state) {
+            checkpoint(home, { ...state, plan: proposal.plan, at: Date.now() });
+        }
+        else {
+            const made = madeFor(home, cwd, own, linked.account.relay, run.byBoards === true, say);
+            const waiting = waitingOf(home);
+            if (!made || waiting?.made !== made)
+                throw new Problem('Cannot save the proposal locally. Retry setup with write access to the Align home.');
+            keepWaiting(home, { ...waiting, proposal: proposal.plan });
+        }
+        say(proposalText(proposal, source, !!attempted));
         return 'waiting';
     }
-    const pending = waitingOf(home);
-    const saved = pending?.proposal;
-    if (!saved || !isDeepStrictEqual(saved, proposal.plan) || !pending?.made || madeHere(home, cwd, linked.account.relay) !== pending.made) {
-        throw new Problem('The proposed board, account or repositories changed. Review a fresh proposal before creating anything.');
+    if (!draft || !pending?.made || !isDeepStrictEqual(draft, proposal.plan) || (state && Date.now() - state.at >= DAY)) {
+        throw new Problem('The proposal changed or expired. Review it again with ' + (run.byBoards ? 'boards with create and the same name' : 'align init --new') +
+            (attempted ? ' to continue on the same board.' : ' before creating anything.'));
     }
-    const name = saved.name;
-    const spaceId = saved.space;
-    const asked = askAppConfig(home, linked.account.relay);
-    // The key is saved before anything is sent, here and in what this setup leaves waiting: a board whose
-    // key was lost could never be opened, and one whose answer was lost is found by the next run. The
-    // board made before linking, whose key the person's welcome page holds, is the one made.
     const joinLink = pending.made;
     const sealer = await sealerFor(linked.account.relay, joinLink);
     const boardId = sealer.boardId;
-    // The person has its welcome page open: they linked the computer on it. Nothing else says so.
+    const latest = creationAt(home, at.root);
+    const current = latest ? resume(home, latest) : waitingOf(home);
+    if (current?.made !== joinLink || !isDeepStrictEqual(current.proposal, draft)) {
+        throw new Problem('The proposal was replaced. Review the latest proposal first.');
+    }
+    const progress = state ?? beginCreation(boardId, draft, pending);
+    // Inspect every destination first. Defer creating any worktree until the
+    // relay accepts the board, so a refusal cannot strand a checkout or branch.
+    const installs = repositories.map((repo, index) => {
+        const root = repo.recovery?.path ?? repo.root;
+        const prior = resumed.get(root);
+        const step = progress.steps[index];
+        if (prior) {
+            step.repo = prior;
+            if (!step.changed.includes(BOARD_FILE))
+                step.changed.push(BOARD_FILE);
+        }
+        else
+            preflight(repo, inspect);
+        const at = { root, gitDir: repo.gitDir };
+        const guard = prior || !repo.recovery ? guardCheckout(at, repo, !!prior) : undefined;
+        return () => {
+            const target = guard ? at : prepare(repo, inspect);
+            if (repo.recovery)
+                say('Continue setup for ' + quoted(repo.title) + ' in ' + quoted(target.root) + ' on branch ' + quoted(repo.recovery.branch) + '. Run its intro commands there. The original checkout is unchanged.');
+            return { target, step, guard: guard ?? guardCheckout(target, repo, false) };
+        };
+    });
+    const name = draft.name;
+    const spaceId = draft.space;
+    const asked = askAppConfig(home, linked.account.relay);
     const there = linked.welcomed === boardId;
     saveJoinLink(home, boardId, joinLink);
+    checkpoint(home, progress);
     try {
-        await createBoard(linked.account, { boardId, spaceId, accessTokenHash: await hashAccessToken(sealer.accessToken), retentionDays: DEFAULT_RETENTION_DAYS });
+        if (!existing)
+            await createBoard(linked.account, { boardId, spaceId, accessTokenHash: await hashAccessToken(sealer.accessToken), retentionDays: DEFAULT_RETENTION_DAYS });
     }
     catch (error) {
         // An earlier try made it and its answer was lost: it is this account's, so it is the board.
-        const madeAlready = error instanceof Refused && error.code === 'board-exists' && await ownsBoard(linked.account, boardId);
+        const madeAlready = error instanceof Refused && error.code === 'board-exists' && await ownedBoard(linked.account, boardId);
         if (!madeAlready) {
-            forgetBoard(home, boardId);
-            // Whether it was made is not known: its key stays in what waits, and the next run finds it or makes it.
-            if (!(error instanceof Refused))
+            // A lost response or proxy failure is not evidence the board was refused.
+            if (!(error instanceof Refused) || error.status >= 500 ||
+                !['bad-request', 'no-such-space', 'choose-space', 'too-many-boards'].includes(error.code))
                 throw error;
-            // Refused, it is not made, and the next run makes another, with a new link.
-            forgetWaiting(home);
+            finishCreation(home, at.root);
+            forgetBoard(home, boardId);
+            if (waitingOf(home)?.made === joinLink)
+                forgetWaiting(home);
             if (!there)
                 throw error;
             throw new Problem(`${error.message} So no board was made, and the page your person opened will not show one. When you run setup again, it gives a new link: give them that one.`);
         }
     }
-    say(`Board created. ${linked.name} is the board admin.`);
+    if (existing)
+        say('Resuming the board already created for this proposal.');
+    else
+        say(`Board created. ${linked.name} is the board admin.`);
     const welcome = there ? { kind: 'key', link: welcomeLink(linked.account.relay, joinLink) }
         : await keyWelcome(config, home, linked.account.relay, joinLink, boardId);
-    const done = await setUpRepo(home, say, at, linked.account, joinLink, { creating: true, choice: run.choice, again: run.again, ...(run.handed === undefined ? {} : { handed: run.handed }), ...(run.product === undefined ? {} : { product: run.product }) });
-    if ('asked' in done)
-        return 'waiting';
-    await nameBoard(home, at, boardId, name, say, run.handed, run.product);
+    const targets = installs.map(prepareTarget => prepareTarget());
+    const install = async ({ target, step, guard }) => {
+        const result = await setUpRepo(home, say, target, linked.account, joinLink, { ...run, choice: undefined, step, guard });
+        if ('asked' in result)
+            throw new Problem('Review this repository before resuming setup.');
+        step.changed = result.changed;
+        checkpoint(home, progress);
+        return result;
+    };
+    const primary = targets[0].target;
+    const done = await install(targets[0]);
+    if (!existing?.boardName)
+        await nameBoard(home, primary, boardId, name, say, run.handed, run.product);
     const extra = [];
-    for (const target of targets.slice(1)) {
-        const other = await setUpRepo(home, say, target, linked.account, joinLink, { ...run, choice: 'new' });
-        if ('asked' in other)
-            return 'waiting';
+    for (const item of targets.slice(1)) {
+        const other = await install(item);
         done.changed = [...new Set([...done.changed, ...other.changed])];
         if (other.moving)
             done.moving ??= other.moving;
-        extra.push({ target, repo: other.repo });
+        extra.push({ target: item.target, repo: other.repo });
     }
     // A pending move still routes ordinary tools to the default branch. Use
     // explicit intro commands throughout the same setup, including its handoff.
-    const from = done.moving ? 'shell' : run.from;
+    const from = done.moving || repositories.some(r => r.recovery) || resumed.size ? 'shell' : run.from;
     const context = { from, product: run.product ?? productOf(process.env), ...(run.handed === undefined ? {} : { handed: run.handed }) };
-    const introduction = await startIntroduction(home, at, boardId, { ...context, repo: done.repo, page: pageOf(welcome), asked });
+    const introduction = await startIntroduction(home, primary, boardId, { ...context, repo: done.repo, page: pageOf(welcome), asked });
     for (const { target, repo } of extra) {
         const added = await startIntroduction(home, target, boardId, { ...context, repo, alongside: done.repo });
         introduction.text += '\n' + added.text;
@@ -936,13 +1100,17 @@ Send your team this line. Each of them pastes it into their agent, which install
 It passes the link this way because other people on a shared computer can see a command's arguments.
 A person at a terminal can run "align join -" and paste the link, which also keeps it out of the shell's history.
 The link holds your team's key. Share it as you would a password, and do not put it in the repository.`;
-    await closing(config, say, cwd, await asked, { changed: done.changed, team, from, made: true, introduction, welcome, repoName: done.repoName, moving: done.moving !== undefined });
+    await closing(config, say, primary.root, await asked, { changed: done.changed, team, from, made: true, introduction, welcome, repoName: done.repoName, moving: done.moving !== undefined });
+    finishCreation(home, at.root);
+    const left = waitingOf(home);
+    if (initIn(left, at.root) && (!left.made || left.made === joinLink))
+        forgetWaiting(home);
     return 'done';
 }
 /** Whether the account owns the board: a board an earlier try made, whose answer did not come back. */
-async function ownsBoard(account, boardId) {
-    const said = await me(account).catch(() => null);
-    return said !== null && said.linked && said.boards.some((each) => each.boardId === boardId && each.level === 'owner');
+async function ownedBoard(account, boardId) {
+    const said = await me(account);
+    return said.linked ? said.boards.find(each => each.boardId === boardId && each.level === 'owner') : undefined;
 }
 /** The welcome page with the board's key, for a board made or joined in this run on a computer linked already, opened in the person's browser where one can be. Null where it cannot be made. */
 async function keyWelcome(config, home, relay, joinLink, boardId) {
@@ -979,6 +1147,17 @@ export async function join(config, say, cwd, text, run = { from: 'shell', again:
     const named = boardNamed(home, at);
     if (named !== null && named.board !== sealer.boardId && !moving(home, at, sealer.boardId))
         throw onAnotherBoard(named, sealer.boardId);
+    // The shared Git record can point at a separate setup worktree. Its
+    // marker is not missing from this checkout and should not be restored here.
+    if (named?.by.rule === 'record' && named.board === sealer.boardId) {
+        const recorded = readRecords(home)[at.gitDir];
+        if (recorded && recorded.root !== at.root && repoAt(recorded.root)?.gitDir === at.gitDir) {
+            const marker = readBoardFile(recorded.root);
+            if (marker && 'board' in marker && marker.board === named.board && marker.repo === named.repo) {
+                throw new Problem('This repository was set up in another worktree. Continue in ' + quoted(recorded.root) + ' until the setup files are merged. This checkout was left untouched.');
+            }
+        }
+    }
     // A board this computer was in already: another repository of it, or setup again. Its key is in
     // the browsers that opened it, so its welcome page is handed over without one.
     const heldBefore = joinLinkOf(home, sealer.boardId) !== null;
