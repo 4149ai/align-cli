@@ -1,7 +1,7 @@
 // The harness connects once. Keep protocol state here and pass each call's
 // metadata to the current client, including Codex's lifted envelope fields.
 import { Server } from '@modelcontextprotocol/server';
-import { serveStdio } from '@modelcontextprotocol/server/stdio';
+import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import {} from './mcp-tools.js';
 import { clientNameIn } from './product.js';
 import { instructionsFor } from './tools.js';
@@ -72,8 +72,9 @@ export function serve(cwd, version) {
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
         process.on(signal, () => void end());
     process.stdin.on('close', () => void end());
-    serveStdio(() => {
-        const server = new Server({ name: 'align', version }, { capabilities: { tools: { listChanged: true } }, instructions: instructionsFor(productOf(process.env, { named: process.env.ALIGN_CLIENT ?? null })) });
+    const product = productOf(process.env, { named: process.env.ALIGN_CLIENT ?? null });
+    function createServer() {
+        const server = new Server({ name: 'align', version }, { capabilities: { tools: { listChanged: true } }, instructions: instructionsFor(product) });
         notify = () => { void server.sendToolListChanged().catch(() => { }); };
         let cachedRoots = null;
         server.setNotificationHandler('notifications/roots/list_changed', () => {
@@ -125,5 +126,11 @@ export function serve(cwd, version) {
             }
         });
         return server;
-    });
+    }
+    if (product.initializeStdio) {
+        void createServer().connect(new StdioServerTransport());
+    }
+    else {
+        serveStdio(createServer);
+    }
 }

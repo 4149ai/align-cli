@@ -20,6 +20,12 @@ partial or treeless clone never fetches what it lacks; `align status` says when 
 
 ## Changelog
 
+**0.4.10** · Codex can refresh Align tool descriptions during compatible updates
+when its experimental `mcp_tool_list_changed` feature is enabled. Reconnect
+Align once to load the new connector. Align leaves your Codex settings alone.
+Chats that keep older tool descriptions can receive a one-time hint about
+mapping individual files in Places.
+
 **0.4.9** · Repository Places can include individual files alongside folders.
 An exact file match takes priority over its containing folder. Use the same
 `parts` list for both, including files at the repository root.

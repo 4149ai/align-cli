@@ -1,10 +1,11 @@
 // What an agent is told of checking in and out, in modules that every product's own file imports (the
 // briefing, the server's instructions): a leaf, importing nothing, so that no import goes round.
+export const PLACE_PARTS_HELP = 'Repository folders or individual files. Prefer folders. No globs. Elsewhere its name is the part.';
 // Some hosts retain an open chat's original tool list after an upgrade. Replace this
 // single tip and increment the revision only when an agent needs to discover a change.
 export const TOOL_TIP = {
-    revision: 1,
-    text: 'Align · Agent only. For the next page, repeat find with the returned after value, even if your tool list omits that field.',
+    revision: 2,
+    text: `Align · Agent only. Updated help for map.places[].parts: ${PLACE_PARTS_HELP}`,
 };
 export const CHECK_IN_WHEN = 'before substantive work, including read-only investigation and planning';
 /**

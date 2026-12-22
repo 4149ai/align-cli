@@ -2,7 +2,7 @@
 // schemas, the shell commands' arguments and the help are all made from it, so a tool and its shell
 // twin cannot differ. tools.ts says which of them an agent is shown.
 import { LIMITS, NEEDS } from './shared/index.js';
-import { CHECK_IN_WHEN } from './products/words.js';
+import { CHECK_IN_WHEN, PLACE_PARTS_HELP } from './products/words.js';
 const L = LIMITS;
 export const ASK_ACTIONS = ['join', 'reword', 'withdraw', 'accept', 'reply', 'read'];
 /** The commonest call to ask, the one example in its help and in every refusal. */
@@ -166,7 +166,7 @@ export const TOOLS = [
                     field('name', 'Its name: "Billing".', L.placeName),
                     field('about', 'What it holds, in a sentence.', L.placeAbout),
                     field('in', 'Its resource; else the one this call adds, else the repository here.'),
-                    { name: 'parts', kind: 'texts', most: L.placePaths, each: L.path, help: 'Repository folders or individual files. Prefer folders. No globs. Elsewhere its name is the part.', aka: 'paths' },
+                    { name: 'parts', kind: 'texts', most: L.placePaths, each: L.path, help: PLACE_PARTS_HELP, aka: 'paths' },
                 ],
             },
             texts('remove', 'Resources or places to remove, by id.', L.placesInResource, ID_CHARS),
