@@ -1,6 +1,7 @@
 // The alignment event: the moment an agent's plan meets someone else's intent (docs/design/agent-recommendations.md,
 // "The model I would build on"; docs/design/general-shape/SHAPE.md §1.6). It is never stored. It is worked
-// out here from the entries that are, so that the client and the site agree, one event per moment.
+// out here from the entries that are. Activity and counts use these individual events.
+// The canvas groups related outcomes separately in moments.ts.
 //
 // Whose word settled it is never blurred: a person's answer is `person`, a rule is `rule`, anything agents
 // settled between them is `agents`, and what the board reads off the entries where no one said is `board`.

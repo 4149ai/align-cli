@@ -12,7 +12,7 @@
 import { plainOf } from './say.js';
 import { recordShown } from './delivery.js';
 import { uncoveredSaid } from './uncovered.js';
-import { LIMITS, boardOf, checkoutChoices, cutTo, hasToMerge, isId, lineOfChat, newId, notMergedYet, oneLine, questionsOf, quoted, sameAddress, some, workMerged } from './shared/index.js';
+import { LIMITS, boardOf, canReport, checkoutChoices, cutTo, hasToMerge, isId, lineOfChat, newId, notMergedYet, oneLine, questionsOf, quoted, sameAddress, some, workMerged } from './shared/index.js';
 import { keepWords, keepsByWords, keepsFirstLeft, keptSaid } from './keeps.js';
 import { currentWork } from './work-state.js';
 import { endsAtCheckout, handoffReview, NOTHING_SEEN, news, openOf, seenAfter, withOwed } from './briefing.js';
@@ -144,8 +144,10 @@ export async function checkOut(given, { product, handed, cwd, from, ready }) {
     if (preview && Object.keys(read.value).length > 1)
         return { ok: false, text: 'Give preview alone. Nothing was checked out.' };
     const used = input.used ?? [];
+    if (input.headline && !used.length)
+        return { text: 'Cite the input that shaped the outcome in used, or omit headline. Nothing was checked out.', ok: false };
     if (used.some((id) => !isId(id)))
-        return { text: "used takes ids, as the briefing and find give them: of answers, notes, rules and others' work.", ok: false };
+        return { text: "used takes ids, as the briefing and find give them: of answers, notices, notes, rules and others' work.", ok: false };
     if (input.details !== undefined && input.summary === undefined)
         return { text: 'details goes with summary: give the summary line too. Nothing was checked out.', ok: false };
     const notDone = input.not_done ?? [];
@@ -211,6 +213,18 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
             : `Before checkout · Nothing is closed yet: check_out finishes this chat's work ${mine === undefined ? '' : 'here and '}on ${boardsThere}, where it checked in before.`;
         return { text: [...call.once, told.text, [opening, ...claims, review.text || 'No outstanding requests.'].join('\n')].filter(Boolean).join('\n\n'), ok: true };
     }
+    const choices = checkoutChoices(board, lineOfChat(board, here.member, chat), used);
+    if (input.headline && !onHere) {
+        const last = board.agents.find(a => a.member === here.member && a.session === chat)?.work[0];
+        if (last?.state === 'finished' && last.headline === input.headline && last.summary === input.summary &&
+            last.details === input.details && last.used?.length === used.length && last.used.every((id, i) => id === used[i])) {
+            return { ok: true, text: 'Already checked out with this headline and sources. Nothing was saved again.' };
+        }
+        return { ok: false, text: 'A headline needs an open piece of work. Nothing was checked out.' };
+    }
+    if (input.headline && onHere && !canReport(board, onHere.author, used)) {
+        return { ok: false, text: 'Nothing was checked out. A headline needs current sources in used, including another participant’s answer, notice, note or work. Check the ids or omit headline.' };
+    }
     const keep = input.keep ?? [];
     const notes = input.notes ?? [];
     // The chat's questions still open end now, as gone on with what each said it would go with, but those it keeps.
@@ -274,7 +288,6 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
     const unfound = [];
     let neverMerged = false;
     const fetched = new Set();
-    const choices = checkoutChoices(board, lineOfChat(board, here.member, chat), used);
     const ending = asking.filter((each) => !still.includes(each.question.id) && !choices.some((choice) => choice.question === each.question.id));
     try {
         const author = await authorFor(here, chat);
@@ -402,6 +415,7 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
                 ...(input.summary === undefined ? {} : { summary: input.summary }),
                 ...(input.details === undefined ? {} : { details: input.details }),
                 ...(used.length === 0 ? {} : { used }),
+                ...(input.headline && { headline: input.headline }),
             };
             written.push(await put(here, done));
         }

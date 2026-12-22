@@ -5,7 +5,7 @@ import { plainOf } from './say.js';
 import { seenByGit } from './git-facts.js';
 import { newerLine } from './notices.js';
 import { recordShown } from './delivery.js';
-import { LIMITS, RELAY_KINDS, boardOf } from './shared/index.js';
+import { checkHeadline, LIMITS, RELAY_KINDS, boardOf } from './shared/index.js';
 import { NOTHING_SEEN, news, seenAfter, owedLine, openOf } from './briefing.js';
 import { cleanUp } from './clean-up.js';
 import { afterRefusal, hereFor, hereOnBoard, homeOf, isHere } from './context.js';
@@ -49,6 +49,8 @@ export function readGiven(tool, given) {
                 continue;
             }
             const whole = param.whole !== undefined && given[param.whole] === true; // a person's own words, not held to one line
+            if (param.name === 'headline' && checkHeadline(value))
+                return { ok: false, error: `Give headline as one plain line of at most ${LIMITS.line} characters, or omit it.` };
             if (param.line !== undefined && !whole && (value.trim().length > param.line || /[\r\n]/.test(value.trim()))) {
                 return { ok: false, error: `${param.name} is ${value.trim().length > param.line ? `${value.trim().length} characters` : 'more than one line'}: give one plain line of at most ${param.line} characters, for a person who has not seen the code, and put the rest in details.` };
             }

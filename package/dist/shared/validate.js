@@ -301,7 +301,8 @@ const addressee = arms('to', {
 const claim = nested({ source: required(line(LIMITS.source)), claim: required(markdown(LIMITS.claim)) });
 const conflict = nested({ first: required(claim.check), second: required(claim.check) }, { first: claim, second: claim });
 const NESTED = { conflict, author, where, from, asked: addressee, recipients, audience: recipients, met };
-const OPEN_WORK_FOREIGN = ['finishedAt', 'checkedOut', 'joinedInto', 'movedOn', 'summary', 'details', 'used'];
+export const checkHeadline = value => line(LIMITS.line)(value) ?? (value.trim() ? null : 'must say something');
+const OPEN_WORK_FOREIGN = ['finishedAt', 'checkedOut', 'joinedInto', 'movedOn', 'summary', 'details', 'used', 'headline'];
 const INTRO_FIELDS = ['text', 'resource', 'unknown', 'script', 'ask'];
 const questionId = matching((value) => typeof value === 'string' && QUESTION_ID.test(value), 'the id of a plain question');
 const OWN = {
@@ -367,7 +368,17 @@ const OWN = {
             ...(value.details === undefined ? {} : { details: required(said(LIMITS.questionDetails)) }),
         } }),
     // One that names no answer goes on alone, and says what it went on with.
-    accept: (value) => value.answer === undefined && value.did === undefined ? 'an accept that names no answer must say, in did, what its asker went on with' : ({ agentOnly: true, spec: { parent: required(ref), answer: optional(ref), references: optional(checkReferences), did: optional((value) => line(LIMITS.did)(value) ?? (value.trim() === '' ? 'must say something' : null)), changedCourse: required(bool) } }),
+    accept: (value) => {
+        if (value.answer === undefined && value.did === undefined)
+            return 'an accept that names no answer must say, in did, what its asker went on with';
+        if (value.answer === undefined && value.headline !== undefined)
+            return 'a headline needs an accepted answer';
+        return { agentOnly: true, spec: {
+                parent: required(ref), answer: optional(ref), references: optional(checkReferences),
+                did: optional((value) => line(LIMITS.did)(value) ?? (value.trim() === '' ? 'must say something' : null)),
+                headline: optional(checkHeadline), changedCourse: required(bool),
+            } };
+    },
     agent: () => ({
         agentOnly: true,
         spec: { model: optional(line(LIMITS.model)), after: optional(line(LIMITS.session)), ended: optional(yes), wakeOff: optional(yes), wakeOffSince: optional(isoTime) },
@@ -382,6 +393,8 @@ const OWN = {
         };
         if (open)
             return { agentOnly: true, spec, foreign: OPEN_WORK_FOREIGN };
+        if (value.headline !== undefined && (value.checkedOut !== true || !Array.isArray(value.used) || !value.used.length))
+            return 'a headline needs a checkout with sources in used';
         return {
             agentOnly: true,
             spec: {
@@ -392,7 +405,7 @@ const OWN = {
                 movedOn: optional(yes),
                 summary: optional(markdown(LIMITS.summary)),
                 ...(value.details === undefined ? {} : { ...detailed(value, LIMITS.summaryDetails, 'summary', LIMITS.summaryLine) }),
-                used: optional(list(ref, LIMITS.used)),
+                headline: optional(checkHeadline), used: optional(list(ref, LIMITS.used)),
             },
         };
     },

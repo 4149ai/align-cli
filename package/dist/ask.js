@@ -54,7 +54,7 @@ const actions = {
     join: { target: 'question', fields: ['going_with'] },
     reword: { target: 'question', fields: ['question', 'details', 'references', 'going_with', 'conflict'], question: 'the new words' },
     withdraw: { target: 'question or answer', fields: [] },
-    accept: { target: 'answer or your own question', fields: ['did', 'changed_course', 'references'] },
+    accept: { target: 'answer or your own question', fields: ['did', 'headline', 'changed_course', 'references'] },
     reply: { target: "agent's answer to your question", fields: ['question', 'details'], question: 'why it does not settle it' },
     read: { target: 'question or notice', fields: [] },
 };
@@ -80,7 +80,7 @@ function modeOf(input) {
     }
     if (input.id !== undefined)
         return `id goes with act: join, reword, withdraw, accept, reply or read. To answer a question, use answer with its id. ${instead({ id: input.id, act: 'join' })}`;
-    const followUp = given(['did', 'changed_course']);
+    const followUp = given(['did', 'headline', 'changed_course']);
     if (followUp.length > 0)
         return `${followUp.join(' and ')} ${followUp.length === 1 ? 'goes' : 'go'} only with act accept. ${instead({ id: '<the answer\'s id>', act: 'accept', did: input.did ?? '<what you did>' })}`;
     if (input.question === undefined)
@@ -220,10 +220,10 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         const did = input.did === undefined ? undefined : oneLine(input.did);
         const changedCourse = input.changed_course === true;
         const held = each.accepted;
-        if (held !== null && held.answer === id && held.changedCourse === changedCourse && (held.did === did || (held.did !== undefined && did !== undefined && sameWords(held.did, did))) && sameReferences(held.references, refs.references)) {
+        if (held !== null && held.answer === id && held.headline === input.headline && held.changedCourse === changedCourse && (held.did === did || (held.did !== undefined && did !== undefined && sameWords(held.did, did))) && sameReferences(held.references, refs.references)) {
             return [`You accepted that answer already, in the same words, so nothing was saved again. id of your accept ${held.id}`, true];
         }
-        const { saved, after } = await write({ t: 'accept', id: newId(), author: await authorFor(call.here, call.chat), parent: each.question.id, answer: id, ...(did === undefined ? {} : { did }), changedCourse, ...refs });
+        const { saved, after } = await write({ t: 'accept', id: newId(), author: await authorFor(call.here, call.chat), parent: each.question.id, answer: id, ...(did === undefined ? {} : { did }), ...(input.headline && { headline: input.headline }), changedCourse, ...refs });
         const now = after.questions.find((question) => question.question.id === each.question.id);
         const lines = [`Accepted answer ${id} to your question ${each.question.id}, saying ${changedCourse ? 'it changed your course' : 'you went on as you were'}. id of your accept ${saved.id}`, ...(did === undefined ? [] : [`What you did: ${quoted(did)}`])];
         if (now.accepted?.id !== saved.id) {
@@ -330,6 +330,8 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
                 return reply(`${NOT_SAVED}\n${why}`, false);
             }
             if (mode.mode === 'accept') {
+                if (input.headline)
+                    return reply('A headline needs an answer id. Omit it when going on alone.', false);
                 const [text, ok] = await goingOn(each);
                 return reply(text, ok);
             }
