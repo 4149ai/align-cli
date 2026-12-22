@@ -608,7 +608,11 @@ export function boardOf(entries, members, now) {
         agents,
         notes,
         notesIn,
-        intros: [...of('intro')].sort(firstFirst),
+        setup: {
+            projects: of('intro').filter(i => i.author.member === owner).sort(newestFirst).flatMap(i => i.step === 'project' ? [{ session: i.author.agent.session, repositories: i.repositories }] : []),
+            connected: [...new Set(of('intro').flatMap(i => i.step === 'connection' && i.author.member === owner ? [i.resource] : []))].sort(),
+        },
+        intros: of('intro').filter(i => i.step !== 'connection' && i.step !== 'project').sort(firstFirst),
         leftOut,
     };
 }

@@ -303,7 +303,7 @@ const conflict = nested({ first: required(claim.check), second: required(claim.c
 const NESTED = { conflict, author, where, from, asked: addressee, recipients, audience: recipients, met };
 export const checkHeadline = value => line(LIMITS.line)(value) ?? (value.trim() ? null : 'must say something');
 const OPEN_WORK_FOREIGN = ['finishedAt', 'checkedOut', 'joinedInto', 'movedOn', 'summary', 'details', 'used', 'headline'];
-const INTRO_FIELDS = ['text', 'resource', 'unknown', 'script', 'ask'];
+const INTRO_FIELDS = ['text', 'resource', 'unknown', 'script', 'ask', 'repositories'];
 const questionId = matching((value) => typeof value === 'string' && QUESTION_ID.test(value), 'the id of a plain question');
 const OWN = {
     edit: (value) => {
@@ -422,9 +422,13 @@ const OWN = {
         return { agentOnly: true, spec: { ...saying(Math.max(LIMITS.note, LIMITS.keep)), where: optional(where.check), intent: optional(yes), since: optional(isoTime) }, foreign: ['work'] };
     },
     intro: (value) => {
-        const step = required(oneOf(...INTRO_STEPS, 'script', 'answer'));
+        const step = required(oneOf(...INTRO_STEPS, 'script', 'answer', 'project', 'connection'));
         // What the introduction was asked with: held to the app config's own rules (app-config.ts), so that
         // a teammate's client cannot put words on the board that the config could not.
+        if (value.step === 'connection')
+            return { agentOnly: true, spec: { step, resource: required(ref) }, foreign: INTRO_FIELDS };
+        if (value.step === 'project')
+            return { agentOnly: true, spec: { step, repositories: required(atLeastOne(list(ref, LIMITS.resources))) }, foreign: INTRO_FIELDS };
         if (value.step === 'script')
             return { agentOnly: true, spec: { step, script: required(checkScript) }, foreign: INTRO_FIELDS };
         if (value.step === 'answer') {

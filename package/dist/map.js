@@ -19,7 +19,7 @@
 // reads in it.
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { LIMITS, RESOURCE_KINDS, isBoardName, isId, named, newId, oneLine, providerOf, quoted, rulesFor, some, withoutSecrets } from './shared/index.js';
+import { LIMITS, RESOURCE_KINDS, introductionOf, isBoardName, isId, named, newId, oneLine, providerOf, quoted, rulesFor, some, withoutSecrets } from './shared/index.js';
 import { failed, isReply, openCall, readBoard, readGiven, withNews } from './call.js';
 import { repositoryOf, rootOf } from './check-in.js';
 import { authorFor } from './on-board.js';
@@ -31,7 +31,8 @@ import { boardAfter, editOf, noChanges, removeThing, sameWords, unreached } from
 import { put, withWritten } from './write.js';
 import { toolNamed } from './tool-table.js';
 import { writeRoles } from './roles.js';
-import { saySteps } from './intro.js';
+import { introducingChat, saySteps, setupRoot } from './intro.js';
+import { reviewPlaces } from './setup-places.js';
 const TOOL = toolNamed('map');
 const NOT_SAVED = 'NOT SAVED';
 /** Two names that are the same name: case and Unicode form aside. */
@@ -124,6 +125,8 @@ function foldersOf(given, call, cwd, from, repo, plan, label) {
         }
     }
     const paths = unique(sorted.byRepo.get(repo.id) ?? []);
+    if (repo.root === null && paths.length)
+        plan.warnings.push(`${label}: no local checkout is available to verify these folders. Check them in that repository.`);
     for (const path of paths) {
         if (path.startsWith('!') || PATTERN.test(path)) {
             plan.problems.push(`${label}: ${quoted(cut(path))} is a pattern. A place's folders are folders, named whole.`);
@@ -154,7 +157,7 @@ function nameAsPart(name, plan, label) {
     return null;
 }
 /** Which resource a place is in: `in`, by title or id, a resource added in the same call among them; else the repository here. */
-function resourceIn(call, board, given, adding, plan, label) {
+function resourceIn(call, board, checkout, given, adding, plan, label) {
     // A place given with no in, in a call that adds or changes a resource other than a repository, is that
     // resource's: its names are its own, and one it does not hold yet is free there.
     if (given === undefined && adding !== null && adding.kind !== 'repository')
@@ -175,7 +178,7 @@ function resourceIn(call, board, given, adding, plan, label) {
         return null;
     }
     const kind = board.resources.find((each) => each.id === found.resource).kind;
-    return { id: found.resource, kind, root: kind === 'repository' ? rootOf(call, found.resource) : null };
+    return { id: found.resource, kind, root: kind === 'repository' ? checkout(found.resource) : null };
 }
 const KINDS_ADDED = RESOURCE_KINDS.filter((kind) => kind !== 'repository');
 /** The resource to add or change, into the plan; the one added, for places given in the same call. */
@@ -236,10 +239,12 @@ function planResource(board, entries, input, author, plan) {
     plan.done.push(`Added the ${kind} ${said({ title: input.title, address: input.address, id })}. Your teammates see it on the board, with who added it.`);
     return { id, title: input.title, kind, address: input.address };
 }
-function planOf(call, got, input, author, { cwd, from }) {
+function planOf(call, got, input, author, { cwd, from, checkout }) {
     const { board, entries } = got;
     const { here } = call;
-    const plan = { write: [], done: [], remove: [], said: [], warnings: [], problems: [], into: new Set() };
+    const plan = { write: [], done: [], remove: [], said: [], warnings: [], problems: [], into: new Map() };
+    // Several Places can target the same companion checkout in one call.
+    const root = (id) => plan.into.has(id) ? plan.into.get(id) : checkout(id);
     // The board's name and about line: this member's own entry rewritten, as the newest of all counts.
     for (const [t, given, now, what] of [['board-name', input.board_name, board.name, 'name'], ['board-about', input.board_about, board.about, 'about line']]) {
         if (given === undefined)
@@ -287,11 +292,11 @@ function planOf(call, got, input, author, { cwd, from }) {
             continue;
         }
         const into = there !== undefined && place.in === undefined
-            ? { id: there.resource, kind: board.resources.find((each) => each.id === there.resource)?.kind ?? 'repository', root: rootOf(call, there.resource) }
-            : resourceIn(call, board, place.in, adding, plan, label);
+            ? { id: there.resource, kind: board.resources.find((each) => each.id === there.resource)?.kind ?? 'repository', root: root(there.resource) }
+            : resourceIn(call, board, root, place.in, adding, plan, label);
         if (into === null)
             continue;
-        plan.into.add(into.id);
+        plan.into.set(into.id, into.root);
         // A place is changed only by its id. Given without one it is added, and a name its resource holds
         // already is refused, with that place and how to change it; one given again just as it is, as a
         // call given again after it stopped partway gives it, is said to be there.
@@ -408,7 +413,7 @@ function stepsOf(input, plan, wrote, after) {
     if ((input.board_name !== undefined || input.board_about !== undefined) && whole('board') && after.name !== null)
         steps.push({ step: 'board' });
     if (input.places !== undefined && whole('places')) {
-        for (const resource of plan.into)
+        for (const resource of plan.into.keys())
             if (after.places.some((each) => each.resource === resource))
                 steps.push({ step: 'places', resource });
     }
@@ -443,7 +448,16 @@ export async function map(given, { product, handed, cwd, from, ready }) {
         return unreached('map', 'The map was');
     try {
         const author = await authorFor(call.here, call.chat);
-        const plan = planOf(call, got, input, author, { cwd, from });
+        const active = input.places && board.owner === call.here.member ? await introducingChat(call) : null;
+        const project = active ? introductionOf(board, { member: call.here.member, session: active.chat }).setup : undefined;
+        const checkout = (id) => {
+            if (!active || !project)
+                return rootOf(call, id);
+            // A separately added repository can still be named explicitly for
+            // validation. It never joins this project's review or progress.
+            return setupRoot(call, id, project.repositories.includes(id) ? active.chat : undefined);
+        };
+        const plan = planOf(call, got, input, author, { cwd, from, checkout });
         if (plan.problems.length > 0) {
             return reply([NOT_SAVED, 'Nothing was written: the whole call is checked before anything is saved.', ...plan.problems.map((each) => `  ${each}`), ...plan.warnings.map((each) => `  ${each}`)].join('\n'), false);
         }
@@ -474,6 +488,19 @@ export async function map(given, { product, handed, cwd, from, ready }) {
             }
         }
         const after = boardAfter(got, changes);
+        // Only review the creator's confirmed repositories, using the same
+        // checkouts as validation. Never look for extra clones to build hints.
+        if (project && stoppedAt === null) {
+            for (const [id, root] of plan.into) {
+                if (!root || !project.repositories.includes(id))
+                    continue;
+                const review = reviewPlaces(root, after.places.filter(place => place.resource === id));
+                if (review.length) {
+                    const title = board.resources.find(r => r.id === id)?.title ?? 'this repository';
+                    plan.warnings.push(`Map review for ${quoted(oneLine(title))}. ${review.join(' ')} Optional follow-up after saving. Use existing Place IDs for changes supported by the code.`);
+                }
+            }
+        }
         const introduced = await saySteps(call, { entries: withWritten(got.entries, changes.written), members: got.members, board: after }, stepsOf(input, plan, wrote, after));
         if (stoppedAt !== null) {
             // An id a write would have had is not said: the same call again gives a new one.

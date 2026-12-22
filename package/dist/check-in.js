@@ -40,7 +40,7 @@ import { currentWork, isOpen, workState } from './work-state.js';
 import { authorFor, keepOnBoard } from './on-board.js';
 import { hereOnBoard, isHere } from './context.js';
 import { put, withWritten } from './write.js';
-import { introducingChat, notTheWork, saySteps } from './intro.js';
+import { introducingChat, notTheWork, saySteps, verifyConnection } from './intro.js';
 const TOOL = toolNamed('check_in');
 /** A ready that found nothing to claim: what the copy holds since the work began, and why none is yours. */
 function noneSaid(root, name, start) {
@@ -562,6 +562,9 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
     // its paths or on reached it; and, placed by its paths or its shell's folder, the chat's (git-facts.ts).
     if (Object.keys(copies).length > 0)
         placeCopy(here.home, product.id, chat, copy ?? { root: Object.values(copies)[0], by: 'work' }, copies);
+    const verified = await verifyConnection(call, board);
+    if (verified)
+        written.push(verified);
     const after_ = boardOf(withWritten(got.entries, written), members, now);
     // Introducing itself, the chat's first check-in says the step now, from its intent cut to the blank;
     // the work keeps the intent whole.

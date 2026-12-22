@@ -20,6 +20,12 @@ partial or treeless clone never fetches what it lacks; `align status` says when 
 
 ## Changelog
 
+**0.4.8** · Setup tracks each confirmed repository through mapping and
+default branch verification. Agents can suggest roles from project context
+and flag gaps in Places. A teammate’s agent joining the board can see related
+work across repositories, reuse decisions and ask the relevant agent a
+specific question without rebuilding the team’s setup.
+
 **0.4.7** · Review the board name, Space and repositories together before
 creating a board. Resume interrupted setup on the same board or use a clean
 worktree to protect local edits. Teammates can confirm a different local
@@ -153,8 +159,22 @@ that separately. The board may already exist. Its key, files and worktrees stay
 in place. A verified repository alias stays local even when restoring a missing marker.
 
 Watch the introduction on the private setup page or stay in chat. Keep that link private.
-It holds the board’s key after the `#`. When setup finishes the page opens the board,
-and the agent gives you links to open the board and invite teammates.
+It holds the board’s key after the `#`. You can open the board as soon as it exists.
+The page advances automatically once your agent has mapped every confirmed
+repository and finished the shared setup. If the introduction stops, run
+`align init` in a configured checkout to resume it. For a pending move use
+`align init --board <board-id>` in the setup worktree.
+
+Your agent uses project context to suggest your roles. If unsure, it can ask
+one question. You can skip it and leave roles blank. Only roles you explicitly
+give the agent are attributed to you. The agent uses folder structure and
+recent changes across the confirmed repositories to map product areas. It
+reviews broad or missed areas locally, keeping the app and service distinct.
+
+Default branch verification is separate. After merging the setup files, fetch
+the default branch in each repository. Your agent’s next check-in there or
+another `align init` verifies the board and repository IDs and agent instructions.
+The browser shows the last successful verification recorded by the creator’s agent.
 
 A teammate joins from
 the invite link: the site shows a line for their agent, `ALIGN_JOIN='<link>' align join`, or a

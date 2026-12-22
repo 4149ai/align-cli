@@ -738,7 +738,7 @@ async function closing(config, say, cwd, asked, { changed, team, from, made, int
     const steps = [
         ...(handOver === null ? [] : [handOver]),
         (introduction.started
-            ? 'Follow YOUR INTRODUCTION below now. Complete setup yourself without a configuration interview.'
+            ? 'Follow YOUR INTRODUCTION below now. Handle setup yourself. Only ask about roles if the roles step calls for it.'
             : 'Only check in when you start real work.') + (from === 'shell' ? carryOnWords(config, { run: CARRY_ON }) : ''),
         moving ? `The move is whole only once ${BOARD_FILE} is committed and merged into the default branch, as said above: commit and merge it on your person's say. Never approve hooks on behalf of your person.` : 'Do not commit or open a PR unless asked. Never approve hooks on behalf of your person.',
         'Keep setup logs, key and retention details for questions. Only show FOR YOUR TEAM when asked.',
@@ -1087,9 +1087,13 @@ async function create(config, say, cwd, at, linked, own, run, version) {
     // explicit intro commands throughout the same setup, including its handoff.
     const from = done.moving || repositories.some(r => r.recovery) || resumed.size ? 'shell' : run.from;
     const context = { from, product: run.product ?? productOf(process.env), ...(run.handed === undefined ? {} : { handed: run.handed }) };
-    const introduction = await startIntroduction(home, primary, boardId, { ...context, repo: done.repo, page: pageOf(welcome), asked });
+    const introduction = await startIntroduction(home, primary, boardId, { ...context, repo: done.repo, repositories: [done.repo, ...extra.map(item => item.repo)], page: pageOf(welcome), asked });
+    if (!introduction.started && !introduction.board)
+        throw new Problem('Board created. Could not read setup progress. Retry the same confirmation.');
     for (const { target, repo } of extra) {
         const added = await startIntroduction(home, target, boardId, { ...context, repo, alongside: done.repo });
+        if (added.started || !added.added)
+            throw new Problem('Board created. Could not continue repository setup. Retry the same confirmation.');
         introduction.text += '\n' + added.text;
     }
     const team = `FOR YOUR TEAM

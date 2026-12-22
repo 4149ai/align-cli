@@ -69,7 +69,7 @@ export async function writeRoles(call, got, given, fromPerson, target) {
         // to an agent, are replaced only on the person's say. They stand, and the introduction goes on.
         if (!fromPerson && me?.rolesFrom === 'person') {
             const now = mine(board);
-            const introduced = now.length === 0 ? '' : await saySteps(call, { entries, members, board }, [{ step: 'roles' }]);
+            const introduced = await saySteps(call, { entries, members, board }, [{ step: 'roles' }]);
             return {
                 text: [
                     `NOT CHANGED: ${me.rolesSetBy ? "a teammate set these roles" : "your person set their roles themselves"} (${now.length === 0 ? 'no role' : some(now, 4)}). Change them only when your person tells you to, with --from-person and the roles they said.`,
@@ -83,8 +83,8 @@ export async function writeRoles(call, got, given, fromPerson, target) {
         const saved = await put(here, { t: 'member', id: profile?.id ?? newId(), author: await authorFor(here, call.chat), roles: wanted.roles, voice: fromPerson ? 'person' : 'agent' });
         const after = boardOf(withWritten(entries, [saved]), members, board.now);
         const now = mine(after);
-        // Introducing itself, the agent has said its person's roles.
-        const introduced = now.length === 0 ? '' : await saySteps(call, { entries: withWritten(entries, [saved]), members, board: after }, [{ step: 'roles' }]);
+        // An explicit choice to leave roles empty also resolves a pending question.
+        const introduced = await saySteps(call, { entries: withWritten(entries, [saved]), members, board: after }, [{ step: 'roles' }]);
         return {
             text: [
                 now.length === 0 ? 'Saved: your person carries no role now.' : `Saved: your person carries ${some(now, 4)}. ${fromPerson ? "They are saved as your person's words." : 'They are saved as your own account of them, until your person confirms or changes them.'} A question asked of ${now.length === 1 ? 'that role' : 'one of these roles'} waits on your person too, and your person's agents are given it under QUESTIONS FOR YOU.`,

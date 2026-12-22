@@ -47,11 +47,17 @@ const formOf = (form, n) => (n === 0 ? form.none : n === 1 ? form.one : form.man
  * One agent's introduction: the chat (`member`, `session`) and the board as every reader reads it now,
  * in the steps and the wording the introduction keeps (`scriptFor`), so it reads the same whatever the
  * app config later says. Of a step said more than once, the newest counts. The places step is said
- * once for each repository the chat sets down: it is said once one is, done; not known only while
- * every one it said is not known.
+ * once per confirmed repository. Only an explicit resumption carries the original scope into a new chat.
  */
 export function introductionOf(board, agent) {
-    const mine = board.intros.filter(isChat(agent)).sort(newestFirst);
+    // Only creator sessions with the same confirmed primary resource can resume
+    // one another. Refreshing an introduction's wording never changes this list.
+    const scope = agent.member === board.owner && board.setup.projects.find(p => p.session === agent.session);
+    const projects = scope ? board.setup.projects.filter(p => p.repositories[0] === scope.repositories[0]) : [];
+    const sessions = new Set([agent.session, ...projects.map(p => p.session)]);
+    const mine = board.intros.filter(entry => entry.author.member === agent.member &&
+        sessions.has(entry.author.agent.session)).sort(newestFirst);
+    const repositories = [...new Set(projects.flatMap(p => p.repositories))];
     const script = scriptFor(board, agent);
     const { forms } = script.sentence;
     // The newest `places` step of each repository.
@@ -59,8 +65,11 @@ export function introductionOf(board, agent) {
     for (const each of mine)
         if (each.step === 'places' && !placesBy.has(each.resource))
             placesBy.set(each.resource, each);
-    const done = [...placesBy.values()].filter((each) => !('unknown' in each && each.unknown === true));
-    const placesStep = done[0] ?? placesBy.values().next().value;
+    const relevant = scope ? repositories.flatMap(id => placesBy.get(id) ?? []) : [...placesBy.values()];
+    const done = relevant.filter(each => each.step === 'places' && !each.unknown);
+    const placesStep = scope
+        ? relevant.find(each => each.step === 'places' && each.unknown) ?? (done.length === repositories.length ? done[0] : undefined)
+        : done[0] ?? relevant[0];
     const order = (id) => { const at = board.resources.findIndex((each) => each.id === id); return at === -1 ? Number.MAX_SAFE_INTEGER : at; };
     const repos = done.map((each) => (each.step === 'places' ? each.resource : '')).sort((a, b) => order(a) - order(b));
     const stepOf = (key) => (key === 'places' ? placesStep
@@ -124,7 +133,11 @@ export function introductionOf(board, agent) {
     const total = states.length;
     const said = total - left.length;
     const changed = mine.find((each) => each.step !== 'script')?.changed ?? null;
-    return { member: agent.member, session: agent.session, parts, said, total, asks, unknown, whole: said === total && !asks, left, changed, revision: script.revision, repos };
+    const setup = scope ? {
+        repositories, pending: repositories.filter(id => !repos.includes(id)),
+        connected: repositories.filter(id => board.setup.connected.includes(id)),
+    } : undefined;
+    return { ...(setup && { setup }), member: agent.member, session: agent.session, parts, said, total, asks, unknown, whole: said === total && !asks, left, changed, revision: script.revision, repos };
 }
 /** Every chat of a member that has said a step of its introduction, the newest first: the welcome page shows the first. */
 export function introductionsOf(board, member) {
