@@ -186,7 +186,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         return { text: `ALIGN COULD NOT BE REACHED\nYour question was ${NOT_SAVED}: nothing is queued. Go on with your work, and call ask again later.`, ok: false };
     // `let`: a name that matches nobody reads the member list again (below).
     let { board, members } = got;
-    const refs = resolveReferences(call.here.at?.root ?? null, input.references);
+    const refs = resolveReferences(call, board, input.references);
     if ('error' in refs)
         return { text: NOT_SAVED + '\n' + refs.error, ok: false };
     const me = meOf(call);

@@ -20,6 +20,11 @@ partial or treeless clone never fetches what it lacks; `align status` says when 
 
 ## Changelog
 
+**0.4.11** · Roles you set take priority over later estimates. File links
+follow the checked-in worktree. Routine hooks skip unrelated repositories.
+Checkout distinguishes saved work from an uncertain merge. Claude Code and
+Antigravity get clearer instructions when Align wakes them.
+
 **0.4.10** · Codex can refresh Align tool descriptions during compatible updates
 when its experimental `mcp_tool_list_changed` feature is enabled. Reconnect
 Align once to load the new connector. Align leaves your Codex settings alone.

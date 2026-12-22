@@ -645,7 +645,7 @@ export function mainRef(root) {
  * not joined, a file it cannot read) counts as a board: the call never goes past it to another. Two
  * boards refuse.
  */
-export function oneBoardOf(home, folders, held, preferred) {
+export function oneBoardOf(home, folders, held, preferred, discoverNearby = true) {
     const unique = new Map();
     for (const folder of folders) {
         const at = repoOnce(folder);
@@ -659,7 +659,7 @@ export function oneBoardOf(home, folders, held, preferred) {
     const byBoard = new Map();
     const off = [];
     for (const root of roots) {
-        const found = whichBoard(home, root, held);
+        const found = whichBoard(home, root, held, false);
         const board = found.on ? found.board : found.why === 'board-not-held' ? found.board ?? 'not joined' : found.why === 'malformed' ? `unreadable in ${basename(root)}` : null;
         if (board === null)
             off.push(root);
@@ -669,7 +669,7 @@ export function oneBoardOf(home, folders, held, preferred) {
     if (byBoard.size > 1)
         return { boards: [...byBoard].map(([board, each]) => `board ${board} (${each.map((root) => basename(root)).join(', ')})`).join('; ') };
     const on = byBoard.size === 1 ? [...byBoard.values()][0] : roots;
-    const nearby = off.flatMap((root) => {
+    const nearby = !discoverNearby || byBoard.size === 0 ? [] : off.flatMap((root) => {
         const found = whichBoard(home, root, held);
         return !found.on && found.near !== undefined ? [`${basename(root)}: ${nearSaid(found.near)}`] : [];
     });

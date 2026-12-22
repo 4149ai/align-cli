@@ -2,7 +2,7 @@
 // The client calls these and says what they
 // decide; the site can call the same.
 import { sameReferences } from './references.js';
-import { newestFirst } from './board.js';
+import {} from './board.js';
 import { agentKey, keyOf } from './delivery.js';
 import { LIMITS } from './limits.js';
 import { lineOf } from './views.js';
@@ -174,8 +174,3 @@ export function rolesGiven(text) {
     }
     return roles.length > LIMITS.roles ? { ok: false, why: `A person carries at most ${LIMITS.roles} roles, and ${roles.length} were given.` } : { ok: true, roles };
 }
-/**
- * A member's one profile: the newest of theirs, whoever of theirs wrote it, rewritten in place; a
- * member with none gets a new one. An older profile of theirs no longer counts (`boardOf`).
- */
-export const ownProfile = (entries, member) => entries.filter((entry) => entry.t === 'member' && entry.author.member === member).sort(newestFirst)[0];

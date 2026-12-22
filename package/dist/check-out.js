@@ -12,7 +12,7 @@
 import { plainOf } from './say.js';
 import { recordShown } from './delivery.js';
 import { uncoveredSaid } from './uncovered.js';
-import { LIMITS, boardOf, canReport, checkoutChoices, cutTo, hasToMerge, isId, lineOfChat, newId, notMergedYet, oneLine, questionsOf, quoted, sameAddress, some, workMerged } from './shared/index.js';
+import { LIMITS, boardOf, canReport, checkoutChoices, cutTo, isId, lineOfChat, newId, notMergedYet, oneLine, questionsOf, quoted, sameAddress, some, workMerged } from './shared/index.js';
 import { keepWords, keepsByWords, keepsFirstLeft, keptSaid } from './keeps.js';
 import { currentWork } from './work-state.js';
 import { endsAtCheckout, handoffReview, NOTHING_SEEN, news, openOf, seenAfter, withOwed } from './briefing.js';
@@ -268,8 +268,9 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
     const placed = where !== undefined;
     const written = [];
     let finished = onHere.where;
-    // Repositories git could not answer for, with why: an agent is never left believing one was checked.
-    const untold = new Map();
+    // Uncertain authorship without a ready claim is separate from an uncertain merge of a recorded commit.
+    const unknownCommit = [];
+    const unknownMerge = new Map();
     // Repositories where git will never find the work's change: why, for each.
     const gaveUp = new Map();
     // Repositories where the work has no commit of its own: changes left uncommitted, or none made since its first check-in.
@@ -366,7 +367,7 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
                         if (held.is === 'commits')
                             unclaimedIn.push({ resource: touch.resource, why: unclaimedWhy(board, meOf(call), root, { id: work.id, resource: touch.resource }, was.startSha, since) });
                         else
-                            untold.set(touch.resource, held.why);
+                            unknownCommit.push(`No commit recorded for this work in ${quoted(resourceName(board, touch.resource))}. Git history was inconclusive: ${held.why}.`);
                     }
                     return { ...touch, repository: withoutReady(kept) };
                 }
@@ -392,7 +393,7 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
                 if (final !== null)
                     gaveUp.set(touch.resource, final);
                 else if (merge.is === 'cannot tell')
-                    untold.set(touch.resource, merge.why);
+                    unknownMerge.set(touch.resource, merge.why);
                 const { readySha: _r, readyBase: _b, readyChange: _c, readyChanges: _cs, branch: _branch, ...rest } = kept;
                 return { ...touch, repository: { ...rest, ...(branch === undefined ? {} : { branch }), ...recordedFields(found), ...(merge.is === 'merged' ? { mergedIn: merge.commit } : {}) } };
             });
@@ -429,19 +430,22 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
     // What is said of merging leaves out the repositories with no copy here.
     const judged = finished.filter((touch) => !noCopy.has(touch.resource));
     const allMerged = workMerged({ state: 'finished', where: finished });
-    const notYet = notMergedYet({ where: judged }).map((touch) => quoted(resourceName(board, touch.resource)));
+    // A detached copy with no ahead count can block a merge verdict. Only a recorded commit
+    // known to be pending belongs in the list of repositories still waiting for a merge.
+    const pending = notMergedYet({ where: judged })
+        .filter((touch) => touch.repository?.readySha !== undefined && !unknownMerge.has(touch.resource));
+    const notYet = pending.map((touch) => quoted(resourceName(board, touch.resource)));
     const mergedSome = judged.some((touch) => touch.repository?.mergedIn !== undefined);
-    const state = !hasToMerge({ where: judged }) ? 'finished'
-        : allMerged ? 'merged: git says its commits are in the main branch'
-            // The rest merged, and where no copy is here nothing is said.
-            : notYet.length === 0 ? 'finished'
-                : mergedSome ? `finished: merged in part, not yet in ${some(notYet, 3)}` : 'finished, until it merges';
-    const cannotTell = [...untold].map(([resource, why]) => `Cannot tell whether it merged in ${quoted(resourceName(board, resource))}: ${why}.`);
+    const state = allMerged ? 'merged: git says its commits are in the main branch'
+        : notYet.length === 0 ? (mergedSome ? 'finished: merged in part' : 'finished')
+            : mergedSome ? `finished: merged in part, not yet in ${some(notYet, 3)}` : 'finished, until it merges';
+    const cannotTell = [...unknownMerge].map(([resource, why]) => `Cannot tell whether it merged in ${quoted(resourceName(board, resource))}: ${why}.`);
     const neverTold = [...gaveUp].map(([resource, why]) => `Cannot tell whether it merged in ${quoted(resourceName(board, resource))}: ${why}. It stays finished: Align will not mark it merged.`);
     const on = placed ? partsSaid(board, where, here.repo) : [];
     const lines = [
         ...call.once,
         `Checked out. Your work, ${works}, is ${state}.`,
+        ...unknownCommit,
         ...cannotTell,
         ...neverTold,
         ...notCommitted.map((resource) => `You have changes not committed in ${quoted(resourceName(board, resource))}, so it is not marked merged.`),
@@ -455,7 +459,7 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
         ...(notes.length > 0 && placed ? [`Saved ${notes.length === 1 ? 'one note' : `${notes.length} notes`} for the next agent there.`] : []),
         ...(keep.length + notes.length > saved ? ['Keep and notes were NOT SAVED: the work names nothing to put them on.'] : []),
         ...(notDone.length > 0 ? [`Saved ${notDone.length === 1 ? 'one line' : `${notDone.length} lines`} of what your person asked for and you did not do, as your account, on this work. Now say ${notDone.length === 1 ? 'it' : 'each'} to your person in this chat, in one line${notDone.length === 1 ? '' : ' each'}.`] : []),
-        ...(allMerged || !notMergedYet({ where: finished }).some((touch) => touch.repository?.readySha !== undefined && !unfound.includes(touch.resource)) ? [] : ['When it merges, any later chat of your person that checks in where it is marks it merged, from git.']),
+        ...(pending.some((touch) => !unfound.includes(touch.resource)) ? ['When it merges, any later chat of your person that checks in where it is marks it merged, from git.'] : []),
         ...noCommit.map((resource) => `Finished with no commit in ${quoted(resourceName(board, resource))}.`),
     ];
     const after = boardOf(withWritten(got.entries, written), members, board.now);

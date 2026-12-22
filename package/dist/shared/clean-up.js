@@ -1,13 +1,11 @@
 // Cleaning up: the blobs that no longer count, which their
 // writer, or the board's owner, deletes so that what is kept for good does not grow with edits and
-// removals. One list for every reader that cleans up: the client and the site. The site's
-// own copy (`web/src/logic/clean-up.ts`) reads the same and is to be replaced by this one by
-// an S push; a U push does not edit the site.
+// removals. The client and the site use the same list.
 //
 // Only a reader that holds the whole board may ask, with nothing in it that did not open: one that
 // holds part of a board must not take "I cannot see it" for "it is gone". The caller holds that; this
 // is given the entries it opened.
-import { mayRemove, newestFirst, profileMember } from './board.js';
+import { currentProfiles, mayRemove, newestFirst, profileMember } from './board.js';
 /** What a `removed` can take away. */
 const THINGS = new Set(['rule', 'place', 'resource', 'note']);
 /** Of these, every one but the newest no longer counts, whoever wrote it. */
@@ -58,20 +56,20 @@ export function noLongerCounting(entries, members, uid, { membersAsOf, anyone })
         // An edit whose thing is gone.
         if (entry.t === 'edit' && !byId.has(entry.of))
             out.add(entry.id);
-        // The profile of an account that is no longer a member.
-        if ((entry.t === 'member' || entry.t === 'member-roles') && left(profileMember(entry)))
-            out.add(entry.id);
+    }
+    const profiles = entries.filter(entry => entry.t === 'member' || entry.t === 'member-roles');
+    const current = currentProfiles(profiles);
+    for (const profile of profiles) {
+        const uid = profileMember(profile);
+        if (left(uid) || current.get(uid)?.id !== profile.id)
+            out.add(profile.id);
     }
     // Of the board's names, about lines, colours, avatar styles and orders of the rules, every one but the newest.
     for (const group of groups((entry) => (NEWEST_ONLY.has(entry.t) ? entry.t : null)))
         for (const old of [...group].sort(newestFirst).slice(1))
             out.add(old.id);
-    // Of two entries where a member may have one, a profile or an edit of one thing, the older.
-    for (const group of groups((entry) => {
-        if (entry.t === 'member' || entry.t === 'member-roles')
-            return `member ${profileMember(entry)}`;
-        return entry.t === 'edit' ? `edit ${entry.author.member} ${entry.of}` : null;
-    })) {
+    // Keep the newest edit per writer and thing.
+    for (const group of groups(entry => entry.t === 'edit' ? `edit ${entry.author.member} ${entry.of}` : null)) {
         for (const old of [...group].sort(newestFirst).slice(1))
             out.add(old.id);
     }

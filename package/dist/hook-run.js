@@ -100,7 +100,9 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
         say(`The product said this is ${input.event}, but the hook was registered for ${event}; it runs as ${event}.`);
     const home = homeOf();
     // Every folder open in the chat is judged, its own folder among them (paths.ts, oneBoardOf): a chat works on one board.
-    const among = input.folders !== undefined ? oneBoardOf(home, [...(input.cwd === null ? [] : [input.cwd]), ...input.folders], (board) => joinLinkOf(home, board) !== null, input.cwd) : null;
+    // Preserve nearby-board suggestions for session start and explicit hook diagnostics.
+    const discoverNearby = preview || event === 'session-start';
+    const among = input.folders !== undefined ? oneBoardOf(home, [...(input.cwd === null ? [] : [input.cwd]), ...input.folders], (board) => joinLinkOf(home, board) !== null, input.cwd, discoverNearby) : null;
     if (among !== null && 'boards' in among) {
         // Its repository remembered from before is no longer the chat's: a later call must not go there.
         if (!preview && product.sharedProcess)
@@ -112,7 +114,7 @@ async function hookSteps(event, product, input, { cwd, deadline, preview }, step
     if (among?.cwd != null && (input.cwd === null || among.note))
         input = { ...input, cwd: among.cwd };
     const folder = input.cwd ?? cwd;
-    const here = await hereFor({ home, folder, product, deadline, chat: input.chat });
+    const here = await hereFor({ home, folder, product, deadline, chat: input.chat, discoverNearby });
     if (!preview && product.sharedProcess) {
         const bound = input.cwd !== null && event !== 'session-end' && isHere(here);
         rememberChatRepo(home, product, input.chat, bound ? here : null);

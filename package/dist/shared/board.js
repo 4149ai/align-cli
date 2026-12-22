@@ -191,6 +191,28 @@ export function agentState(entry, work, now) {
 }
 export const profileMember = (profile) => profile.t === 'member' ? profile.author.member : profile.forMember;
 const rolesFromOf = (profile) => profile === undefined ? null : profile.t === 'member-roles' || profile.author.agent === undefined ? 'person' : profile.voice ?? 'agent';
+// Updated clients reuse an ID only within the same voice, so a delayed
+// estimate cannot overwrite an explicit choice. Older clients can still reuse
+// the same ID across voices.
+export const ownProfile = (entries, member, voice) => entries.filter((entry) => entry.t === 'member' && entry.author.member === member && rolesFromOf(entry) === voice).sort(newestFirst)[0];
+function takesPrecedence(profile, before) {
+    const voice = rolesFromOf(profile);
+    if (voice !== rolesFromOf(before))
+        return voice === 'person';
+    return newestFirst(profile, before) < 0;
+}
+/** Reading and cleanup must agree. The newest explicit choice wins, including
+ * a teammate's assignment or an empty list. Only fall back to estimates. */
+export function currentProfiles(profiles) {
+    const current = new Map();
+    for (const profile of profiles) {
+        const uid = profileMember(profile);
+        const before = current.get(uid);
+        if (!before || takesPrecedence(profile, before))
+            current.set(uid, profile);
+    }
+    return current;
+}
 /** The things whose first entry is what they are: its blob is written once, and an edit changes it. */
 const WRITTEN_ONCE = new Set(['rule', 'place', 'resource']);
 /**
@@ -285,14 +307,7 @@ export function boardOf(entries, members, now) {
             leftOut += 1;
     }
     const present = (things) => things.filter((thing) => !gone.has(thing.id));
-    // People, from the member list; roles from the newest profile of each member.
-    const profiles = new Map();
-    for (const profile of [...of('member'), ...of('member-roles')]) {
-        const uid = profileMember(profile);
-        const before = profiles.get(uid);
-        if (before === undefined || newestFirst(profile, before) < 0)
-            profiles.set(uid, profile);
-    }
+    const profiles = currentProfiles([...of('member'), ...of('member-roles')]);
     // In the order of their names, then account ids, so that the member list's own order changes nothing.
     const people = members.map((member) => {
         const profile = profiles.get(member.uid);

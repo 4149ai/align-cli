@@ -79,8 +79,9 @@ export async function writeRoles(call, got, given, fromPerson, target) {
                 ok: true,
             };
         }
-        const profile = ownProfile(entries, here.member);
-        const saved = await put(here, { t: 'member', id: profile?.id ?? newId(), author: await authorFor(here, call.chat), roles: wanted.roles, voice: fromPerson ? 'person' : 'agent' });
+        const voice = fromPerson ? 'person' : 'agent';
+        const profile = ownProfile(entries, here.member, voice);
+        const saved = await put(here, { t: 'member', id: profile?.id ?? newId(), author: await authorFor(here, call.chat), roles: wanted.roles, voice });
         const after = boardOf(withWritten(entries, [saved]), members, board.now);
         const now = mine(after);
         // An explicit choice to leave roles empty also resolves a pending question.

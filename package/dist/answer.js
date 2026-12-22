@@ -54,7 +54,7 @@ export async function answer(given, { product, handed, cwd, from, ready }) {
     if (got.asOf !== null)
         return { text: `ALIGN COULD NOT BE REACHED\nYour answer was ${NOT_SAVED}: nothing is queued. Go on with your work, and call answer again later.`, ok: false };
     const { board, members, entries } = got;
-    const refs = resolveReferences(call.here.at?.root ?? null, input.references);
+    const refs = resolveReferences(call, board, input.references);
     if ('error' in refs)
         return { text: NOT_SAVED + '\n' + refs.error, ok: false };
     const me = meOf(call);

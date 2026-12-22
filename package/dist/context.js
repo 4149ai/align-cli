@@ -44,7 +44,7 @@ export function accountFor(home, product) {
  * put on, before `.align-board` says so (nothing is written in the repository until setup knows what
  * to write).
  */
-export async function hereFor({ home, folder, product, deadline, board, chat, chosen: given }) {
+export async function hereFor({ home, folder, product, deadline, board, chat, chosen: given, discoverNearby = true }) {
     if (unsupported() !== null)
         return { why: 'windows' };
     // Before anything can stop the call: a board forgotten seven days ago goes for good, linked or not.
@@ -54,7 +54,7 @@ export async function hereFor({ home, folder, product, deadline, board, chat, ch
         return { why: 'not-linked' };
     const held = (each) => joinLinkOf(home, each) !== null;
     const setupAt = board === undefined ? null : repoAt(folder);
-    const inRepo = board === undefined ? whichBoard(home, folder, held)
+    const inRepo = board === undefined ? whichBoard(home, folder, held, discoverNearby)
         : setupAt === null ? { on: false, why: 'no-repository' }
             : held(board) ? { on: true, board, repo: null, at: setupAt, note: null, by: { rule: 'record' } } : { on: false, why: 'board-not-held', board };
     // A pick only where no repository is: a chat that picked a board and then works in a repository is on the repository's board there.
