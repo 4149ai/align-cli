@@ -8,7 +8,7 @@ import { instructionsFor } from './tools.js';
 import { productOf } from './products/index.js';
 import { homeOf } from './context.js';
 import { scheduleUpdate } from './automatic.js';
-import { liveClient, UpdateUnavailable } from './live.js';
+import { liveClient, UpdateUnavailable, WorkerFailure } from './live.js';
 import { POLL_MS } from './wake.js';
 export { resolveMcpCwd, workspaceFromMeta } from './mcp-tools.js';
 const ROOTS_MS = 1_500;
@@ -121,7 +121,8 @@ export function serve(cwd, version) {
                 return { content: [{ type: 'text', text }], ...(ok ? {} : { isError: true }) };
             }
             catch (error) {
-                process.stderr.write(`align: ${error instanceof Error ? error.stack : String(error)}\n`);
+                if (!(error instanceof WorkerFailure))
+                    process.stderr.write(`align: ${error instanceof Error ? error.stack : String(error)}\n`);
                 return { content: [{ type: 'text', text: error instanceof UpdateUnavailable ? error.message : 'Align could not complete this call. Check align news before retrying.' }], isError: true };
             }
         });

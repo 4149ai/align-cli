@@ -29,7 +29,7 @@ export async function idleListenerHook(product, mode) {
         const home = homeOf();
         if (!wakeAllowed(home.root, product))
             return 0;
-        const here = await hereFor({ home, folder: cwd, product, discoverNearby: false });
+        const here = await hereFor({ home, folder: cwd, product, chat, discoverNearby: false });
         if (!isHere(here))
             return 0;
         const chats = chatsOf(home, here.sealer);

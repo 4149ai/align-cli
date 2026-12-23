@@ -341,6 +341,7 @@ const OWN = {
             conflict: optional(conflict.check),
             goingWith: optional(markdown(LIMITS.goingWith)),
             where: optional(where.check),
+            retryScope: optional(matching(value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value), 'a SHA-256 scope digest')),
             needs: optional(oneOf('fact', 'review', 'decision')),
             withdrawn: optional(yes),
         },

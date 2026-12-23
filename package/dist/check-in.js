@@ -515,7 +515,7 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
             const keep = still === null ? factsAt(at, was && withoutReady(was), null) : factsAt(at, was, null);
             if (uncommittedUnder(at, touch.parts)) {
                 dirty.push(name);
-                readySaid.push(`You have changes not committed in ${name}, so they are not recorded as yours. Commit them, then check in with state ready again.${kept === null ? '' : ` ${kept}`}`);
+                readySaid.push(`The selected copy of ${name} has uncommitted changes in this work’s paths.${kept === null ? '' : ` ${kept}`}`);
                 return { ...touch, repository: keep };
             }
             const claim = claimAt(at, board, { id, resource: touch.resource }, was?.startSha, since, shared);
@@ -655,7 +655,7 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
     await recordShown(here, chat, after_, told.emitted);
     // A ready that recorded nothing says so first, so that the agent does not tell its person it is ready (real run 3).
     const lead = [
-        ...(dirty.length ? [`NOT RECORDED: uncommitted changes in ${some(dirty, 4)}. Commit them and say ready again.`] : []),
+        ...(dirty.length ? [`NOT RECORDED: uncommitted changes in ${some(dirty, 4)}. Check the selected copy and retry ready when the paths are clean.`] : []),
         ...(notRecorded.length === 0 ? [] : [`NOT RECORDED: no commit is recorded as this work's in ${some(notRecorded, 4)}, so it is not ready. Do not tell your person it is ready; the reason is below.`]),
         // Cannot tell is not never: the step settles it (review of 5cdde3e5).
         ...unsure.map(({ name, step }) => `NOT RECORDED: this copy cannot tell yet which commit in ${name} is this work's. Do not tell your person it is ready; ${step === null ? 'check the repository and say ready again' : `run ${step}, then say ready again`}.`),
@@ -700,6 +700,8 @@ function copyIn(call, board, repo, root, paths, work) {
     if (at === null)
         return { root, by: 'start' };
     const copy = copyFor({ home: here.home, product: here.product.id, chat: call.chat, from: call.from, cwd: call.cwd, at, paths, work });
+    if ('confirm' in copy)
+        return copy.confirm;
     if ('unclear' in copy)
         return twoCopiesSaid(board, repo, copy.unclear);
     if (copy.root === root)

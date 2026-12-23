@@ -17,16 +17,11 @@ import { createHash } from 'node:crypto';
 import { rmSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import { LIMITS } from './shared/index.js';
+import { processStart } from './process-start.js';
 import { Busy, MISSING, namesIn, pruneLeftovers, readJson, takeLock, where, withLock, writeJson } from './home.js';
 import { isProductId } from './product.js';
 import { TOOL_TIP } from './products/words.js';
 // ---- Processes
-/** When a process started, as an ISO time, or null where that cannot be found out (no `ps -o lstart`). Tells a process from a later one given its number. */
-export function processStart(pid) {
-    const found = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } });
-    const time = found.status === 0 ? Date.parse(`${found.stdout.trim()} UTC`) : NaN;
-    return Number.isNaN(time) ? null : new Date(time).toISOString();
-}
 /** A process's parent, and whether it only launches another for one command: a shell, or npm and npx (`npx align hook …`). */
 function parentOf(pid) {
     const found = spawnSync('ps', ['-o', 'ppid=,args=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000, env: { ...process.env, LC_ALL: 'C' } });
@@ -238,7 +233,7 @@ export function noteProcessChat(home, product, chat, ppid = process.ppid, byCall
         return;
     const was = notedChat(home, product, own);
     const shared = product.sharedProcess && was !== null && (was.shared || was.chat !== chat);
-    writeJson(processChatPath(home, product, own), { chat, start, ...(byCall ? { byCall: true } : {}), ...(shared ? { shared: true } : {}) });
+    writeJson(processChatPath(home, product, own), { chat, pid: own, start, ...(byCall ? { byCall: true } : {}), ...(shared ? { shared: true } : {}) });
     const plain = plainFor(own);
     if (readJson(handedPath(home, product, plain)) !== MISSING)
         return;
@@ -527,6 +522,12 @@ export function pruneBoard(home, boardId, now = Date.now()) {
                     if (age < 7 * DAY)
                         continue;
                     const route = readJson(file);
+                    // The index is shared across boards. A long-lived host may still
+                    // need this mapping even if today's sweep runs on another board.
+                    if (route && typeof route === 'object' && 'pid' in route && typeof route.pid === 'number' &&
+                        Number.isSafeInteger(route.pid) && route.pid > 0 && 'start' in route &&
+                        typeof route.start === 'string' && route.start === processStart(route.pid))
+                        continue;
                     // A board choice is valid for 30 days, longer while open (boardChoice).
                     if (route && typeof route === 'object' && 'open' in route &&
                         (route.open === true || age < 30 * DAY))

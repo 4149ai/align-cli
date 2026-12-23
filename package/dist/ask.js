@@ -7,10 +7,11 @@
 // id, go on with its interim, which ends it; mark read a question or notice put to it. The rules are
 // shared's (`addressed`, `askedAlready`, `mayJoin`, `mayChange`, `mayWithdraw`, `mayAccept`); this
 // file makes the entry and says the reply. Every refusal gives the call to make instead, in full.
+import { createHash } from 'node:crypto';
 import { LIMITS, REPLIES_MOST, sameRecipients, addressed, askedAlready, askedBefore, boardOf, cutTo, idsOf, isId, lineOfChat, mayAccept, mayChange, mayJoin, mayWithdraw, meetsOf, partsMeet, named, newId, oneLine, outcomeOf, quoted, rolesCarried, routed, some, whoseAnswer, threadLabel, needsReply, sameReferences, wokenNow } from './shared/index.js';
 import { uncoveredSaid } from './uncovered.js';
 import { letsIn } from './resources/addresses.js';
-import { failed, isReply, meOf, openCall, readBoard, readGiven, whereOf, withNews } from './call.js';
+import { failed, isReply, meOf, openCall, readBoard, readGiven, openWorkOf, whereOfWork, withNews } from './call.js';
 import { acknowledge, resolveRecipients } from './delivery.js';
 import { authorFor } from './on-board.js';
 import { resolveReferences } from './references.js';
@@ -48,6 +49,13 @@ function targetOf(to) {
         return { person: persons[0] };
     return { everyone: true };
 }
+// Match the complete set of resources and paths, including exclusions. The routing
+// preview can drop paths and the checkout's Git metadata can change between attempts.
+function retryScope(where = []) {
+    const scope = where.map(({ resource, parts }) => [resource, [...new Set(parts)].sort()])
+        .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    return createHash('sha256').update(JSON.stringify(scope)).digest('hex');
+}
 /** Two sources that disagree, as a question stores them (readGiven holds it to two). */
 const conflictOf = (input) => input.conflict === undefined ? undefined : { first: input.conflict[0], second: input.conflict[1] };
 const actions = {
@@ -59,7 +67,7 @@ const actions = {
     read: { target: 'question or notice', fields: [] },
 };
 /** Which way the call asks, or what is wrong with how it was given, with the call to make instead. */
-function modeOf(input) {
+function operationOf(input) {
     const given = (names) => names.filter((name) => input[name] !== undefined);
     if (input.act !== undefined) {
         const act = input.act;
@@ -74,9 +82,20 @@ function modeOf(input) {
         const extra = given(Object.keys(input)).filter(name => name !== 'id' && name !== 'act' && !fields.includes(name));
         if (extra.length)
             return `act ${act} takes ${fields.length ? 'id and ' + fields.join(', ') : 'only id'}, not ${extra.join(' or ')}. ${correction()}`;
-        if (question && input.question === undefined)
-            return `${act} needs question: ${question}. ${correction()}`;
-        return { mode: act, id: input.id };
+        const { id, question: words, act: _act, ...rest } = input;
+        switch (act) {
+            case 'reply':
+            case 'reword':
+                if (words === undefined)
+                    return `${act} needs question: ${question}. ${correction()}`;
+                return act === 'reply'
+                    ? { mode: act, answerId: id, question: words, ...rest }
+                    : { mode: act, questionId: id, question: words, ...rest };
+            case 'join': return { mode: act, questionId: id, ...rest };
+            case 'accept': return { mode: act, targetId: id, ...rest };
+            case 'withdraw':
+            case 'read': return { mode: act, targetId: id };
+        }
     }
     if (input.id !== undefined)
         return `id goes with act: join, reword, withdraw, accept, reply or read. To answer a question, use answer with its id. ${instead({ id: input.id, act: 'join' })}`;
@@ -96,9 +115,18 @@ function modeOf(input) {
         const extra = given(['going_with', 'conflict']);
         if (extra.length > 0)
             return `A heads-up is news, with no reply: it takes no ${extra.join(' or ')}. To ask something, leave needs out. ${instead({ question: input.question, needs: 'heads-up' })}`;
-        return { mode: 'heads-up', to };
+        return { ...input, mode: 'heads-up', question: input.question, to };
     }
-    return { mode: 'ask', needs: input.needs ?? 'fact', to };
+    return { ...input, mode: 'ask', question: input.question, needs: input.needs ?? 'fact', to };
+}
+/** Accept can name either a question or an answer. Resolve the answer together with its parent. */
+function answerTarget(board, answerId) {
+    for (const thread of board.questions) {
+        const answer = thread.answers.find(each => each.id === answerId);
+        if (answer)
+            return { thread, answer };
+    }
+    return undefined;
 }
 /** The roles people carry, as an agent can ask them. */
 const rolesSaid = (board) => {
@@ -163,7 +191,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         return '(an invite link, left out)';
     });
     const raw = read.value;
-    const input = {
+    const cleaned = {
         ...raw,
         ...(raw.question === undefined ? {} : { question: scrub(raw.question) }),
         ...(raw.details === undefined ? {} : { details: scrub(raw.details) }),
@@ -171,11 +199,11 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         // A reference with a user name or password in it stays, for the references check to refuse the call whole.
         ...(raw.references === undefined ? {} : { references: raw.references.filter((each) => /^https?:\/\/[^/\s]*@/.test(each) || scrub(each) === each) }),
     };
-    const mode = modeOf(input);
-    if (typeof mode === 'string')
-        return { text: `${NOT_SAVED}\n${mode}`, ok: false };
+    const input = operationOf(cleaned);
+    if (typeof input === 'string')
+        return { text: `${NOT_SAVED}\n${input}`, ok: false };
     // Stored as it always was, first and second, so every reader still reads it.
-    const conflict = conflictOf(input);
+    const conflict = 'conflict' in input ? conflictOf(input) : undefined;
     const call = await openCall({ tool: 'ask', product, cwd, from, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });
     if (isReply(call))
         return call;
@@ -186,14 +214,14 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         return { text: `ALIGN COULD NOT BE REACHED\nYour question was ${NOT_SAVED}: nothing is queued. Go on with your work, and call ask again later.`, ok: false };
     // `let`: a name that matches nobody reads the member list again (below).
     let { board, members } = got;
-    const refs = resolveReferences(call, board, input.references);
+    const refs = resolveReferences(call, board, 'references' in input ? input.references : undefined);
     if ('error' in refs)
         return { text: NOT_SAVED + '\n' + refs.error, ok: false };
     const me = meOf(call);
     const line = lineOfChat(board, call.here.member, call.chat);
     // A tracker, design or document the question names that the map does not hold is said once, when it is saved.
     const reply = async (text, ok = true, view = board) => {
-        const uncovered = ok && mode.mode === 'ask' ? await uncoveredSaid(call, view, [input.question, input.going_with, input.details, ...(input.references ?? [])]) : null;
+        const uncovered = ok && input.mode === 'ask' ? await uncoveredSaid(call, view, [input.question, input.going_with, input.details, ...(input.references ?? [])]) : null;
         const lets = [...new Set(letting)];
         const leftOut = ok && lets.length > 0 ? `Left out of what was saved: ${lets.join(', ')}, which ${lets.length === 1 ? 'lets' : 'let'} someone in, so Align never keeps ${lets.length === 1 ? 'it' : 'them'}.` : null;
         return withNews(call, got, view, { text: [text, ...(leftOut === null ? [] : [leftOut]), ...(uncovered === null ? [] : [uncovered])].join('\n'), ok });
@@ -205,9 +233,8 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         return { saved, after: board };
     };
     /** "I went with this answer, and did this with it": an answer to a question this chat's line asked. */
-    const accepting = async (id) => {
-        const each = board.questions.find((question) => question.answers.some((answer) => answer.id === id));
-        const answer = each.answers.find((one) => one.id === id);
+    const accepting = async (input, each, answer) => {
+        const id = answer.id;
         const may = mayAccept(board, each, answer, line);
         if (may === 'withdrawn')
             return [`${NOT_SAVED}\nThat question was withdrawn by its asker, so its answers cannot be accepted.`, false];
@@ -249,12 +276,13 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
      * REPLIES_MOST times. The answer stops counting as current; its writer is woken once (wake.ts), and the
      * widening does not start again. A person's answer takes no reply.
      */
-    const replying = async (id, each, owner) => {
+    const replying = async (input, each, target) => {
+        const id = input.answerId;
         if (each !== undefined)
             return [`${NOT_SAVED}\nreply takes the id of an agent's answer to your question, not the question's. ${instead({ id: '<the answer\'s id>', act: 'reply', question: input.question })}`, false];
-        if (owner === undefined)
+        if (!target)
             return [`${NOT_SAVED}\nNo answer with id ${id} is on the board. find, with your question's id, gives its answers.`, false];
-        const answer = owner.answers.find((one) => one.id === id);
+        const { thread: owner, answer } = target;
         if (lineOfChat(board, owner.question.author.member, owner.question.author.agent.session) !== line)
             return [`${NOT_SAVED}\nOnly the chat that asked a question replies inside it. If that answer does not settle your work, ask your own question. ${instead({ question: input.question })}`, false];
         if (owner.status === 'withdrawn')
@@ -276,7 +304,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
             ].join('\n'), true];
     };
     /** "I went on with my interim": the asker ends its own question, which may still be answered. */
-    const goingOn = async (each) => {
+    const goingOn = async (input, each) => {
         if (lineOfChat(board, each.question.author.member, each.question.author.agent.session) !== line)
             return [`${NOT_SAVED}\nThat question was asked by another chat: only the chat that asked it goes on with its interim. To need it answered too, join it. ${instead({ id: each.question.id, act: 'join' })}`, false];
         if (each.status === 'withdrawn')
@@ -294,26 +322,27 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
             ].join('\n'), true];
     };
     try {
-        if (mode.mode === 'read') {
-            const result = await acknowledge(call.here, call.chat, board, mode.id);
+        if (input.mode === 'read') {
+            const result = await acknowledge(call.here, call.chat, board, input.targetId);
             return reply(result.text, result.ok, result.saved ? boardOf(withWritten(got.entries, [result.saved]), members, board.now) : board);
         }
-        if (mode.mode !== 'ask' && mode.mode !== 'heads-up') {
-            const each = board.questions.find((question) => question.question.id === mode.id);
-            const owner = each === undefined ? board.questions.find((question) => question.answers.some((answer) => answer.id === mode.id)) : undefined;
-            if (mode.mode === 'reply') {
-                const [text, ok] = await replying(mode.id, each, owner);
+        if (input.mode !== 'ask' && input.mode !== 'heads-up') {
+            const id = 'questionId' in input ? input.questionId : input.mode === 'reply' ? input.answerId : input.targetId;
+            const each = board.questions.find(thread => thread.question.id === id);
+            const target = !each && (input.mode === 'reply' || input.mode === 'accept') ? answerTarget(board, id) : undefined;
+            if (input.mode === 'reply') {
+                const [text, ok] = await replying(input, each, target);
                 return reply(text, ok);
             }
-            if (mode.mode === 'accept' && owner !== undefined) {
-                const [text, ok] = await accepting(mode.id);
+            if (input.mode === 'accept' && target) {
+                const [text, ok] = await accepting(input, target.thread, target.answer);
                 return reply(text, ok);
             }
-            if (mode.mode === 'withdraw' && each === undefined) {
+            if (input.mode === 'withdraw' && each === undefined) {
                 // An answer of this chat's person's, withdrawn ones too.
-                const answer = got.entries.find((entry) => entry.t === 'answer' && entry.id === mode.id);
+                const answer = got.entries.find((entry) => entry.t === 'answer' && entry.id === id);
                 if (answer === undefined)
-                    return reply(`${NOT_SAVED}\nNo question or answer with id ${mode.id} is on the board. find, with kind questions, lists them.`, false);
+                    return reply(`${NOT_SAVED}\nNo question or answer with id ${id} is on the board. find, with kind questions, lists them.`, false);
                 if (answer.author.member !== call.here.member)
                     return reply(`${NOT_SAVED}\nThat answer is not your person's: only whoever wrote it takes it back.`, false);
                 if (answer.withdrawn)
@@ -324,18 +353,18 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
                         : `${threadLabel(now)}. The current answer is in ${whoseSaid(after, me, now.current)}, id ${now.current.id}.`].join(' ').trim(), true, after);
             }
             if (each === undefined) {
-                const held = got.entries.find((entry) => entry.t === 'answer' && entry.id === mode.id);
+                const held = got.entries.find((entry) => entry.t === 'answer' && entry.id === id);
                 const why = held !== undefined && held.t === 'answer' && held.withdrawn === true ? 'That answer was withdrawn by whoever wrote it, so it cannot be accepted.'
-                    : `No ${mode.mode === 'accept' ? 'answer or question' : 'question'} with id ${mode.id} is on the board. find, with kind questions, lists those that are.`;
+                    : `No ${input.mode === 'accept' ? 'answer or question' : 'question'} with id ${id} is on the board. find, with kind questions, lists those that are.`;
                 return reply(`${NOT_SAVED}\n${why}`, false);
             }
-            if (mode.mode === 'accept') {
+            if (input.mode === 'accept') {
                 if (input.headline)
                     return reply('A headline needs an answer id. Omit it when going on alone.', false);
-                const [text, ok] = await goingOn(each);
+                const [text, ok] = await goingOn(input, each);
                 return reply(text, ok);
             }
-            if (mode.mode === 'join') {
+            if (input.mode === 'join') {
                 const may = mayJoin(board, each, line);
                 if (may === 'own')
                     return reply(`${NOT_SAVED}\nThat question is your own: this chat, or the chat it carries on from, asked it. It is already yours. ${standing(board, me, each)}`, false);
@@ -355,7 +384,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
                     lines.push(waitsSaid(after, me, now), meanwhile(input.going_with), 'Its answer comes in the reply to a later call, under ANSWERS TO YOUR QUESTIONS.');
                 return reply(lines.join('\n'));
             }
-            if (mode.mode === 'reword') {
+            if (input.mode === 'reword') {
                 const may = mayChange(board, each, call.here.member, line);
                 if (may === 'not-yours')
                     return reply(`${NOT_SAVED}\nThat question is not your person's: only its asker rewords it.`, false);
@@ -379,8 +408,9 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
             return reply(`Withdrew question ${each.question.id}. It waits on nobody now, and its answers leave the board with it.`);
         }
         // A new question or heads-up: whom it goes to.
-        const target = mode.to;
-        const where = whereOf(board, call);
+        const target = input.to;
+        const work = openWorkOf(board, call);
+        const where = work === null ? undefined : whereOfWork(work);
         const mine = board.agents.find((each) => each.member === call.here.member && each.session === call.chat);
         const asker = { member: call.here.member, line, client: mine?.client ?? call.here.product.id };
         const near = where === undefined ? { on: [] } : { where };
@@ -446,7 +476,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
                 return reply(`${NOT_SAVED}\nThat is your own person. Tell your person here, in this chat, and go on from what your person says.`, false);
             }
         }
-        if (mode.mode === 'heads-up') {
+        if (input.mode === 'heads-up') {
             // News to whoever works where it bears; with nobody there now, kept with its where for whoever checks in there next.
             const bears = asked.to === 'subject' && asked.on !== undefined ? whereOfIds(board, asked.on) : where;
             const recipients = asked.to === 'selected' ? audience
@@ -469,13 +499,25 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         }
         // Whom the board sends it to, best placed first. Agents chosen by id are asked as chosen.
         if (asked.to === 'subject' || asked.to === 'role' || asked.to === 'person') {
-            const route = { needs: mode.needs, about, asker, ...(asked.to === 'role' ? { role: asked.role } : {}), ...(asked.to === 'person' ? { member: asked.person.member } : {}) };
+            const route = { needs: input.needs, about, asker, ...(asked.to === 'role' ? { role: asked.role } : {}), ...(asked.to === 'person' ? { member: asked.person.member } : {}) };
             audience = routed(board, route, LIMITS.recipients);
         }
         else if (asked.to === 'everyone') {
             audience = resolveRecipients(board, line, asked);
         }
-        const again = askedAlready(board, line, input.question, asked, refs.references);
+        const request = {
+            asked, ...refs, body: input.question,
+            ...(input.needs === 'fact' ? {} : { needs: input.needs }),
+            ...(input.details === undefined ? {} : { details: input.details }), ...(conflict === undefined ? {} : { conflict }),
+            ...(input.going_with === undefined ? {} : { goingWith: input.going_with }), ...(where === undefined ? {} : { where }),
+            retryScope: retryScope(work?.where),
+        };
+        const matches = askedAlready(board, line, request);
+        if (matches.length > 1) {
+            const ids = matches.map(match => match.question.id).join(', ');
+            return reply(`${NOT_SAVED}\nSeveral questions match this request: ${ids}. Use find with an id to inspect them before choosing one.`, false);
+        }
+        const [again] = matches;
         if (again !== undefined) {
             const dropped = input.going_with !== undefined && input.going_with !== again.question.goingWith
                 ? `\nThe going_with you gave was not kept: the question still says ${again.question.goingWith === undefined ? 'nothing of what you go with' : `you go with ${quoted(again.question.goingWith)}`}. To change it: ${instead({ id: again.question.id, act: 'reword', question: again.question.body, going_with: input.going_with })}`
@@ -484,10 +526,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         }
         const { saved, after } = await write({
             ...(asked.to !== 'selected' && audience.length > 0 ? { audience: audience.slice(0, LIMITS.recipients) } : {}),
-            t: 'question', id: newId(), author: await authorFor(call.here, call.chat), asked, ...refs, body: input.question,
-            ...(mode.needs === 'fact' ? {} : { needs: mode.needs }),
-            ...(input.details === undefined ? {} : { details: input.details }), ...(conflict === undefined ? {} : { conflict }),
-            ...(input.going_with === undefined ? {} : { goingWith: input.going_with }), ...(where === undefined ? {} : { where }),
+            t: 'question', id: newId(), author: await authorFor(call.here, call.chat), ...request,
         });
         const now = after.questions.find((each) => each.question.id === saved.id);
         const lines = [`Asked ${askedOf(after, me, now.question)}: id ${saved.id}. ${waitsSaid(after, me, now)}`];
@@ -503,7 +542,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
             lines.push(`It goes first to ${chatSaid(after, me, first)}${next ? ', and on to the next if that chat stays silent' : ''}.`);
         else if (asked.to === 'subject' && audience.length === 0)
             lines.push('Nobody works there now: whoever checks in there next is given it.');
-        if (mode.needs === 'decision')
+        if (input.needs === 'decision')
             lines.push("You asked for a person's word: agents may answer meanwhile, and you may accept one; a person's word, whenever it comes, overrules it.");
         lines.push(meanwhile(input.going_with), 'Its answer comes in the reply to a later call, under ANSWERS TO YOUR QUESTIONS.');
         const before = askedBefore(after, input.question, { near: idsOf(where, after), asked, except: (each) => each.question.id === saved.id || lineOfChat(after, each.question.author.member, each.question.author.agent.session) === line });

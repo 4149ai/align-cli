@@ -34,6 +34,10 @@ function load(version) {
         });
     });
 }
+// Log once, including background polls whose callers deliberately swallow
+// failures. The old protocol-1 worker may omit the stage. Never echo its payload.
+export class WorkerFailure extends Error {
+}
 function invoke(worker, work, roots) {
     return new Promise((resolve, reject) => {
         const { port1, port2 } = new MessageChannel();
@@ -41,20 +45,26 @@ function invoke(worker, work, roots) {
             if (message.kind === 'roots') {
                 void roots().then(value => port1.postMessage(value), () => port1.postMessage([]));
             }
-            else if (message.kind === 'failed')
-                reject(new Error('Align tool failed.'));
+            else if (message.kind === 'failed') {
+                const stage = message.stage === 'execution' || message.stage === 'reply' ? message.stage : 'operation';
+                reject(new WorkerFailure(`Replacement worker failed during ${work.kind} ${stage}.`));
+            }
             else
                 resolve(message);
         });
         // A crash after a write may mean it committed. Never replay the call.
-        port1.once('close', () => reject(new Error('Align stopped during this call. Check the board before retrying.')));
+        port1.once('close', () => reject(new WorkerFailure(`Replacement worker disconnected during ${work.kind}. Check the board before retrying.`)));
         try {
             worker.postMessage({ work, port: port2 }, [port2]);
         }
-        catch (error) {
+        catch {
             port1.close();
-            reject(error);
+            reject(new WorkerFailure(`Could not send ${work.kind} to the replacement worker.`));
         }
+    }).catch(error => {
+        if (error instanceof WorkerFailure)
+            process.stderr.write(`align: ${error.message}\n`);
+        throw error;
     });
 }
 export function liveClient(initial, changed = () => { }) {

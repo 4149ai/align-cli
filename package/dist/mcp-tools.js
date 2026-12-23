@@ -2,15 +2,7 @@
 // its original stdio connection, including its roots and exact call metadata.
 import { basename, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answer } from './answer.js';
-import { boards } from './boards.js';
-import { ask } from './ask.js';
-import { checkIn } from './check-in.js';
-import { checkOut } from './check-out.js';
-import { feedback } from './feedback.js';
-import { find } from './find.js';
-import { map } from './map.js';
-import { rule } from './rule.js';
+import { handlerFor } from './tool-handlers.js';
 import { readConfig } from './config.js';
 import { hereFor, homeOf, isHere } from './context.js';
 import { joinLinkOf } from './home.js';
@@ -244,29 +236,11 @@ async function run({ cwd, name, given, meta, envelope }, product, getRoots, reme
         }
     }
     const context = { product, handed, cwd: callCwd, from: 'server', ...(resolved.outside === undefined ? {} : { outside: resolved.outside }), ...(here === null ? {} : { ready: { folder: callCwd, here, chat: identity } }) };
-    const reply = await dispatch(name, resolved.given ?? given, context);
+    const handler = handlerFor(name);
+    if (!handler)
+        return { text: `There is no tool called ${name}.`, ok: false };
+    const reply = await handler(resolved.given ?? given, context);
     return resolved.note === undefined ? reply : { ...reply, text: `${reply.text}\n${resolved.note}` };
-}
-function dispatch(name, given, context) {
-    if (name === 'check_in')
-        return checkIn(given, context);
-    if (name === 'check_out')
-        return checkOut(given, context);
-    if (name === 'ask')
-        return ask(given, context);
-    if (name === 'answer')
-        return answer(given, context);
-    if (name === 'find')
-        return find(given, context);
-    if (name === 'rule')
-        return rule(given, context);
-    if (name === 'map')
-        return map(given, context);
-    if (name === 'boards')
-        return boards(given, context);
-    if (name === 'feedback')
-        return feedback(given, context);
-    return { text: `There is no tool called ${name}.`, ok: false };
 }
 export async function endChat(cwd, clientName, last, deadline) {
     const product = productOf(process.env, { clientName });

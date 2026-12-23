@@ -1,7 +1,7 @@
 // Release hints arrive on existing board reads. Each local chat records its
 // own receipt. Repository reminders and the Slack invitation remain per home.
 import { readClientSettings, isLater, versionOf } from './shared/index.js';
-import { automatic, candidate, failed, globalInstall, takeSuccess } from './automatic.js';
+import { automatic, candidate, failed, globalInstall, startupWarning, takeSuccess } from './automatic.js';
 import { DEFAULT_RELAY, Busy, MISSING, isUnwritable, readJson, withLock } from './home.js';
 import { join } from 'node:path';
 import { ownVersion } from './version.js';
@@ -58,7 +58,8 @@ function release(home) {
 export function releaseStatus(home) {
     const { text, offer } = release(home);
     const mode = automatic(home) ? (globalInstall() ? 'on' : 'unavailable for this install') : 'off';
-    return text + ' Automatic updates are ' + mode + '.' + (offer ? ' Run align update.' : ' Run align update --check to check public npm.');
+    const warning = startupWarning(home, ownVersion());
+    return text + ' Automatic updates are ' + mode + '.' + (warning ? ' ' + warning : offer ? ' Run align update.' : ' Run align update --check to check public npm.');
 }
 // A local capability hint belongs to the agent. Never wake a chat for it, consume it
 // on a preview, or place it inside the message the agent passes to its person.
@@ -100,6 +101,11 @@ async function releaseLine({ here, chat, chats, file }, options) {
     const { offer, text } = info;
     let enabled = false;
     try {
+        if (!options.preview && !options.waiting) {
+            const warning = startupWarning(here.home, ownVersion(), true);
+            if (warning)
+                return 'Tell your person about this update failure. ' + warning;
+        }
         enabled = automatic(here.home);
         if (!offer) {
             if (options.preview || options.waiting)

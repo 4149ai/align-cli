@@ -18,8 +18,16 @@ const TOOL = toolNamed('find');
 /** How many things a reply gives whole; after them, the next in one line each, FOUND_LISTED in all; the rest are counted. */
 export const FOUND_MOST = 10;
 const FOUND_LISTED = 25;
+/** A single scope already has the right order. With both, preserve resource order at the intersection. */
+export function scopedHits(on, files, lookup) {
+    const hits = lookup(on ?? files);
+    if (on === undefined || files === undefined)
+        return hits;
+    const inFiles = new Set(lookup(files).map(hit => hit.id));
+    return hits.filter(hit => inFiles.has(hit.id));
+}
 /** Page the ordered results locally. A missing cursor must not silently restart the search. */
-function pageOf(rows, id, after) {
+export function pageOf(rows, id, after) {
     const start = after === undefined ? 0 : rows.findIndex(row => id(row) === after) + 1;
     if (after !== undefined && !start)
         return null;
@@ -113,6 +121,12 @@ function byId(board, entries, me, id, here) {
             ...(other.length > FOUND_MOST || history.length > FOUND_MOST ? ['    More responses or earlier choices are on the board.'] : []),
         ].join('\n');
     }
+    if (hit?.kind === 'work') {
+        // Use the same live chat lines as ask, including continuations after compaction.
+        const recipient = addressBook(board, lineOfChat(board, me.member, me.session)).find(a => a.line === hit.agent.line);
+        const to = recipient ? `\nAsk this agent with to: ["agent:${recipient.entry.id}"].` : '';
+        return said(board, me, hit, here) + to;
+    }
     if (hit !== undefined)
         return [said(board, me, hit, here), deliverySaid(board, id)].filter(Boolean).join('\n');
     const withdrawn = board.questions.find((each) => each.question.id === id);
@@ -159,14 +173,17 @@ export async function find(given, { product, handed, cwd, from, ready }) {
     const stale = got.asOf === null ? '' : `Align could not be reached, so this is the board as this computer last read it, ${ago(got.asOf, new Date())}.\n`;
     if (listing) {
         const agents = addressBook(board, lineOfChat(board, me.member, me.session));
-        // The site's words for a chat's state (2026-12-16): working, active (talking, not checked in), idle.
-        // A chat with no open work whose last work it checked out is checked out, not active.
-        const stateWord = { 'at work': 'working', active: 'active', quiet: 'idle', ended: 'ended' };
+        // An open check-in can outlive a host process. Only report what the board observed.
         const result = pageOf(agents, a => a.entry.id, input.after);
         if (!result)
             return missingCursor;
-        const lines = result.page.map(a => a.entry.id + ' · ' + who(board, me, a.entry.author) + ' · ' + (checkedOut(a) ? 'checked out' : stateWord[a.state]) +
-            (a.open[0] ? ' · ' + quoted(a.open[0].intent) : ''));
+        const now = new Date(board.now);
+        const lines = result.page.map(a => {
+            const work = a.open[0];
+            const status = work ? `checked in · work updated ${ago(work.changed, now)} · ${quoted(work.intent)}`
+                : checkedOut(a) ? 'checked out' : a.state === 'quiet' ? 'idle' : 'active';
+            return `${a.entry.id} · ${who(board, me, a.entry.author)} · ${status}`;
+        });
         return withNews(call, got, board, { text: stale + ([...lines, ...result.next].join('\n') || 'No other agents available.'), ok: true });
     }
     if (input.id !== undefined) {
@@ -201,9 +218,8 @@ export async function find(given, { product, handed, cwd, from, ready }) {
     }
     const kind = input.kind === 'agents' ? undefined : input.kind;
     const asking = { ...(input.words === undefined ? {} : { words: input.words }), ...(kind === undefined ? {} : { kind }) };
-    const inFiles = files === undefined ? null : new Set(search(board, { ...asking, on: files }).map((hit) => hit.id));
     const narrowed = on ?? files;
-    const found = search(board, narrowed === undefined ? asking : { ...asking, on: narrowed }).filter((hit) => inFiles === null || inFiles.has(hit.id));
+    const found = scopedHits(on, files, scope => search(board, scope === undefined ? asking : { ...asking, on: scope }));
     const both = joined(on ?? [], files ?? []);
     const hits = kind === 'notes' ? notesInOrder(board, found, both) : found;
     const asked = [

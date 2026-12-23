@@ -434,9 +434,19 @@ function sidecarOff(config) {
     }
     return path;
 }
+function sidecarProblem(spec) {
+    if (!isObject(spec) || !isOurSidecar(spec))
+        return 'missing Align wake sidecar';
+    if (!Array.isArray(spec.args) || spec.args.length !== 3 ||
+        ![spec.command, spec.args[0]].every(path => typeof path === 'string' && isAbsolute(path) && existsSync(path))) {
+        return 'missing Align wake launcher';
+    }
+    return null;
+}
 function wakeHost(config) {
-    if (!isOurSidecar(readJsonAt(placesOf(config).sidecar))) {
-        return { running: false, step: null, line: null, said: 'Antigravity: an idle chat is not woken, because Align\'s "Align wake" sidecar is not there. align hook on --agent antigravity adds it.' };
+    const problem = sidecarProblem(readJsonAt(placesOf(config).sidecar));
+    if (problem) {
+        return { running: false, step: null, line: null, said: `Antigravity: ${problem}. Run "align hook on --agent antigravity" to restore idle wake.` };
     }
     const mark = hostSeen(config.home, 'antigravity');
     const fresh = mark !== null && Date.now() - Date.parse(mark.seen) < HOST_FRESH_MS;
@@ -608,12 +618,9 @@ function ourHookCommands(settings) {
     return Object.values(settings).flatMap((spec) => (isObject(spec) ? commandsInSpec(spec) : []));
 }
 const hasOurHooks = (settings) => ourHookCommands(settings).length > 0;
+const hookActions = { SessionStart: 'session-start', PreInvocation: 'after-step', Stop: 'turn-end' };
 function alignHookSpec(start) {
-    return {
-        SessionStart: [{ type: 'command', command: hookCommand('antigravity', 'session-start', start), timeout: 10 }],
-        PreInvocation: [{ type: 'command', command: hookCommand('antigravity', 'after-step', start), timeout: 10 }],
-        Stop: [{ type: 'command', command: hookCommand('antigravity', 'turn-end', start), timeout: 10 }],
-    };
+    return Object.fromEntries(Object.entries(hookActions).map(([event, action]) => [event, [{ type: 'command', command: hookCommand('antigravity', action, start), timeout: 10 }]]));
 }
 /** Strips Align's handlers from one named hook spec, dropping events left empty. */
 function stripSpec(spec) {
@@ -692,14 +699,28 @@ function hooksOff(config) {
     return files.length > 0 ? { done: 'removed', files } : { done: 'absent', files: [] };
 }
 function hooksState(config) {
-    let commands;
+    let settings;
     try {
-        commands = ourHookCommands(readSettings(placesOf(config).hooks, checkHooksConfig, { allowEmpty: true }).settings);
+        settings = readSettings(placesOf(config).hooks, checkHooksConfig, { allowEmpty: true }).settings;
     }
     catch (error) {
         return { state: 'unknown', gone: null, reason: error.message };
     }
-    if (commands.length === 0)
+    const commands = ourHookCommands(settings);
+    const sidecar = readJsonAt(placesOf(config).sidecar);
+    if (!commands.length && !isOurSidecar(sidecar))
         return { state: 'off', gone: null };
+    const missing = [];
+    for (const [event, action] of Object.entries(hookActions)) {
+        const installed = Object.values(settings).some(spec => isObject(spec) && Array.isArray(spec[event]) &&
+            spec[event].some(h => isOurHandler(h) && h.type === 'command' && h.command.includes(` hook ${action} --product antigravity `)));
+        if (!installed)
+            missing.push(`missing ${event}`);
+    }
+    const problem = sidecarProblem(sidecar);
+    if (problem)
+        missing.push(problem);
+    if (missing.length)
+        return { state: 'incomplete', gone: null, reason: missing.join(', ') };
     return { state: 'on', gone: [...new Set(commands.flatMap(hookPathsIn))].find((each) => !existsSync(each)) ?? null };
 }

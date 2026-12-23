@@ -120,11 +120,25 @@ function stillACopy(root, at) {
  */
 export function copyFor({ home, product, chat, from, at, paths, work, cwd = at.root }) {
     const note = chat === '' ? null : readNote(noteOf(home, product, chat));
-    const ofWork = work === undefined ? null : stillACopy(note?.work[work] ?? null, at);
+    const saved = work === undefined ? null : note?.work[work] ?? null;
+    const ofWork = stillACopy(saved, at);
     const placed = from === 'server' && ofWork === null ? stillACopy(note?.root ?? null, at) : null;
     const start = ofWork !== null && (from === 'server' || paths.length === 0) ? { root: ofWork, by: 'work' }
         : from === 'shell' ? { root: at.root, by: 'shell' }
             : placed === null ? { root: at.root, by: 'start' } : { root: placed, by: note.by };
+    // Never silently move relative work to the server's launch folder when a
+    // checkout disappears. A previous task's placement also needs confirmation
+    // if it conflicts with the host. Current work and hook placement still win.
+    if (from === 'server' && paths.some(path => !isAbsolute(path.trim().replace(/^!/, '')))) {
+        const missing = saved !== null ? !ofWork : note?.root && !existsSync(note.root);
+        const conflict = !ofWork && placed && placed !== at.root && note?.by !== 'hook' && note?.hook !== placed;
+        if (missing || conflict) {
+            const candidate = missing ? at.root : start.root;
+            const branch = git(candidate, 'symbolic-ref', '--short', '--quiet', 'HEAD');
+            const why = missing ? 'The remembered copy is unavailable.' : `The previous check-in used a different copy from the host at ${at.root}.`;
+            return { confirm: `${why} Relative paths would use ${branch ? 'branch ' + branch : 'a detached checkout'} in ${candidate}. Check in again with absolute paths in the intended copy.` };
+        }
+    }
     const here = { ...at, root: start.root };
     const roots = new Set();
     let explicit = false;

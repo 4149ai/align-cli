@@ -297,13 +297,17 @@ function planOf(call, got, input, author, { cwd, from, checkout }) {
         if (into === null)
             continue;
         plan.into.set(into.id, into.root);
+        // Compare retries with the same paths we would store on the first write.
+        const repository = into.kind === 'repository';
+        const paths = repository && place.parts !== undefined ? pathsOf(place.parts, call, cwd, from, into, plan, label) : undefined;
+        if (paths === null)
+            continue;
         // A place is changed only by its id. Given without one it is added, and a name its resource holds
         // already is refused, with that place and how to change it; one given again just as it is, as a
         // call given again after it stopped partway gives it, is said to be there.
         const taken = there !== undefined || place.name === undefined ? undefined : board.places.find((each) => each.resource === into.id && key(each.name) === key(place.name));
         if (taken !== undefined) {
-            const parts = taken.parts.join('\n');
-            const asGiven = (place.about === undefined || place.about === taken.about) && (into.kind !== 'repository' || place.parts === undefined || unique(place.parts).join('\n') === parts);
+            const asGiven = (place.about === undefined || place.about === taken.about) && (paths === undefined || paths.join('\n') === taken.parts.join('\n'));
             if (asGiven)
                 plan.said.push(`The place ${quoted(taken.name)} is like that already, ${setBy(taken, board)}. id ${taken.id}`);
             else
@@ -319,7 +323,6 @@ function planOf(call, got, input, author, { cwd, from, checkout }) {
             plan.problems.push(`${label} is given twice, or given and removed, in one call.`);
             continue;
         }
-        const repository = into.kind === 'repository';
         // Outside a repository a place is one part, its name: one part given is that name (2026-12-19, a real run).
         const single = !repository && place.parts?.length === 1 && typeof place.parts[0] === 'string' ? place.parts[0].trim() : undefined;
         const name = place.name ?? (single === '' ? undefined : single) ?? match?.name;
@@ -338,9 +341,7 @@ function planOf(call, got, input, author, { cwd, from, checkout }) {
         }
         if (!repository && nameAsPart(name, plan, label) === null)
             continue;
-        const parts = !repository ? [name] : place.parts === undefined ? undefined : pathsOf(place.parts, call, cwd, from, into, plan, label);
-        if (parts === null)
-            continue;
+        const parts = repository ? paths : [name];
         if (parts !== undefined && parts.length === 0) {
             plan.problems.push(`${label} needs at least one file or folder.`);
             continue;
@@ -426,7 +427,7 @@ export async function map(given, { product, handed, cwd, from, ready }) {
     const input = read.value;
     const assigning = given.set_roles !== undefined || given.for_member !== undefined;
     const editingMap = Object.keys(input).some(key => key !== 'set_roles' && key !== 'for_member');
-    if (assigning && (editingMap || !input.set_roles || (given.for_member !== undefined && !input.for_member)))
+    if (assigning && (editingMap || input.set_roles === undefined || /^[,\s]+$/.test(input.set_roles) || (given.for_member !== undefined && !input.for_member)))
         return { text: 'NOT SAVED. Use set_roles alone or with a member’s full name or email in for_member.', ok: false };
     const writing = assigning || editingMap;
     const call = await openCall({ tool: 'map', product, cwd, from, reads: !writing, ...(handed === undefined ? {} : { handed }), ...(ready === undefined ? {} : { ready }) });

@@ -86,11 +86,15 @@ function sameAddressee(a, b) {
         default: return a.to === b.to && 'person' in b && a.person.member === b.person.member;
     }
 }
-/**
- * The save-once guard for a question: one this line asked already, with these words and references for these people,
- * and not withdrawn. Asked again (a reply was lost, or the agent forgot), it is the same question.
- */
-export const askedAlready = (board, line, body, asked, references) => questionsOf(board, line).asked.find((each) => sameWords(each.question.body, body) && sameAddressee(each.question.asked, asked) && sameReferences(each.question.references, references));
+/** Find every possible retry on this line. A changed interim plan still needs an explicit reword. */
+export function askedAlready(board, line, request) {
+    return questionsOf(board, line).asked.filter(({ question }) => sameWords(question.body, request.body) && sameAddressee(question.asked, request.asked) &&
+        (question.needs ?? 'fact') === (request.needs ?? 'fact') && question.details === request.details &&
+        question.retryScope === request.retryScope &&
+        sameReferences(question.references, request.references) &&
+        ['first', 'second'].every(side => question.conflict?.[side].source === request.conflict?.[side].source &&
+            question.conflict?.[side].claim === request.conflict?.[side].claim));
+}
 /**
  * Whether a chat may change a question to other words: only the chat that asked it or one in its line,
  * as for a reply and an accept, since a rewording is the asking line's act on it (board.ts, how a

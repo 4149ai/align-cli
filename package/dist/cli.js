@@ -5,31 +5,27 @@ import { browserHere } from './browser.js';
 import { routeByPaths } from './route.js';
 import { spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { isId } from './shared/index.js';
 import { adaptersStatus, described, rememberChoice, turn, wakeStatus } from './adapters.js';
-import { answer } from './answer.js';
-import { boards } from './boards.js';
-import { ask } from './ask.js';
+import { handlerFor } from './tool-handlers.js';
 import { checkIn } from './check-in.js';
-import { checkOut } from './check-out.js';
-import { find } from './find.js';
 import { map } from './map.js';
-import { rule } from './rule.js';
 import { Problem, readConfig } from './config.js';
 import { isHookEvent } from './hook.js';
 import { readInput, runHook } from './hook-run.js';
 import { PRODUCTS, productNamed, productOf } from './products/index.js';
 import { KNOWN, changeState, isKnown } from './product.js';
 import { Refused, Unreachable, WontSend } from './relay.js';
-import { forShell, helpOf, shellOptions, toolNamed, unknownSaid } from './tool-table.js';
+import { forShell, helpOf, shellName, shellOptions, toolNamed, unknownSaid } from './tool-table.js';
 import { newsNow, waitFor } from './news-wait.js';
 import { ROLES_HELP, roles } from './roles.js';
 import { INTRO_HELP, intro, introductionTarget, notTheWork } from './intro.js';
-import { feedback, feedbackCommand } from './feedback.js';
-import { CARRY_ON, cancelCreation, confirmCreation, droppedWords, forgetWaiting, forgetWhatRanOut, init, join, keepWaiting, keyWarning, login, logout, open, pendingLink, waitingHere, waitingOf } from './setup.js';
+import { feedbackCommand } from './feedback.js';
+import { cancelCreation, confirmCreation, forgetWhatRanOut, keyWarning, login, logout, open, pendingLink, waitingHere } from './setup.js';
+import { runSetup } from './setup-shell.js';
 import { homeOf } from './context.js';
 import { hostWake, keepListeningFromShell } from './wake.js';
 import { whichBoard } from './paths.js';
@@ -56,6 +52,7 @@ align init --confirm <proposal>  only after your person confirms this proposal i
 align join           link if needed, and join the board whose link is in ALIGN_JOIN
 align join -         the same, reading the link from standard input
 align join '<link>'  the same, but other people on a shared computer can see the link
+                     --repo <id>|alias|new selects the repository when joining
                      login, init and join give a link and a code to type on it, and end. Then
                      align intro (login: login again) waits for the approval and carries on. Run by Claude Code, Codex or Antigravity, init and
                      join also turn on Align's tools and hooks for it, in every folder, and say which
@@ -122,10 +119,8 @@ align wait           when an agent has finished and its chat stays open: waits u
                      prints it, and ends. Also: --minutes <1 to 720>. It stops when what started it ends
 align mcp            the MCP server, started by an agent
 align --version      which version of align this is`;
-const COMMANDS = ['login', 'logout', 'init', 'join', 'open', 'boards', 'check-in', 'check-out', 'ask', 'answer', 'find', 'rule', 'map', 'roles', 'intro', 'feedback', 'config', 'status', 'mcp', 'hook', 'tools', 'wake', 'wait', 'news', 'update'];
-/** The shell commands made from the tool table, and what each runs. */
-const TOOL_COMMANDS = { 'check-in': checkIn, 'check-out': checkOut, ask, answer, find, rule, map, boards, feedback };
-const isToolCommand = (command) => Object.hasOwn(TOOL_COMMANDS, command);
+const SHELL_ONLY = ['login', 'logout', 'init', 'join', 'open', 'roles', 'intro', 'config', 'status', 'mcp', 'hook', 'tools', 'wake', 'wait', 'news', 'update'];
+const COMMANDS = [...SHELL_ONLY, ...EXPOSED.map(shellName)];
 /** The lines of the help that are about one command. */
 function usageOf(command) {
     const tool = toolNamed(command.replaceAll('-', '_'));
@@ -157,16 +152,13 @@ function tied(args, options) {
     }
     return out;
 }
-/** A tool's options from the shell, named as the tool names them. A list may be given several times, or with commas for paths. */
+/** Rename the shell flags for the tool. Each value is literal, including commas in file names. */
 function toolOptions(command, args) {
     const tool = toolNamed(command.replaceAll('-', '_'));
     const options = shellOptions(tool);
     try {
         const { values } = parseArgs({ args: tied(args, options), options, strict: true, allowPositionals: false });
-        return Object.fromEntries(Object.entries(values).map(([name, value]) => [
-            name.replaceAll('-', '_'),
-            name === 'paths' && Array.isArray(value) ? value.flatMap((each) => String(each).split(',')) : value,
-        ]));
+        return Object.fromEntries(Object.entries(values).map(([name, value]) => [name.replaceAll('-', '_'), value]));
     }
     catch (error) {
         // An option the tool does not have is refused as the tool itself refuses it (tool-table.ts, `unknownSaid`).
@@ -293,6 +285,40 @@ async function readLink(interactive) {
     }
     return undefined;
 }
+/** Parse before touching a pending setup. Positional values can contain a private join link. */
+function checkedOptions(command, parse) {
+    try {
+        return parse();
+    }
+    catch (error) {
+        const code = error.code;
+        if (!code?.startsWith('ERR_PARSE_ARGS_'))
+            throw error;
+        // Node's parser messages can quote arbitrary input, including a pasted join link.
+        const reason = code === 'ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL' ? 'Unexpected positional argument.'
+            : code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION' ? 'Unknown option.'
+                : 'Missing or invalid option value.';
+        throw new Problem(`${reason} Run align ${command} --help for usage.`);
+    }
+}
+function setupOptions(command, args) {
+    const options = {
+        repo: { type: 'string' }, cancel: { type: 'boolean' }, confirm: { type: 'string' }, name: { type: 'string' },
+        include: { type: 'string', multiple: true }, space: { type: 'string' },
+        board: { type: 'string' }, new: { type: 'boolean' }, in: { type: 'string' },
+    };
+    const parsed = checkedOptions(command, () => parseArgs({ args: tied(args, options), options, strict: true, allowPositionals: command === 'join' }));
+    if (command === 'join' && Object.keys(parsed.values).some(name => name !== 'repo')) {
+        throw new Problem('Join accepts only --repo and --no-tools. Run align join --help for usage.');
+    }
+    if (parsed.positionals.length > 1)
+        throw new Problem('Give one link only. Run align join --help for usage.');
+    return { command, ...parsed };
+}
+function roleOptions(args) {
+    const options = { 'from-person': { type: 'boolean' }, for: { type: 'string' } };
+    return checkedOptions('roles', () => parseArgs({ args, options, strict: true, allowPositionals: true }));
+}
 async function main() {
     const [command, ...args] = process.argv.slice(2);
     if (command === '--version' && args.length === 0) {
@@ -305,7 +331,7 @@ async function main() {
         console.error(usage === '' ? HELP : `${usage}\n\n"align help" lists every command.`);
         return command === undefined || command === 'help' || command === '--help' || usage !== '' ? 0 : 1;
     };
-    if (!COMMANDS.includes(command ?? '') || args.includes('--help'))
+    if (!command || !COMMANDS.includes(command) || args.includes('--help'))
         return help();
     if (command === 'update') {
         if (args.length === 1 && (args[0] === '--manual' || args[0] === '--auto')) {
@@ -317,6 +343,10 @@ async function main() {
         console.log(await update(homeOf(), args.length === 1));
         return 0;
     }
+    const withoutTools = (command === 'init' || command === 'join') && args.includes('--no-tools');
+    const given = args.filter((arg) => !(withoutTools && arg === '--no-tools'));
+    const setup = command === 'init' || command === 'join' ? setupOptions(command, given) : null;
+    const role = command === 'roles' ? roleOptions(args) : null;
     try {
         forgetWhatRanOut(homeOf()); // nothing a setup left keeps a key on disk past its time
     }
@@ -355,20 +385,20 @@ async function main() {
     }
     if (command === 'config')
         return args.length > 0 ? (console.log(CONFIG_HELP), args[0] === '--help' ? 0 : 1) : print({ text: configSaid(homeOf()), ok: true });
-    if (isToolCommand(command)) {
+    const handler = handlerFor(command.replaceAll('-', '_'));
+    if (handler) {
         const product = productOf(process.env);
         // From a folder in no repository, the paths say where the call goes (route.ts), as for the tool server.
         const options = toolOptions(command, args);
         const routed = command === 'check-in' || command === 'find' ? await routeByPaths(homeOf(), product, {}, cwd, options, command === 'find' ? 'find' : 'check_in') : null;
         if (routed !== null && 'error' in routed)
             return print({ text: routed.error, ok: false });
-        const said = await TOOL_COMMANDS[command](routed?.given ?? options, { product, cwd: routed?.cwd ?? cwd, from: 'shell', ...(routed?.outside === undefined ? {} : { outside: routed.outside }) });
+        const said = await handler(routed?.given ?? options, { product, cwd: routed?.cwd ?? cwd, from: 'shell', ...(routed?.outside === undefined ? {} : { outside: routed.outside }) });
         await keepListeningFromShell(product, cwd);
         return print(said);
     }
-    if (command === 'roles') {
-        const options = { 'from-person': { type: 'boolean' }, for: { type: 'string' } };
-        const { values, positionals } = parseArgs({ args, options, strict: true, allowPositionals: true });
+    if (role) {
+        const { values, positionals } = role;
         const fromPerson = values['from-person'] ?? false;
         if (positionals.length > 1 || (fromPerson && !positionals.length) || (values.for !== undefined && !fromPerson))
             return help();
@@ -388,8 +418,6 @@ async function main() {
         if (work !== null)
             return await work;
     }
-    const withoutTools = (command === 'init' || command === 'join') && args.includes('--no-tools');
-    const given = args.filter((arg) => !(withoutTools && arg === '--no-tools'));
     const config = { ...readConfig(process.env, process.stdout.isTTY === true), ...(withoutTools ? { withoutTools } : {}), browser: browserHere(process.env, process.platform) };
     const say = (text) => console.log(text);
     if (command === 'status') {
@@ -401,9 +429,8 @@ async function main() {
         return login(config, say);
     if (command === 'logout')
         return logout(config, say);
-    if (command === 'init' || command === 'join') {
-        const options = { cancel: { type: 'boolean' }, confirm: { type: 'string' }, name: { type: 'string' }, include: { type: 'string', multiple: true }, space: { type: 'string' }, board: { type: 'string' }, new: { type: 'boolean' }, repo: { type: 'string' }, in: { type: 'string' } };
-        const { values, positionals } = parseArgs({ args: tied(given, options), options, strict: true, allowPositionals: command === 'join' });
+    if (setup) {
+        const { command, values, positionals } = setup;
         if (values.cancel) {
             if (command !== 'init' || Object.keys(values).length !== 1 || withoutTools)
                 throw new Problem('Use align init --cancel alone.');
@@ -421,8 +448,6 @@ async function main() {
         if (values.space !== undefined && (command !== 'init' || (values.space !== 'home' && !isId(values.space)) || values.board !== undefined || values.in !== undefined)) {
             throw new Problem('Use --space with a Space ID or home when creating a new board.');
         }
-        if (command === 'join' && (values.board !== undefined || values.new || values.in !== undefined))
-            return help();
         // Another repository on this computer, set up from here: its folder stands in for the one this runs in.
         // It exists for one thing, bringing that repository onto the board this chat is setting up (2026-12-14),
         // so it needs that board, and never makes one.
@@ -444,7 +469,7 @@ async function main() {
         const link = command === 'join' ? (positionals[0] === '-' ? await readLink(config.interactive) : positionals[0] ?? JOIN_LINK) : undefined;
         // A line setup prints for the agent to run next goes on in that folder: the same --board and --in.
         const again = values.in === undefined ? undefined : `align init --board ${values.board} --in ${quoteWord(values.in)}`;
-        return await setUp(config, say, {
+        return await runSetup(config, say, {
             command, cwd: at, ...(values.space === undefined ? {} : { space: values.space }), ...(values.board === undefined ? {} : { board: values.board }), ...(values.new || values.name !== undefined || values.include ? { own: true } : {}),
             ...(values.name === undefined ? {} : { name: values.name }), ...(values.include && { include: values.include }),
             ...(repo === undefined ? {} : { repo }), ...(link === undefined ? {} : { link }), ...(withoutTools ? { noTools: true } : {}),
@@ -452,24 +477,9 @@ async function main() {
     }
     // align intro, alone (or with --repo): carries on a setup from the shell that waits on a person.
     if (command === 'intro' && (given.length === 0 || (given.length === 2 && given[0] === '--repo'))) {
-        const waiting = waitingHere(homeOf(), cwd);
-        if (waiting !== null && !waiting.here) {
-            // Never another repository's setup: its folder is said, never its link.
-            console.log([
-                'NOTHING WAS CHANGED. A SETUP IS WAITING IN ANOTHER FOLDER.',
-                `align ${waiting.left.command}, started in ${waiting.left.root ?? waiting.left.cwd}, waits for your person to approve its code.`,
-                `Run align intro in that folder to finish it. To set up this repository instead, run align init here, which replaces it.`,
-            ].join('\n'));
-            return 1;
-        }
-        if (waiting !== null) {
-            const { left } = waiting;
-            const repo = given[1] ?? left.repo;
-            if (repo !== undefined && repo !== 'new' && repo !== 'alias' && !isId(repo))
-                throw new Problem('--repo is the id of a repository of the board, "alias" for a verified alternate address, or "new". Nothing was changed.');
-            const { repo: _was, ...rest } = left;
-            return await setUp({ ...config, ...(left.noTools ? { withoutTools: true } : {}) }, say, { ...rest, ...(repo === undefined ? {} : { repo }) });
-        }
+        const result = await runSetup(config, say, { command, cwd, ...(given[1] === undefined ? {} : { repo: given[1] }) });
+        if (result !== null)
+            return result;
     }
     if (command === 'intro')
         return print(await intro(args, { product: productOf(process.env), cwd }));
@@ -484,48 +494,6 @@ async function main() {
 }
 /** A folder as one shell word: quoted where it holds anything a shell reads. */
 const quoteWord = (word) => (/^[\w./~-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
-/**
- * Runs init or join from the shell, leaving what it was given in ~/.align until it finishes, so that
- * align intro carries it on once the person approves the code, and the line it began with, a join
- * link and its key in it, is never run again.
- */
-async function setUp(config, say, left, againLine) {
-    const home = homeOf();
-    // A plain init must not replace a teammate's join while they approve its code.
-    if (left.command === 'init' && !left.own && left.board === undefined && left.space === undefined) {
-        const pending = waitingHere(home, left.cwd);
-        if (pending?.here && pending.left.command === 'join') {
-            throw new Problem('A join is already waiting in this repository. Run align intro here to continue it.');
-        }
-    }
-    let dropped = null;
-    try {
-        dropped = keepWaiting(home, left); // a carry-on keeps the first try's time and folder
-    }
-    catch {
-        // Where ~/.align cannot be written (inside Codex's sandbox), the setup below fails on the relay and says how to run it.
-    }
-    if (dropped !== null)
-        say(droppedWords(dropped));
-    const run = { from: 'shell', again: { run: againLine ?? CARRY_ON }, ...(left.name !== undefined && { name: left.name }), ...(left.include && { include: left.include }), ...(left.space === undefined ? {} : { space: left.space }), ...(left.repo === undefined ? {} : { choice: left.repo }) };
-    try {
-        const ended = left.command === 'init'
-            ? await init(config, say, left.cwd, { ...(left.board === undefined ? {} : { board: left.board }), own: left.own === true, run })
-            : await join(config, say, left.cwd, left.link, run);
-        if (ended === 'done')
-            forgetWaiting(home);
-        return 0;
-    }
-    catch (error) {
-        // Refused or wrong, it is not carried on. Anything else, the relay out of reach or its answer lost,
-        // may have left a board made: what waits keeps its key, and align intro tries again with it.
-        // A rejected edit (for example a mistyped folder) must not throw away
-        // the Space and repositories of the last valid proposal.
-        if ((error instanceof Refused || error instanceof Problem) && !waitingOf(home)?.proposal)
-            forgetWaiting(home);
-        throw error;
-    }
-}
 /**
  * align intro <step> with the step's work: the same call as the command that does it (map, roles,
  * check-in; never rule, which the person is asked about), so that every step of setup is under one prefix, align intro, which the agent's
@@ -545,7 +513,7 @@ async function introWork(args, cwd) {
     const target = await introductionTarget(cwd, product);
     const tool = (command, allowed) => {
         only(allowed);
-        return TOOL_COMMANDS[command](toolOptions(command, [...rest]), { product, cwd, from: 'shell', ...target }).then(print);
+        return map(toolOptions(command, [...rest]), { product, cwd, from: 'shell', ...target }).then(print);
     };
     switch (step) {
         case 'board': return tool('map', ['board-name', 'board-about']);
@@ -576,6 +544,21 @@ async function introWork(args, cwd) {
         default: return null;
     }
 }
+// Limit recovery advice to this computer's Align state. A repository or a
+// provider's settings may have a different owner and need a different fix.
+function stateProblem(error) {
+    if (!(error instanceof Error))
+        return null;
+    const { code, path, syscall } = error;
+    if (!path || !['EACCES', 'EPERM', 'EROFS'].includes(code ?? ''))
+        return null;
+    const root = homeOf().root;
+    if (path !== root && !path.startsWith(root + sep))
+        return null;
+    const operation = /\.lock(?:\.|$)/.test(path) ? 'lock local state'
+        : path.endsWith('.new') || syscall === 'rename' || syscall === 'mkdir' ? 'save local state' : 'access local state';
+    return new Problem(`Permission denied. Align could not ${operation}. In a shell allowed to read and write Align’s local files, run "align status" before retrying.`);
+}
 // The join link holds the team's key. It is read once, here, and taken out of the environment, so
 // that no program Align starts (git, gh, claude, a browser) is handed it.
 const JOIN_LINK = process.env.ALIGN_JOIN;
@@ -586,6 +569,7 @@ try {
         process.exitCode = code;
 }
 catch (error) {
+    error = stateProblem(error) ?? error;
     if (!(error instanceof Problem || error instanceof Refused || error instanceof Unreachable || error instanceof WontSend))
         throw error;
     console.error(`align: ${error.message}`);

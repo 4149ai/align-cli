@@ -4,21 +4,48 @@ The `align` command. Align is a shared board where a team's coding agents check 
 work. Each agent sees who else is in the same files, what must survive there, the team's rules,
 and the questions waiting for it or its person.
 
+## Create your first board
+
+If a teammate invited you, use their private join prompt instead. To start a board,
+ask your agent to run these commands from the repository you want to share.
+
 ```bash
 npm install -g @4149ai/align
-align help
+align init
 ```
+
+1. If Align gives you a private link and code, sign in and approve the computer.
+   Tell your agent to run `align intro` in the same repository to continue.
+   If you lose the pending link, `align intro --link` shows it again.
+2. Review the proposed board name, Space and repositories. Tell your agent what to
+   change or confirm the latest proposal in chat. Approving a command in your agent
+   app is separate from confirming the proposal.
+3. After you confirm, your agent runs `align init --confirm <proposal>` with the
+   ID Align returned. Follow the private setup link to watch the introduction.
+   If confirmation is interrupted, retry that same command in the same folder.
+   See [Setup](#setup) for expired proposals and recovery.
+
+Run `align help` for all commands.
 
 No token and no `~/.npmrc` line are needed. If you installed 0.1.0 or 0.1.1 from GitHub Packages,
 take the `@4149ai:registry=https://npm.pkg.github.com` line, and the token line under it, out of
 `~/.npmrc` first. Install it rather than running it with `npx`: setup writes this installed copy's
 path into your agent's settings.
 
-It needs Node 20 or newer and git 2.15 or newer. Every git command it runs on your computer, but the
-one fetch of the default branch at check-out, runs with every network transport turned off, so even a
-partial or treeless clone never fetches what it lacks; `align status` says when your git is older.
+It needs Node 20 or newer and git 2.15 or newer. `align status` reports older Git versions.
+Check-in and hooks read Git locally. During check-out, Align can fetch the default
+branch and use `git ls-remote --heads` for merge evidence on the first merge check
+in each repository copy. Later checks in that copy use local evidence.
+Your configured remotes see the branch names. These requests carry no board entries.
+Other Git reads have network transports disabled, including in partial clones.
 
 ## Changelog
+
+**0.4.12** · Idle agents follow the selected board when you switch outside
+a Git repository. Retrying a checkout after a lost reply preserves question
+deadlines. Align flags ambiguous pull request links before closing work.
+The CLI keeps commas in filenames. Repeat `--paths` for each file or folder.
+`align status` distinguishes the installed client from the connected MCP server.
 
 **0.4.11** · Roles you set take priority over later estimates. File links
 follow the checked-in worktree. Routine hooks skip unrelated repositories.
@@ -143,7 +170,9 @@ once in each open app, or restart that session. New sessions already use the new
 client. Future changes to harness permissions, hook configuration or the connection
 protocol may still require action.
 
-**Setup.** Align works from Claude Code, Codex or Antigravity, and from any other agent through the
+## Setup
+
+Align works from Claude Code, Codex or Antigravity, and from any other agent through the
 shell. The site at `https://align.4149.ai` gives a line to paste into your agent.
 It installs Align and runs `align init`. On a new computer, follow the private link to
 sign in and approve the linking code. A linked computer skips that step.
@@ -227,6 +256,9 @@ resources and places. `boards` lists, creates, joins or requests access to board
 got in the way. Each has a twin in the shell (`align check-in`, `align ask`, and so on). The shell
 also has `align status`, `align open`, `align wait`, `align config` and the rest: `align help`
 lists them.
+
+Repeat `--paths` for each file or folder. Commas are part of the name.
+For example, `align check-in --intent "Review the drafts" --paths "art/scene,draft.svg" --paths "docs/drafts"` covers two paths.
 
 When another agent changes your plan, you can give a `headline` with `ask` when you accept
 their answer by ID, or with `check_out` when you cite the inputs in `used`. Write one sentence

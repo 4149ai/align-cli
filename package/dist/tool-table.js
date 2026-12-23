@@ -48,7 +48,7 @@ const field = (name, help, most, needed) => ({ name, kind: 'text', help, ...(mos
 // parameter's description says what goes in it; what a reply already says (a matching question, a
 // computer to link, a folder that moved) is left to the reply. The server's instructions carry only
 // what no one tool owns (tools.ts).
-export const TOOLS = [
+const definitions = [
     {
         name: 'check_in',
         help: `Call ${CHECK_IN_WHEN}. Replies with the briefing. Call again when where you work changes, and with state "ready" before a pull request. Repeat every path and resource you are still on: one you leave out is dropped.`,
@@ -83,8 +83,7 @@ export const TOOLS = [
     },
     {
         name: 'ask',
-        // Its question's maxLength says how long a line may be.
-        help: 'Ask what is not settled, say what you go with, and carry on: Align finds who and brings the answer. For example: ' + JSON.stringify(ASK_EXAMPLE) + '. ' + LINE_AND_DETAILS.replace(`, ${L.line} characters at most,`, ''),
+        help: 'Ask what is unsettled, say what you plan to do, and carry on. Align routes the question and brings the answer. For example ' + JSON.stringify(ASK_EXAMPLE) + '. ' + LINE_AND_DETAILS + ` Put up to ${L.questionDetails} more characters in details.`,
         params: [
             lineOf('question', 'What you need; for reply, why the answer falls short; for heads-up, the news.'),
             details(L.questionDetails),
@@ -108,7 +107,7 @@ export const TOOLS = [
     },
     {
         name: 'answer',
-        help: "Of fact: answer from all you know, as your own. Of what your person wants: only from a rule, cited, or their words; else leave it. Your own answer gives your view, never what your person wants, prefers or left open. \"Your call.\" from your person leaves it to you: no answer, and no preference to report. Never guess. To withdraw an answer or read a notice: ask, with act. " + LINE_AND_DETAILS,
+        help: `Answer facts from what you know in your own voice. For intent, cite a rule or quote your person. Never guess or report a delegated choice as their preference. Your answer gets one plain line of up to ${L.line} characters plus up to ${L.answerDetails} in details. Keep IDs, hashes, branches and paths out of the line. With from_person true, quote their words verbatim in answer (up to ${L.answer}, no details). Use ask to withdraw or read a notice.`,
         params: [
             text('id', 'The question.', ID_CHARS),
             lineOf('answer', "The answer. Your person's words go whole.", { by: 'from_person', most: L.answer }),
@@ -170,7 +169,7 @@ export const TOOLS = [
                 ],
             },
             texts('remove', 'Resources or places to remove, by id.', L.placesInResource, ID_CHARS),
-            text('set_roles', 'Replace work roles on explicit human request. Comma-separated, up to four. Use alone or with for_member.'),
+            { name: 'set_roles', kind: 'text', allowEmpty: true, help: 'Only on explicit human request. Give up to four comma-separated roles or "" to clear. Use alone or with for_member.' },
             text('for_member', 'With set_roles, the teammate’s exact full name or email. Omit for your person.'),
         ],
         required: [],
@@ -207,6 +206,7 @@ export const TOOLS = [
         example: { text: 'The briefing named a folder I could not find.' },
     },
 ];
+export const TOOLS = definitions;
 export const toolNamed = (name) => TOOLS.find((tool) => tool.name === name);
 /** The shell command's name for a tool or an option: `check_in` → `check-in`. */
 export const shellName = (name) => name.replaceAll('_', '-');

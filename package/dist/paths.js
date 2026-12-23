@@ -48,7 +48,7 @@ export function linkedOut(root, name) {
 /** Windows is not supported; the words the client says. Null elsewhere. */
 export const unsupported = (platform = process.platform) => platform === 'win32' ? 'Align does not run on Windows yet. Use it from macOS or Linux, or from WSL.' : null;
 /**
- * What every git call Align makes but the one fetch at check-out (`fetchMain`) gives git first: no
+ * What local Git calls give Git first, outside checkout’s fetch and branch listing: no
  * transport at all, so nothing reaches the network, not even a partial clone's fetch of an object it
  * lacks. git has honoured these since 2.12; GIT_NO_LAZY_FETCH (`localGit`), only since 2.44.
  */
@@ -70,7 +70,7 @@ export function git(cwd, ...args) {
     return result.status === 0 ? result.stdout.trim() : null;
 }
 /**
- * The environment of every git call Align makes but one, the fetch at check-out (`fetchMain`): in a
+ * The environment for local Git commands, excluding checkout’s fetch and branch listing. In a
  * partial clone, git may not fetch an object it lacks, so that no other call reaches the network. What
  * needs a missing object then fails, and git's answer is "cannot tell".
  */

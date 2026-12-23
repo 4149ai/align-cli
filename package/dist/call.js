@@ -44,7 +44,7 @@ export function readGiven(tool, given) {
             continue;
         }
         if (param.kind === 'text') {
-            if (typeof value !== 'string' || value.trim() === '') {
+            if (typeof value !== 'string' || (value.trim() === '' && !(param.allowEmpty && value === ''))) {
                 wrong(`${param.name} must be some text.`, param);
                 continue;
             }
@@ -355,14 +355,6 @@ export function openWorkOf(board, call) {
     const { here, chat, file } = call;
     const mine = board.agents.find((agent) => agent.member === here.member && agent.session === chat)?.open ?? [];
     return mine.find((each) => each.id === file?.work) ?? mine[0] ?? null;
-}
-/**
- * Where this chat is working, for a question's or a note's `where`: its open work's touches, exclusions
- * aside, with five parts at most across them and no git facts. Undefined where it has no open work.
- */
-export function whereOf(board, call) {
-    const work = openWorkOf(board, call);
-    return work === null ? undefined : whereOfWork(work);
 }
 /** Where a piece of work is, as a note or a question holds it: no exclusions, no git facts, the first parts of it. */
 export function whereOfWork(work) {

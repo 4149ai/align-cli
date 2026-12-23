@@ -4,7 +4,7 @@
 import { CLIENT_SETTINGS, forAgent, isId, wokenNow, workMerged } from './shared/index.js';
 import { mergesOnto, news } from './briefing.js';
 import { isReply, readBoard } from './call.js';
-import { chatOf, chatsOf, exactChat, listeningChats } from './chat.js';
+import { chatOf, chatsOf, chosenBoard, exactChat, listeningChats } from './chat.js';
 import { PRODUCTS, productOf } from './products/index.js';
 import { keptSettings } from './client-settings.js';
 import { hereFor, homeOf, isHere } from './context.js';
@@ -217,33 +217,48 @@ export async function pollWake({ sessions, token, closed }, version, trial) {
     const boards = new Map();
     let signal = false;
     const keep = [];
-    // A server also takes up chats registered by hooks and shell commands, keeping its own backoff for each.
+    // Keep the server's backoff only for the same binding. A stale choice must
+    // not hide a different board registered by a hook or shell command.
     if (!token && !trial) {
-        const known = new Map(sessions.map((reg) => [reg.chat, reg]));
+        const binding = (r) => JSON.stringify([r.product, r.chat, r.cwd, r.board, r.member]);
+        const known = new Map(sessions.map(reg => [binding(reg), reg]));
         for (const reg of registered(home)) {
-            const had = known.get(reg.chat);
-            known.set(reg.chat, had ? { ...had, until: Math.max(had.until, reg.until) } : reg);
+            const key = binding(reg);
+            const had = known.get(key);
+            known.set(key, had ? { ...had, until: Math.max(had.until, reg.until) } : reg);
         }
-        sessions = [...known.values()];
+        // All registrations have the same lifetime. A later turn in a repository
+        // can supersede an older plain-folder registration still held by the server.
+        sessions = [...known.values()].sort((a, b) => b.until - a.until);
     }
+    const active = new Set();
     for (const reg of sessions) {
         const { chat } = reg;
+        if (active.has(chat))
+            continue;
         const product = trial ?? productOf(process.env, { named: reg.product });
         const stopped = () => (closed && Atomics.load(closed, 0) !== 0) || reg.until <= Date.now() || !wakeAllowed(home.root, product);
         if (stopped())
             continue;
-        if (reg.retryAt > Date.now() || !stillInstalled(version)) {
+        if (!stillInstalled(version)) {
             keep.push(reg);
             continue;
         }
         try {
-            const here = await hereFor({ home, folder: reg.cwd, product, chosen: reg.board });
+            // Polling must not extend the pick's lifetime. A repository marker still wins.
+            const pick = () => chosenBoard(home, product, chat);
+            const here = await hereFor({ home, folder: reg.cwd, product, chosen: pick(), discoverNearby: false });
             if (!isHere(here) || reg.board !== here.conn.boardId || reg.member !== here.member)
                 continue;
             const chats = chatsOf(home, here.sealer);
             const file = await chats.read(chat);
             if (!listening(file, chat, product) || (token && file.idleListener !== token))
                 continue;
+            active.add(chat);
+            if (reg.retryAt > Date.now()) {
+                keep.push(reg);
+                continue;
+            }
             // A turn its hooks say is still going is not idle: a host that queues (Codex) would deliver the
             // wake after the turn, by when the turn's own hooks and calls have shown what it was for.
             if (turnGoing(file)) {
@@ -272,7 +287,11 @@ export async function pollWake({ sessions, token, closed }, version, trial) {
                         return 'queued';
                     },
                 } : product;
-                const status = await dispatchWake(chats, adapter, chat, keys, () => stopped() || !stillInstalled(version), keepPrompted(board, reg.member, file));
+                // A foreground call can switch boards while the relay read is in flight.
+                const moved = () => here.at === null && pick() !== reg.board;
+                const status = await dispatchWake(chats, adapter, chat, keys, () => stopped() || moved() || !stillInstalled(version), keepPrompted(board, reg.member, file));
+                if (moved())
+                    continue;
                 if (signal || (status === 'closed' && stillInstalled(version)))
                     continue;
                 if (status === 'unavailable') {

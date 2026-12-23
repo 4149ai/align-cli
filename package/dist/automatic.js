@@ -38,7 +38,7 @@ export async function hasChangelog(version, request = fetch) {
     }
 }
 export function success(version, changelog = false) {
-    const text = `✅ Align updated to ${version}. Your agents are up to date.`;
+    const text = `✅ Align updated to ${version}. The CLI is installed and a new MCP server listed its tools. To check an open chat, ask the agent to inspect its Align tool descriptions.`;
     return changelog ? text + ` [Changelog](${notesPage(version)}#changelog)` : text;
 }
 // Only a user-owned global npm installation with the original bin link.
@@ -76,6 +76,46 @@ export function candidate(home) {
 }
 function attempt(home) {
     return readJson(path(home));
+}
+// An installation can reach the announced version and still fail to start.
+// Keep that result separate from download retries, which a new offer can replace.
+const startupPath = (home) => join(home.root, 'update-startup.json');
+function startupFailure(home, version) {
+    const last = readJson(startupPath(home));
+    if (!versionOf(version) || last?.version !== version || !versionOf(last.previous) || !isLater(version, last.previous))
+        return null;
+    return last.stage === 'CLI' || last.stage === 'MCP' ? last : null;
+}
+export function recordStartup(home, version, failure) {
+    const file = startupPath(home);
+    if (!failure && !startupFailure(home, version))
+        return;
+    withLock(file, lock => {
+        if (ownVersion() !== version)
+            return;
+        if (failure)
+            lock.writeJson(file, { version, ...failure });
+        else if (startupFailure(home, version))
+            lock.remove(file);
+    });
+}
+export function startupWarning(home, version, consume = false) {
+    const last = startupFailure(home, version);
+    if (!last)
+        return null;
+    const message = `Align ${version} failed its ${last.stage} startup check. Run align update --check to verify recovery. To roll back, run "npm install --global ${PACKAGE}@${last.previous}".`;
+    if (!consume)
+        return message;
+    if (last.shown)
+        return null;
+    const file = startupPath(home);
+    return withLock(file, lock => {
+        const current = startupFailure(home, version);
+        if (!current || current.shown || current.stage !== last.stage || current.previous !== last.previous)
+            return null;
+        lock.writeJson(file, { ...current, shown: true });
+        return message;
+    }, { waitMs: 0 });
 }
 export function failed(home, version) {
     const last = attempt(home);

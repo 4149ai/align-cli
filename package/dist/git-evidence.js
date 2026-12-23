@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { readJson, where, writeJson } from './home.js';
 import { NO_NETWORK, defaultBranch, git, localGit, mainRef } from './paths.js';
 /**
- * The environment of the one fetch: git may never stop to ask. No terminal prompt, no askpass, a
+ * Keep fetch and ls-remote noninteractive. No terminal prompt, no askpass, a
  * credential manager that never opens a window, ssh in batch mode (the person's own ssh command kept);
  * a credential the person's helper already stores is still used.
  */
@@ -50,7 +50,7 @@ const NETWORK_MS = 5_000;
 /** Less than this left, and nothing more is asked of the network. */
 const LEAST_MS = 250;
 /**
- * The one time Align has git reach the network, at a check-out (never from a hook): `git fetch` of the
+ * The first network step at check-out (never from a hook): `git fetch` of the
  * main branch alone from the person's own remote, which moves only that remote-tracking ref, under
  * `fetchEnv`, until `until` at most. Nothing of it goes to Align (docs/THREAT-MODEL.md).
  */

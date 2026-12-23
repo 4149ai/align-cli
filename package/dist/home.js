@@ -27,6 +27,7 @@
 // {board}/sessions); this one is under boards/, so the two never touch.
 import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, chmodSync, writeFileSync, writeSync } from 'node:fs';
 import { hostname } from 'node:os';
+import { lockStart, reusedPid } from './process-start.js';
 import { dirname, join } from 'node:path';
 import { isBytes32, isId, newId } from './shared/index.js';
 export const DEFAULT_RELAY = 'https://align.4149.ai';
@@ -171,11 +172,21 @@ function lockAt(lock) {
  * `Date.now()`), so a small negative age is young; one further ahead than a lock ever stands (a clock
  * set back) is not.
  */
-function isHeld({ text, age }, staleMs, asynchronous) {
-    const [host, pid] = text.split(' ');
-    // An awaited relay call can outlast the lease. Never steal from a live local worker.
-    if (asynchronous && host === HOST)
-        return isRunning(Number(pid));
+function isHeld({ text, age }, staleMs, owner) {
+    const [host, pid, , start] = text.trim().split(' ');
+    // An awaited call can outlast the lease. Only a known different start proves PID reuse.
+    if (owner && host === HOST) {
+        if (!isRunning(Number(pid)))
+            return false;
+        if (!start || (owner.held?.text === text && performance.now() < owner.held.retryAt))
+            return true;
+        const live = lockStart(Number(pid));
+        if (live !== null && reusedPid(start, live))
+            return false;
+        // Retry an inconclusive lookup sooner. Never cache a stale verdict across a failed rename.
+        owner.held = { text, retryAt: performance.now() + (live === null ? 250 : 2000) };
+        return true;
+    }
     if (!(Math.abs(age) < staleMs))
         return false;
     return host !== HOST || isRunning(Number(pid));
@@ -187,7 +198,7 @@ const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
  * process took the lock in between, and it is left aside, never linked back, so the lock never has two
  * holders: the process whose lock went finds so at its next guard and gives way as `Busy`.
  */
-function tryTake(lock, mine, staleMs, asynchronous = false) {
+function tryTake(lock, mine, staleMs, owner) {
     try {
         linkSync(mine, lock); // fails if the lock is there, and is never seen half-written
         return true;
@@ -197,7 +208,7 @@ function tryTake(lock, mine, staleMs, asynchronous = false) {
             throw error;
     }
     const judged = lockAt(lock);
-    if (judged === null || isHeld(judged, staleMs, asynchronous))
+    if (judged === null || isHeld(judged, staleMs, owner))
         return false;
     const aside = `${mine}.old`;
     try {
@@ -255,20 +266,23 @@ export function withLock(path, work, { waitMs = 2000, deadline, staleMs = STALE_
             rmSync(lock, { force: true });
     }
 }
+let ownStart;
 /**
  * As `withLock`, for work that awaits relay calls: takes the lock of `path`, waiting at most `waitMs` for
- * another process to let go, and gives back the call that lets go. A lock left by a process that stopped
- * is taken over after `staleMs`.
+ * another process to let go, and gives back the call that lets go. Local holders are checked by process identity.
+ * Only a remote holder expires after `staleMs`.
  */
 export async function takeLock(path, { waitMs = 30_000, staleMs = 60_000 } = {}) {
     const lock = `${path}.lock`;
     folder(dirname(lock));
     const mine = `${lock}.${newId()}`;
-    const holder = `${HOST} ${process.pid} ${newId()}\n`;
+    ownStart ??= lockStart(process.pid);
+    const holder = `${HOST} ${process.pid} ${newId()}${ownStart ? ' ' + ownStart : ''}\n`;
     writeFileSync(mine, holder, { mode: 0o600, flag: 'wx' });
     try {
+        const owner = {};
         const until = Date.now() + waitMs;
-        for (let wait = 5; !tryTake(lock, mine, staleMs, true); wait = Math.min(wait * 2, 100)) {
+        for (let wait = 5; !tryTake(lock, mine, staleMs, owner); wait = Math.min(wait * 2, 100)) {
             if (Date.now() >= until)
                 throw new Busy(`${lock} is held by another process`);
             await new Promise((done) => setTimeout(done, wait));

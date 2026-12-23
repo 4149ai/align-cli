@@ -42,15 +42,17 @@ export function startWorker() {
     const parent = parentPort;
     const version = ownVersion();
     parent.on('message', async ({ work, port }) => {
+        let stage = 'execution';
         try {
             const result = await perform(work, version, () => new Promise(resolve => {
                 port.once('message', resolve);
                 port.postMessage({ kind: 'roots' });
             }));
+            stage = 'reply';
             port.postMessage(result);
         }
         catch {
-            port.postMessage({ kind: 'failed' });
+            port.postMessage({ kind: 'failed', stage });
         }
         finally {
             port.close();

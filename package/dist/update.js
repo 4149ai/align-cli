@@ -9,7 +9,7 @@ import { isLater } from './shared/index.js';
 import { Busy, Problem, withLock } from './home.js';
 import { PACKAGE, ownVersion, stillInstalled } from './version.js';
 import { publishedClientVersion } from './relay.js';
-import { candidate, globalInstall, hasChangelog, recordAttempt, success } from './automatic.js';
+import { candidate, globalInstall, hasChangelog, recordAttempt, recordStartup, startupWarning, success } from './automatic.js';
 import { REGISTRY } from './npmrc.js';
 /**
  * What a running server and the worker it loads after an update speak (`live.ts`). The release
@@ -51,11 +51,19 @@ function install(cwd, latest, home) {
     }
     if (!stillInstalled(latest))
         throw new Problem(`Could not verify Align ${latest} at the running client's path. Check align --version and your npm prefix.`);
-    const check = spawnSync(process.execPath, [CLI, '--version'], { cwd, encoding: 'utf8', timeout: 10_000 });
-    if (check.status !== 0 || check.stdout.trim() !== latest) {
-        throw new Problem('The updated CLI failed its startup check. Check align --version before retrying.');
-    }
     return null;
+}
+async function verifyStartup(home, cwd, version, previous) {
+    const check = spawnSync(process.execPath, [CLI, '--version'], { cwd, encoding: 'utf8', timeout: 10_000 });
+    const cli = check.status === 0 && check.stdout.trim() === version;
+    const tools = cli ? await toolsServed(cwd).catch(() => []) : [];
+    if (!tools.length) {
+        if (previous)
+            recordStartup(home, version, { previous, stage: cli ? 'MCP' : 'CLI' });
+        const reason = cli ? 'its server did not start and offer its tools' : 'the CLI did not report that version';
+        throw new Problem(`The updated CLI failed its startup check: Align ${version} is installed, but ${reason}. ${startupWarning(home, version) ?? 'Run align --version to check the installation.'}`);
+    }
+    recordStartup(home, version);
 }
 /**
  * The installed copy's server, started as an agent's program starts it and asked for its tools: their
@@ -111,8 +119,19 @@ export async function update(home, checkOnly, expected) {
     if (expected && latest !== expected)
         throw new Problem('The announcement and public npm do not agree.');
     const own = ownVersion();
-    if (own === latest)
-        return `Align ${own} is up to date.`;
+    if (own === latest || checkOnly) {
+        if (startupWarning(home, own)) {
+            const cwd = mkdtempSync(join(tmpdir(), 'align-recheck-'));
+            try {
+                await verifyStartup(home, cwd, own);
+            }
+            finally {
+                rmSync(cwd, { recursive: true, force: true });
+            }
+        }
+        if (own === latest)
+            return `Align ${own} is up to date.`;
+    }
     if (!isLater(latest, own))
         return `Align ${own} is ahead of the public release ${latest}. Keeping this copy.`;
     if (checkOnly)
@@ -134,10 +153,7 @@ export async function update(home, checkOnly, expected) {
         if (skipped)
             return skipped;
         // The lock kept two installs apart. This only reads what the install left.
-        const served = await toolsServed(cwd).catch(() => []);
-        if (served.length === 0) {
-            throw new Problem(`The updated CLI failed its startup check: Align ${latest} is installed, but its server did not start and offer its tools, so agents may lose them. To go back, run npm install --global ${PACKAGE}@${own}`);
-        }
+        await verifyStartup(home, cwd, latest, own);
         const changelog = await hasChangelog(latest);
         if (expected)
             recordAttempt(home, latest, true, changelog);
