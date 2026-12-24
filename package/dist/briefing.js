@@ -422,7 +422,7 @@ function answersSection(input, asked) {
             `    ${full(each.current) ? answerSaid(board, me, each.current) : answerLine(board, me, each.current)}`,
             '    ' + threadLabel(each) + (each.status !== 'discussing' ? ''
                 : yoursHow(board, asked, each) === 'You asked it'
-                    ? `. Accept one when you go with it: ask ${JSON.stringify({ id: each.current.id, act: 'accept', did: '<what you did>' })}. Or name it in used at check_out.`
+                    ? `. Accept one when you go with it: ask ${JSON.stringify({ id: each.current.id, act: 'accept', did: '<how you applied it>' })}. Or name it in used at check_out.`
                     : '. Its asker can accept it; a person\'s word overrules it.'),
             // The person settled it differently from the asking agent.
             ...(each.accepted !== null && each.accepted.answer !== each.current.id
@@ -762,7 +762,7 @@ function newsItems(board, me, work, seen, said = new Set()) {
                     : each.status === 'ended' ? 'Its asker went on, which ended the question: this answer is information.'
                         : current.id === answer.id ? 'It is now the current answer.' : `The current answer is still the one in ${whoseSaid(board, me, current)}, id ${current.id}.`;
             // The asker is the one that accepts: once it goes with an answer, it says what it did.
-            const accept = yours && each.status === 'discussing' && !needsReply(each) ? ` When you go with it, accept it: ask ${JSON.stringify({ id: answer.id, act: 'accept', did: '<what you did>' })}` : '';
+            const accept = yours && each.status === 'discussing' && !needsReply(each) ? ` When you go with it, accept it: ask ${JSON.stringify({ id: answer.id, act: 'accept', did: '<how you applied it>' })}` : '';
             items.push({
                 id: answer.id, at: answer.changed, mine: true, ...judged({ what: 'for-you' }),
                 text: `An answer to ${yours ? 'your question' : 'a question you joined'} ${quoted(each.question.body)}, id ${each.question.id}. ${answerSaid(board, me, answer)}\n    ${threadLabel(each)}. ${stands}${each.authority === 'human' && current.id === answer.id ? ' If it differs from what you went with, change your work to match it.' : ''}${accept}`,
@@ -843,6 +843,29 @@ export const shownOf = (board, me, ids) => {
 };
 /** After a reply that showed the whole board (a briefing, a chat's start): every entry on it counts as shown, but what did not fit. */
 export const seenWhole = (board, me, seen, readAt, held = []) => seenAfter(seen, readAt, newsable(board, me), held);
+// Remind the asker of specific answers it has already seen. A suggestion
+// never chooses an answer or writes a citation. Don't steer an open choice
+// between multiple proposals toward the most recent one.
+export function answerHints(board, line, since, seen) {
+    const unseen = newTo(seen);
+    const candidates = questionsOf(board, line).asked.flatMap(thread => {
+        const answer = thread.current;
+        if (!answer || answer.at < since || unseen({ id: answer.id, at: answer.changed }))
+            return [];
+        if (thread.status !== 'settled' && !(thread.status === 'discussing' &&
+            'choose' in thread.attention && thread.answers.length === 1))
+            return [];
+        if (thread.replies.some(r => r.answer === answer.id))
+            return [];
+        return [answer];
+    }).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3);
+    if (!candidates.length)
+        return [];
+    return [
+        'Only cite inputs you relied on in used. Citing an open answer can accept it. In headline, name the result and why it changed. Skip plans and status.',
+        ...candidates.map(a => '  ' + whoseAnswer(a) + ' answer ' + a.id + ' · ' + lineSaid(a.body, 80)),
+    ];
+}
 // A bounded handoff review, also included in the final reply for callers who
 // skip preview. Keep each post intact and put human questions first.
 /**
@@ -1025,8 +1048,8 @@ export function briefing(input) {
     const end = [
         ...(nobody && !input.team ? ['No other agent is on the board right now.'] : []),
         ...(input.whole ? [input.me.plain
-                ? `When something you need is not settled, ask it with ask, say what you go with meanwhile, and go on without waiting. Call check_in again when what you work on changes. Call check_out ${CHECK_OUT_WHEN}: keep for what a later change must not undo, notes for the next agent on this work, used for the answers and notes that helped.`
-                : `When something you need is not settled, ask it with ask, say what you go with meanwhile, and go on without waiting. Call check_in again when your paths change, and with state "ready" before you open a pull request. Call check_out ${CHECK_OUT_WHEN}: keep for what a later change must not undo, notes for the next agent on ${input.work === null || touchesCode(board, input.work.where) ? 'these files' : 'this work'}, used for the answers and notes that helped.`] : []),
+                ? `When something you need is not settled, ask it with ask, say what you go with meanwhile, and go on without waiting. Call check_in again when what you work on changes. Call check_out ${CHECK_OUT_WHEN}: keep for what a later change must not undo, notes for the next agent on this work, used for exact source IDs, headline for what they changed.`
+                : `When something you need is not settled, ask it with ask, say what you go with meanwhile, and go on without waiting. Call check_in again when your paths change, and with state "ready" before you open a pull request. Call check_out ${CHECK_OUT_WHEN}: keep for what a later change must not undo, notes for the next agent on ${input.work === null || touchesCode(board, input.work.where) ? 'these files' : 'this work'}, used for exact source IDs, headline for what they changed.`] : []),
         REMINDER,
     ].join('\n');
     const laid = laidOut(sections, BRIEFING_CHARS);

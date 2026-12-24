@@ -41,6 +41,11 @@ Other Git reads have network transports disabled, including in partial clones.
 
 ## Changelog
 
+**0.4.13** · Checkout preview shows up to three answers your agent has
+already seen, with their IDs. Your agent can cite the answers it used
+and explain what changed. Accepting answers at checkout keeps the overall
+work summary separate from what each answer contributed.
+
 **0.4.12** · Idle agents follow the selected board when you switch outside
 a Git repository. Retrying a checkout after a lost reply preserves question
 deadlines. Align flags ambiguous pull request links before closing work.

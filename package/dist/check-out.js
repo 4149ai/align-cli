@@ -15,7 +15,7 @@ import { uncoveredSaid } from './uncovered.js';
 import { LIMITS, boardOf, canReport, checkoutChoices, cutTo, isId, lineOfChat, newId, notMergedYet, oneLine, questionsOf, quoted, sameAddress, some, workMerged } from './shared/index.js';
 import { keepWords, keepsByWords, keepsFirstLeft, keptSaid } from './keeps.js';
 import { currentWork } from './work-state.js';
-import { endsAtCheckout, handoffReview, NOTHING_SEEN, news, openOf, seenAfter, withOwed } from './briefing.js';
+import { answerHints, endsAtCheckout, handoffReview, NOTHING_SEEN, news, openOf, seenAfter, withOwed } from './briefing.js';
 import { failed, isReply, openCall, readBoard, readGiven, meOf, stillOpenElsewhere, whereOfWork, withNews } from './call.js';
 import { copyOfTouch } from './check-in.js';
 import { partsSaid, resourceName } from './resources/index.js';
@@ -239,9 +239,10 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
             // Ready said before any commit claimed nothing: commits made since are told as for work that never said it.
             return unclaimed(board, mine, touch.resource, root, file?.since[mine.id], was.branch).is === 'commits' ? [UNCLAIMED_BEFORE(name)] : [];
         });
+        const hints = mine ? answerHints(board, lineOfChat(board, here.member, chat), mine.at, told.seen) : [];
         const opening = elsewhere.length === 0 ? `Before checkout${mine === undefined ? '' : ' · Your work stays open.'}`
             : `Before checkout · Nothing is closed yet: check_out finishes this chat's work ${mine === undefined ? '' : 'here and '}on ${boardsThere}, where it checked in before.`;
-        return { text: [...call.once, told.text, [opening, ...claims, review.text || 'No outstanding requests.'].join('\n')].filter(Boolean).join('\n\n'), ok: true };
+        return { text: [...call.once, told.text, [opening, ...claims, review.text || 'No outstanding requests.', ...hints].join('\n')].filter(Boolean).join('\n\n'), ok: true };
     }
     const keep = input.keep ?? [];
     const notes = input.notes ?? [];
@@ -376,14 +377,14 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
                 continue;
             written.push(await put(here, { t: 'note', id, author, body, ...(placed ? { where } : {}), unmet: true, work: onHere.id }));
         }
-        // Preserve the same id and rationale across retries. A saved choice makes the
+        // Preserve the same id across retries. A saved choice makes the
         // thread settled, so a retry after a partial handoff won't choose again.
         for (const choice of choices) {
             const id = await here.sealer.callKey(JSON.stringify(['checkout-choice', here.member, chat, onHere.id, choice.answer]));
             if (got.entries.some(entry => entry.id === id))
                 continue;
-            const did = cutTo('Used at checkout · ' + oneLine(input.summary || onHere.intent), LIMITS.did);
-            written.push(await put(here, { t: 'accept', id, author, parent: choice.question, answer: choice.answer, did, changedCourse: false }));
+            // The summary describes the entire work. Only an explicit accept can say what this answer changed.
+            written.push(await put(here, { t: 'accept', id, author, parent: choice.question, answer: choice.answer, changedCourse: false }));
         }
         written.push(...await endOrKeep(here, got.entries, author, chat, onHere.id, ending, renewals, input.summary || onHere.intent));
         const agentEntry = await keepOnBoard(here, chat, { model: file?.model ?? null });

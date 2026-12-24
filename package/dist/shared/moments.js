@@ -1,5 +1,5 @@
-// Activity keeps the full history. A canvas moment needs a current decision
-// or a first-hand report backed by another participant's contribution.
+// Group current decisions and reported uses for the work detail and canvas.
+// The canvas chooses highlights without narrowing the underlying record.
 import { outcomeOf } from './board.js';
 import { agentKey, finishedAt } from './delivery.js';
 import { whoseAnswer } from './words.js';
@@ -14,12 +14,12 @@ function evidence(board) {
     const works = board.agents.flatMap(agent => agent.work);
     const inputs = new Map();
     for (const work of works)
-        inputs.set(work.id, { author: work.author, at: work.at, work: work.id });
+        inputs.set(work.id, { author: work.author, at: work.at, work: work.id, entry: work });
     for (const post of board.notices)
-        inputs.set(post.id, { author: post.author, at: post.at });
+        inputs.set(post.id, { author: post.author, at: post.at, entry: post });
     for (const note of board.notes)
         inputs.set(note.id, {
-            author: note.author, at: note.at, ...(note.work && { work: board.workRedirects.get(note.work) ?? note.work }),
+            entry: note, author: note.author, at: note.at, ...(note.work && { work: board.workRedirects.get(note.work) ?? note.work }),
         });
     for (const thread of board.questions) {
         if (thread.status === 'withdrawn')
@@ -33,7 +33,7 @@ function evidence(board) {
                 continue;
             const author = whoseAnswer(answer) === 'person'
                 ? { member: answer.author.member, name: answer.author.name } : answer.author;
-            inputs.set(answer.id, { author, at: answer.at, thread: thread.question.id });
+            inputs.set(answer.id, { author, at: answer.at, thread: thread.question.id, entry: answer });
         }
     }
     const rules = new Set(board.rules.map(rule => rule.id));
@@ -66,7 +66,7 @@ export function canReport(board, author, used) {
     return evidence(board).resolve(author, used).length > 0;
 }
 const priority = { handoff: 5, change: 4, reuse: 3, applied: 3, agreement: 2, decision: 1 };
-const rank = (m) => (m.copy.from === 'headline' ? 6 : 0) + priority[m.kind];
+const rank = (m) => (m.copy.from === 'headline' ? 6 : m.copy.from === 'intent' ? -6 : 0) + priority[m.kind];
 const strongest = (a, b) => rank(b) - rank(a) || b.at.localeCompare(a.at) || a.id.localeCompare(b.id);
 /** Collapse two checkouts only when the works met and each explicitly
  * used the other's work or a contribution made during that work. */
@@ -80,6 +80,21 @@ function reciprocal(a, b, identity) {
 }
 export function momentsOf(board) {
     const { works, resolve, participants, identity } = evidence(board);
+    // Credit the first eligible contribution from each distinct chat. A person
+    // speaking through an agent is still a person in the resolved evidence.
+    function helpers(receiver, inputs, end) {
+        const seen = new Set([identity(receiver)]);
+        const sources = inputs.map(({ author, at, entry }) => {
+            const done = entry.t === 'work' ? finishedAt(entry) : null;
+            return { author, at: done && done <= end ? done : at, entry };
+        }).sort((a, b) => a.at.localeCompare(b.at) || a.entry.id.localeCompare(b.entry.id));
+        return sources.flatMap(({ author, at, entry }) => {
+            if (!author.agent || at > end || seen.has(identity(author)))
+                return [];
+            seen.add(identity(author));
+            return [{ author: { ...author, agent: author.agent }, at, entry }];
+        });
+    }
     const threads = new Map();
     for (const thread of board.questions) {
         if (thread.status !== 'settled')
@@ -94,17 +109,20 @@ export function momentsOf(board) {
             continue;
         const author = outcome.answer.author;
         const entry = accept ?? outcome.answer;
+        const source = { type: 'thread', id: q.id, entry: outcome.answer.id };
+        const copy = accept?.headline ? { from: 'headline', text: accept.headline }
+            : accept?.did ? { from: 'action', text: accept.did } : { from: 'question', text: q.body };
         threads.set(q.id, {
-            id: q.id, source: { type: 'thread', id: q.id, entry: outcome.answer.id }, at: entry.at, locations: [q.where ?? []],
+            id: q.id, source, at: entry.at, locations: [q.where ?? []],
             kind: !accept ? 'decision' : accept.changedCourse ? 'change' : 'agreement',
-            copy: accept?.headline ? { from: 'headline', text: accept.headline }
-                : accept?.did ? { from: 'action', text: accept.did } : { from: 'question', text: q.body },
+            copy, results: accept ? [{ receiver: q.author, start: q.at, at: entry.at, source, copy,
+                    helpers: helpers(q.author, resolve(q.author, [outcome.answer.id]), entry.at) }] : [],
             parties: [q.author, accept ? author : { member: author.member, name: author.name }],
             threads: [q.id], works: [],
         });
     }
     const results = new Map();
-    const covered = new Set();
+    const cited = new Set();
     // Only the first checkout after a decision can inherit that decision's copy.
     // Later uses can have their own outcome, but never replay the same agreement.
     const ordered = works.filter(work => work.state === 'finished' && work.used?.length && !work.joinedInto)
@@ -112,24 +130,27 @@ export function momentsOf(board) {
     for (const work of ordered) {
         if (work.state !== 'finished' || !work.used)
             continue;
-        const at = finishedAt(work);
         const inputs = resolve(work.author, work.used);
-        if (!inputs.length)
+        if (!inputs.length || inputs.some(s => s.at > work.changed))
             continue;
+        // finishedAt is the writer's clock. A cited reply can be newer than
+        // that clock, but never newer than the relay's write of the checkout.
+        const lastInput = inputs.reduce((end, s) => s.at > end ? s.at : end, finishedAt(work));
         const ids = [...new Set(inputs.flatMap(s => s.thread ? [s.thread] : []))];
         const related = ids.flatMap(id => {
             const moment = threads.get(id);
-            return moment && moment.kind !== 'decision' && !covered.has(id) && moment.at <= at && identity(moment.parties[0]) === identity(work.author)
+            return moment && moment.kind !== 'decision' && !cited.has(id) && moment.at <= work.changed && identity(moment.parties[0]) === identity(work.author)
                 ? [moment] : [];
         }).sort(strongest);
+        const at = related.reduce((end, m) => m.at > end ? m.at : end, lastInput);
         const lead = related[0];
         // Human decisions retain their own speaker and answer. An agent's
         // description of applying one is a separate claim about its work.
         const humanOnly = inputs.every(s => !s.author.agent);
         if (humanOnly && !work.headline)
             continue;
-        const inherit = !work.headline && lead && (lead.copy.from === 'headline' || !work.summary ||
-            (related.length === 1 && ids.length === 1 && lead.copy.from === 'action'));
+        // One acceptance cannot describe what several other sources did.
+        const inherit = !work.headline && inputs.length === 1 && lead && lead.copy.from !== 'question';
         const copy = inherit ? lead.copy
             : work.headline ? { from: 'headline', text: work.headline }
                 : work.summary ? { from: 'summary', text: work.summary } : { from: 'intent', text: work.intent };
@@ -138,9 +159,16 @@ export function momentsOf(board) {
             source: inherit ? lead.source : { type: 'work', id: work.id },
             kind: humanOnly ? 'applied' : related.some(m => m.kind === 'change') ? 'change' : 'reuse',
             parties: participants([work.author, ...inputs.map(s => s.author)]), copy, threads: ids, works: [work.id],
+            results: [{ receiver: work.author, start: work.at, at, copy, source: { type: 'work', id: work.id },
+                    helpers: helpers(work.author, inputs, at) }],
         };
-        for (const m of related)
-            covered.add(m.id);
+        for (const m of related) {
+            // A group citation leaves the individual account on its original
+            // thread, but a later use must never republish it with a new date.
+            cited.add(m.id);
+            if (work.headline || inherit)
+                threads.delete(m.id);
+        }
         results.set(work.id, { moment, work, inputs });
     }
     // A meeting may be recorded by either side, including just the weaker report.
@@ -160,7 +188,7 @@ export function momentsOf(board) {
         }
     }
     const merged = new Set();
-    const moments = [...threads.values()].filter(m => !covered.has(m.id));
+    const moments = [...threads.values()];
     // One handoff per pair. Avoid transitive grouping through a busy agent.
     for (const a of [...results.values()].sort((a, b) => strongest(a.moment, b.moment))) {
         if (merged.has(a.work.id))
@@ -176,6 +204,8 @@ export function momentsOf(board) {
             merged.add(other.id);
             // Open the work for a handoff so both sides and their sources are reachable.
             moments.push({ ...first, kind: 'handoff',
+                // The opening graph must point to the work that owns the headline.
+                results: [...first.results, ...other.results],
                 locations: [...first.locations, ...other.locations], source: { type: 'work', id: first.id },
                 at: first.at > other.at ? first.at : other.at,
                 parties: participants([...first.parties, ...other.parties]), works: [first.id, other.id],
