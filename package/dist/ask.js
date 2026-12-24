@@ -547,7 +547,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         lines.push(meanwhile(input.going_with), 'Its answer comes in the reply to a later call, under ANSWERS TO YOUR QUESTIONS.');
         const before = askedBefore(after, input.question, { near: idsOf(where, after), asked, except: (each) => each.question.id === saved.id || lineOfChat(after, each.question.author.member, each.question.author.agent.session) === line });
         if (before.length > 0) {
-            lines.push('', 'ASKED BEFORE, close to yours. If one is the same, withdraw yours and join it (ask, act join, its id). You judge whether they are the same; find with its id reads one whole.');
+            lines.push('', 'ASKED BEFORE, close to yours. Check with find and the id. Only withdraw yours if it duplicates one. Use its settled answer or join the pending question (ask, act join, its id).');
             for (const each of before)
                 lines.push(`  - ${quoted(cutTo(each.question.body, LIMITS.line))} ${threadLabel(each)}. id ${each.question.id}`);
         }

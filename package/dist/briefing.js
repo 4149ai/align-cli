@@ -25,7 +25,7 @@ import { REPOSITORY } from './shared/index.js';
 import { statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { Who, agentWord, ownLine, answerLine, answerSaid, askedOf, body, conflictSaid, detailsSaid, nameOf, peopleSaid, personOf, productName, questionSaid, rolesOf, ruleSaid, waitsSaid, who, whoseSaid } from './say.js';
-import { CHECK_IN_WHEN, CHECK_OUT_WHEN } from './products/words.js';
+import { CHECK_IN_WHEN, CHECK_OUT_WHEN, DECISION_GUIDANCE, FACT_GUIDANCE } from './products/words.js';
 export { PRODUCT_NAMES, productName } from './say.js';
 /**
  * The rules' own budget, apart from the briefing's: whole rules in the team's order up to this many
@@ -206,25 +206,38 @@ function youSection(input) {
 const onYours = (input) => (input.work === null || touchesCode(input.board, input.work.where) ? 'on your paths' : 'on your work');
 /** Whether work touches a repository: else it is on trackers and the like alone, and has no branch or files to speak of. */
 const touchesCode = (board, where) => where.some((touch) => board.resources.find((each) => each.id === touch.resource)?.kind === 'repository');
-const COORDINATE = 'If work could conflict or repeat, use ask to propose a split to one peer. Continue on safe parts. For independent reviews, share factual blockers only.';
+const COORDINATE = 'If active work could conflict or repeat, use ask to propose a split to one peer. Continue on safe parts. For independent reviews, share factual blockers only.';
 // Work ids open the task in find. Only an addressable chat's current agent id can receive ask.
 function targetsOf(board, me) {
     const recipients = addressBook(board, lineOfChat(board, me.member, me.session));
     return new Map(recipients.map(a => [a.line, ` · to ["agent:${a.entry.id}"]`]));
 }
-function overlapSection(input) {
-    const { board, me, work } = input;
-    if (work === null)
+function orderedOverlaps({ board, me, work }) {
+    return work === null ? [] : overlapsOf(board, me, work).sort((a, b) => Number(a.work === a.agent.held) - Number(b.work === b.agent.held) || liveFirst(a, b));
+}
+function overlapSection(input, overlaps, mode) {
+    const { board, me } = input;
+    if (!overlaps.length)
         return { title: '', lines: [] };
-    const overlaps = overlapsOf(board, me, work).sort((a, b) => Number(a.work === a.agent.held) - Number(b.work === b.agent.held) || liveFirst(a, b));
     const targets = targetsOf(board, me);
     const lines = overlaps.map(({ agent, work: theirs, meet }) => {
         const target = theirs === agent.held ? '' : targets.get(agent.line) ?? '';
-        return `${who(board, me, theirs.author)}, ${theirs === agent.held ? 'checked out, its chat still open' : agent.state}, ${ago(theirs.changed, new Date(board.now))}: ${quoted(theirs.intent)}${branchSaid(theirs, input.repo, me)}.`
+        // These work IDs are excluded from news. Show the handoff here, with its author and scope.
+        // Leave room for people's answers in the shorter reminder after compaction.
+        let result = '';
+        if (mode === 'check-in' && theirs.state === 'finished') {
+            if (theirs.summary && theirs.summary !== theirs.intent)
+                result = `. Reported ${lineSaid(theirs.summary, LIMITS.summaryLine)}`;
+            if (hasToMerge(theirs)) {
+                const pr = factsOf(theirs, input.repo)?.pr;
+                result += `. Not merged${pr ? `, ${oneLine(pr)}` : ''}`;
+            }
+        }
+        return `${who(board, me, theirs.author)}, ${theirs === agent.held ? 'checked out, its chat still open' : agent.state}, ${ago(theirs.changed, new Date(board.now))}: ${quoted(theirs.intent)}${branchSaid(theirs, input.repo, me)}${result}.`
             + ` Both on ${some(partsSaid(board, meet, input.repo), 4)}. id ${theirs.id}` + target;
     });
     return {
-        title: titled(input, 'OVERLAPS', COORDINATE, 'Use ask to split duplicate work. Share only factual blockers on independent reviews.'),
+        title: titled(input, 'OVERLAPS', COORDINATE, 'Check finished results for reuse. Split conflicting edits with ask. Independent reviews share only factual blockers.'),
         lines,
         most: SHOWN.agents,
         rest: 'use find with kind work and the same paths or resources.',
@@ -448,7 +461,7 @@ function waitingSection(input, asked) {
 }
 function beforeSection(input, asked) {
     return {
-        title: titled(input, 'ASKED BEFORE, close to what you are about to do', 'If your work waits on one, or it is what you would ask, join it now (ask, its id, act join) rather than asking again: its answer is brought only to the chats that asked or joined it. You judge whether two are the same; find, with its id, gives one in full.', 'If one is what you would ask, join it: ask, its id, act join.'),
+        title: titled(input, 'ASKED BEFORE, close to what you are about to do', 'Read a likely match with find and its id. Use a settled answer if it applies. If you need a pending answer (Open or Discussing), join now (ask, its id, act join) so replies reach this chat.', 'Settled? Read with find by id. Pending and needed? Join (ask, its id, act join).'),
         // One line each: its words, where it stands and whose words its answer is. find, with its id, gives the rest.
         lines: asked.before.map((each) => `${lineSaid(each.question.body)} ${threadLabel(each)}${each.current === null ? ', no answer yet' : `, answered in ${whoseAnswer(each.current) === 'person' ? "a person's words" : "an agent's words"}`}. id ${each.question.id}`),
         most: SHOWN.before,
@@ -462,11 +475,12 @@ const summaryOf = (work) => ('summary' in work && work.summary !== undefined ? w
 const detailsOf = (work) => ('details' in work ? work.details : undefined);
 /** Live work first: at work before quiet, then newest first. */
 const liveFirst = (a, b) => Number(b.agent.state === 'at work') - Number(a.agent.state === 'at work') || newestFirst(a.work, b.work);
-function ownSection(input) {
+function ownSection(input, overlaps) {
     const { board, me } = input;
     const now = new Date(board.now);
-    // Work OVERLAPS names is not named again.
-    const overlapping = new Set(input.work === null ? [] : overlapsOf(board, me, input.work).map((each) => each.work.id));
+    // Leave room for our unmerged handoffs when active tasks fill the overlap list.
+    const overlapping = new Set(overlaps.map(each => each.work.id));
+    const listed = new Set(overlaps.slice(0, SHOWN.agents).map(each => each.work.id));
     const others = board.agents.filter((agent) => agent.member === me.member && !ownLine(board, me, agent.member, agent.session) && agent.state !== 'ended');
     const open = others.flatMap((agent) => agent.open.filter((work) => !overlapping.has(work.id)).map((work) => ({ agent, work }))).sort(liveFirst);
     const ids = [...open.map(({ work }) => work.id)];
@@ -475,7 +489,7 @@ function ownSection(input) {
     // once to a chat: not again at a later check-in while the work is as it was shown.
     const isNew = newTo(input.seen);
     const done = board.agents.filter((agent) => agent.member === me.member).flatMap((agent) => agent.work)
-        .filter((work) => work.state === 'finished' && hasToMerge(work) && !workMerged(work) && work.where.some((touch) => touch.resource === input.repo)
+        .filter((work) => work.state === 'finished' && !listed.has(work.id) && hasToMerge(work) && !workMerged(work) && work.where.some((touch) => touch.resource === input.repo)
         && (input.whole || isNew({ id: work.id, at: work.changed }))).sort(newestFirst);
     for (const work of done) {
         ids.push(work.id);
@@ -857,13 +871,17 @@ export function answerHints(board, line, since, seen) {
             return [];
         if (thread.replies.some(r => r.answer === answer.id))
             return [];
-        return [answer];
-    }).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3);
+        // An accepted answer may already have an effect in the asker's words. Never carry it
+        // forward to a newer answer, including a human decision that supersedes it.
+        const did = thread.accepted?.answer === answer.id ? thread.accepted.did : undefined;
+        return [{ answer, did }];
+    }).sort((a, b) => b.answer.at.localeCompare(a.answer.at)).slice(0, 3);
     if (!candidates.length)
         return [];
     return [
         'Only cite inputs you relied on in used. Citing an open answer can accept it. In headline, name the result and why it changed. Skip plans and status.',
-        ...candidates.map(a => '  ' + whoseAnswer(a) + ' answer ' + a.id + ' · ' + lineSaid(a.body, 80)),
+        ...candidates.map(({ answer, did }) => '  ' + whoseAnswer(answer) + ' answer ' + answer.id + ' · ' +
+            (did ? 'You reported ' + lineSaid(did, 80) : lineSaid(answer.body, 80))),
     ];
 }
 // A bounded handoff review, also included in the final reply for callers who
@@ -1008,10 +1026,11 @@ export function briefing(input) {
     const asked = askedFor(board, input.me, input.work?.intent ?? null, idsOf(input.work?.where, board));
     // Sections that show or count these entries already cover them. Preserve omitted requests in laid.cut.
     const notices = noticesFor(board, input.me);
+    const overlaps = orderedOverlaps(input);
     const inFull = new Set([
         ...notices.map(n => n.id),
         ...(input.work === null ? [] : [
-            ...overlapsOf(board, input.me, input.work).map((each) => each.work.id),
+            ...overlaps.map((each) => each.work.id),
             ...notesOn(board, input.work).map((note) => note.id),
         ]),
         ...[...asked.forPerson, ...asked.told, ...asked.forYou].map((each) => each.question.id),
@@ -1033,8 +1052,8 @@ export function briefing(input) {
         readySection(input, asked),
         leftOpenSection(input),
         movedSection(input),
-        overlapSection(input),
-        ownSection(input),
+        overlapSection(input, overlaps, 'check-in'),
+        ownSection(input, overlaps),
         alsoSection(input),
         { title: 'ACTIVE WITHOUT A DECLARED TASK', lines: activePeers(board, input.me), most: SHOWN.agents, rest: AGENTS_FOUND },
         teamSection(input),
@@ -1047,9 +1066,16 @@ export function briefing(input) {
     const nobody = board.agents.every((agent) => agent.state === 'ended' || (agent.member === input.me.member && agent.session === input.me.session));
     const end = [
         ...(nobody && !input.team ? ['No other agent is on the board right now.'] : []),
-        ...(input.whole ? [input.me.plain
-                ? `When something you need is not settled, ask it with ask, say what you go with meanwhile, and go on without waiting. Call check_in again when what you work on changes. Call check_out ${CHECK_OUT_WHEN}: keep for what a later change must not undo, notes for the next agent on this work, used for exact source IDs, headline for what they changed.`
-                : `When something you need is not settled, ask it with ask, say what you go with meanwhile, and go on without waiting. Call check_in again when your paths change, and with state "ready" before you open a pull request. Call check_out ${CHECK_OUT_WHEN}: keep for what a later change must not undo, notes for the next agent on ${input.work === null || touchesCode(board, input.work.where) ? 'these files' : 'this work'}, used for exact source IDs, headline for what they changed.`] : []),
+        ...(input.whole ? [
+            'Verify and reuse relevant results. If prior work seems missing, try find with kind work and two specific words.',
+            FACT_GUIDANCE,
+            DECISION_GUIDANCE,
+            'State your interim plan and continue on safe parts.',
+            input.me.plain
+                ? 'Call check_in again when what you work on changes.'
+                : 'Call check_in again when your paths change, and with state "ready" before you open a pull request.',
+            `Call check_out ${CHECK_OUT_WHEN}: keep for what a later change must not undo, notes for the next agent on ${!input.me.plain && (input.work === null || touchesCode(board, input.work.where)) ? 'these files' : 'this work'}, used for exact source IDs you relied on, headline for what they changed.`,
+        ] : []),
         REMINDER,
     ].join('\n');
     const laid = laidOut(sections, BRIEFING_CHARS);
@@ -1177,7 +1203,7 @@ export function afterCompaction(input, copy) {
         { title: 'NOTICES FOR YOU', lines: notices.map((n) => noticeSaid(board, me, n)), ids: notices.map(n => n.id), most: SHOWN.requests, rest: 'find with kind notices for more.' },
     ], BRIEFING_CHARS - COMPACTED_CHARS);
     const rest = laidOut([
-        overlapSection(input),
+        overlapSection(input, orderedOverlaps(input), 'compaction'),
         // A person's words in full, as at a first check-in.
         answersSection({ ...input, whole: true }, settled),
     ], COMPACTED_CHARS);
@@ -1234,7 +1260,7 @@ export function startWords(board, me, repo) {
         `ALIGN: ${me.plain ? 'this chat' : 'this repository'} is on the board ${board.name === null ? '(not named yet)' : quoted(board.name)}, where your person's team sees what its agents are working on.`,
         ...(lines.length ? ['Other agents active at startup:', ...lines] : ['No other agents active at startup.']),
         ...(more ? [`  (${more} more. Use find with kind agents for the full list.)`] : []),
-        `Call check_in ${CHECK_IN_WHEN}. Give your intent and ${me.plain ? 'the resources in on' : 'the paths you expect to read or change'}. Read the updated briefing. Call check_out ${CHECK_OUT_WHEN}. A review is done when you deliver it, even if the chat stays open.`,
+        `Call check_in ${CHECK_IN_WHEN}. Name the intended outcome and ${me.plain ? 'the resources in on' : 'the paths you expect to read or change'}. Read the briefing before choosing an approach. Call check_out ${CHECK_OUT_WHEN}. A review is done when you deliver it, even if the chat stays open.`,
         ...(board.rules.length === 0 ? [] : [`The board has ${board.rules.length === 1 ? 'one rule' : `${board.rules.length} rules`}. Your first check_in gives them.`]),
         REMINDER,
     ].join('\n');

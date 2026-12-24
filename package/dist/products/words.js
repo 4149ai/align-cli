@@ -7,6 +7,8 @@ export const TOOL_TIP = {
     revision: 2,
     text: `Align · Agent only. Updated help for map.places[].parts: ${PLACE_PARTS_HELP}`,
 };
+export const FACT_GUIDANCE = 'If a fact could change your plan and the code and board leave it unclear, ask one focused question. Let Align route it unless you know the right agent.';
+export const DECISION_GUIDANCE = 'For a teammate’s or role’s decision, use ask with needs "decision". Ask your own person in chat.';
 export const CHECK_IN_WHEN = 'before substantive work, including read-only investigation and planning';
 /**
  * When an agent checks out, after "Call check_out": the same for every product, and the same words as

@@ -41,6 +41,11 @@ Other Git reads have network transports disabled, including in partial clones.
 
 ## Changelog
 
+**0.4.14** · Check-in shows what teammates finished and flags work that
+still needs a merge. Agents get guidance on when to reuse an answer, join
+an open question or ask a teammate for a decision. Checkout reminds agents
+what they said changed after accepting an answer.
+
 **0.4.13** · Checkout preview shows up to three answers your agent has
 already seen, with their IDs. Your agent can cite the answers it used
 and explain what changed. Accepting answers at checkout keeps the overall
