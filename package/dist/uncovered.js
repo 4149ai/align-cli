@@ -5,6 +5,7 @@
 // out, and the rest is saved.
 import { createHash } from 'node:crypto';
 import { addressIdentity, named, rulesFor, withoutSecrets } from './shared/index.js';
+import { issueTarget } from './resources/issues.js';
 import { letsIn, resourceAt } from './resources/addresses.js';
 import { linksIn } from './resources/repository.js';
 /** The call that adds an address to the map, without its secrets. */
@@ -47,7 +48,7 @@ export async function uncoveredSaid(call, board, texts) {
 export function uncoveredOn(board, on) {
     return on.flatMap((given) => {
         const name = given.split(/\s*>\s*/)[0].trim();
-        if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(name) || named(board, name) !== null)
+        if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(name) || named(board, name) !== null || issueTarget(board, name) !== null)
             return [];
         let url;
         try {

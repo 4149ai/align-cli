@@ -8,6 +8,7 @@ import { boardOf, isId, lineOfChat, newId, outcomeOf, ownAnswerCounts, quoted, s
 import { failed, isReply, meOf, openCall, readBoard, readGiven, withNews } from './call.js';
 import { awaitingDelivery } from './delivery.js';
 import { authorFor } from './on-board.js';
+import { UNAVAILABLE } from './resources/verified.js';
 import { resolveReferences } from './references.js';
 import { answerSaid, body, waitsSaid, whoseSaid } from './say.js';
 import { sameWords } from './things.js';
@@ -42,6 +43,12 @@ export async function answer(given, { product, handed, cwd, from, ready }) {
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
+    if (read.value.unavailable === true) {
+        if (Object.keys(read.value).some(key => key !== 'id' && key !== 'unavailable')) {
+            return { ok: false, text: 'NOT SAVED\nUse unavailable with only the question id. Omit all source content and references.' };
+        }
+        input.answer = UNAVAILABLE;
+    }
     const problem = problemOf(input);
     if (problem !== null)
         return { text: `${NOT_SAVED}\n${problem}\n\n${TOOL.help}`, ok: false };
@@ -97,7 +104,9 @@ export async function answer(given, { product, handed, cwd, from, ready }) {
         const now = after.questions.find((question) => question.question.id === each.question.id);
         const mine = now.answers.find((answer) => answer.id === saved.id);
         const outcome = outcomeOf(after, now);
-        const ended = outcome.is === 'went-on' ? `Its asker went on${outcome.interim === null ? '' : ` with ${quoted(outcome.interim)}`}, which ended the question. Yours is kept on it as information, and shown to whoever next works there.` : null;
+        const ended = outcome.is === 'went-on' && outcome.how === 'source-answered'
+            ? 'Your reply reached the open source request. The next agent on that source can inspect it. No use or acceptance is assumed.'
+            : outcome.is === 'went-on' ? `Its asker went on${outcome.interim === null ? '' : ` with ${quoted(outcome.interim)}`}, which ended the question. Yours is kept on it as information, and shown to whoever next works there.` : null;
         const lines = [
             voice === 'person'
                 ? `Saved as your person's words, answering question ${each.question.id}: id ${saved.id}. Only your person's own words are given with from_person; if these are yours, withdraw this answer (ask ${JSON.stringify({ id: saved.id, act: 'withdraw' })}) and answer again without it.`

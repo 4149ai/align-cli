@@ -79,12 +79,18 @@ export function forAgent(board, agent) {
         const { asked, audience } = each.question;
         if (asked.to === 'selected')
             return board.deliveries.get(each.question.id)?.some(r => r.line === mine && r.stage !== 'Answered') ?? false;
-        if (asked.to !== 'subject' || (needsReply(each) && each.attention.on === 'everyone'))
+        if (asked.to !== 'subject' || (!each.question.reader && needsReply(each) && each.attention.on === 'everyone'))
             return true;
         if ((audience ?? []).some((r) => lineOf(board, agentKey(r.member, r.session)) === mine))
             return true;
-        if (me === undefined || me.open.length === 0)
+        // Work in the same place is not a report of reading this particular source.
+        if (!me?.open.length)
             return false;
+        if (each.question.reader) {
+            const source = each.question.where?.[0];
+            return !!each.question.sourceVersion && !!source && me.open.some(work => work.where.some(t => t.resource === source.resource &&
+                (source.parts.length ? t.parts.includes(source.parts[0]) : !t.parts.length)));
+        }
         const meets = meetsOf(board, asked.on === undefined ? { where: each.question.where ?? [] } : { on: asked.on });
         return me.open.some((work) => meets(work.where) > 0);
     };

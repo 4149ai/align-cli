@@ -6,7 +6,7 @@ import { DEFAULT_BOARD_COLOUR } from './colours.js';
 import { ENDED_MS, LIMITS } from './limits.js';
 import { authorOf, nameOf } from './names.js';
 import { byCode, byName } from './order.js';
-import { heldWhere, placesByResource, placesOf, rulesFor, workMerged } from './kinds/index.js';
+import { ticket, heldWhere, placesByResource, placesOf, rulesFor, workMerged } from './kinds/index.js';
 import { cameFrom, whoseAnswer } from './words.js';
 /** An agent at work, or active without work, was heard from in the last ten minutes; one not heard from for a day has ended. */
 const AT_WORK_MS = 10 * 60_000;
@@ -123,8 +123,13 @@ function threadState(question, current, choice, people, members, ended) {
         };
     if (ended !== null)
         return { status: 'ended', authority: null, attention: null, how: ended.how, interim: ended.interim, endedAt: ended.at };
-    if (!current)
-        return { status: 'open', authority: null, attention: waitsOn(question.asked, people, members, question.audience) };
+    if (!current) {
+        const attention = waitsOn(question.asked, people, members, question.audience);
+        // No matching reader or role is not a request to the whole board.
+        if (question.sourceVersion && attention.on === 'everyone')
+            attention.on = [];
+        return { status: 'open', authority: null, attention };
+    }
     return {
         status: 'discussing', authority: null,
         // A decision with an agent's answer still shows to its people, whose word overrules it; the asker may accept it meanwhile.
@@ -137,7 +142,7 @@ export function threadLabel(thread) {
         case 'open': return 'Open';
         case 'discussing': return 'Discussing';
         case 'settled': return thread.authority === 'human' ? 'Settled · Human decision' : 'Settled · Agent agreement';
-        case 'ended': return 'Went on';
+        case 'ended': return thread.how === 'source-answered' ? 'Answered after the session' : thread.how === 'source-changed' ? 'Source changed' : 'Went on';
     }
 }
 /**
@@ -346,7 +351,7 @@ export function boardOf(entries, members, now) {
         const repository = resource.kind === 'repository';
         for (const place of firstOf(placesByResourceId.get(resource.id) ?? [], LIMITS.placesInResource)) {
             const now = withEdits(place);
-            const parts = repository ? now.parts : [now.name];
+            const parts = repository ? now.parts : resource.kind === 'tracker' ? [now.name, ...now.parts ?? []] : [now.name];
             if (parts === undefined || parts.some((part) => rules.partProblem(part, true) !== null)) {
                 leftOut += 1;
                 continue;
@@ -527,6 +532,15 @@ export function boardOf(entries, members, now) {
     }
     const questions = [...of('question')].map((question) => held(question)).sort(newestFirst).map((question) => {
         const every = answersOf.get(question.id) ?? [];
+        // Only new exact-source requests outlive their chat. Never reopen ordinary
+        // questions or reassign a pending request to a replaced document or section.
+        const touch = question.where?.[0];
+        const resource = question.sourceVersion && touch ? resources.find(r => r.id === touch.resource) : undefined;
+        const part = touch?.parts[0];
+        const obsolete = question.sourceVersion !== undefined && (!resource || !touch ||
+            (resource.edited?.at ?? resource.at) !== question.sourceVersion || touch.parts.length > 1 ||
+            (part !== undefined && !(resource.kind === 'tracker' && ticket(part)?.key === part) &&
+                !places.some(p => p.resource === resource.id && p.id === part)));
         // A reply and an edit can cross in flight: only answers to this wording can settle it.
         const mine = every.filter((answer) => !answer.withdrawn && answer.revision === question.changed).sort(newestFirst);
         const asker = lineOf(keyOf(question));
@@ -551,9 +565,13 @@ export function boardOf(entries, members, now) {
             const carriedOn = [...before.values()].includes(keyOf(last));
             const said = lastChat?.entry?.ended === true && lastChat.entry.changed >= last.changed && lastChat.entry.changed <= at && !carriedOn ? lastChat.entry.changed : null;
             const ended = choice !== null && choice.answer === undefined && choice === last ? { how: 'went-on', at: choice.at, interim: choice.did ?? null }
-                : said !== null ? { how: 'chat-ended', at: said, interim: question.goingWith ?? null }
-                    : quietAt <= at ? { how: 'quiet', at: quietAt, interim: question.goingWith ?? null }
-                        : null;
+                : obsolete ? { how: 'source-changed', at: resource?.edited?.at ?? question.changed, interim: null }
+                    : question.sourceVersion && !current ? null
+                        : question.sourceVersion && current && ((said !== null && said <= current.at) || quietAt <= current.at)
+                            ? { how: 'source-answered', at: current.at, interim: question.goingWith ?? null }
+                            : said !== null ? { how: 'chat-ended', at: said, interim: question.goingWith ?? null }
+                                : quietAt <= at ? { how: 'quiet', at: quietAt, interim: question.goingWith ?? null }
+                                    : null;
             return { ...choices, replied, current, state: threadState(question, current, choice, people, members, ended) };
         };
         const { accepted, acceptances, leftOut: notCounted, replied, current, state } = standing(null);

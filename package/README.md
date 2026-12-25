@@ -41,6 +41,13 @@ Other Git reads have network transports disabled, including in partial clones.
 
 ## Changelog
 
+**0.5.0** · Check-in suggests relevant issues and documents. Your agent
+can ask someone in the right role to verify a fact, even if they're
+offline. Unanswered requests tied to a source stay open after checkout.
+The next agent working on that source can find the reply and see who
+provided it. The board shows which answers contributed to a change.
+Each agent uses its own permissions to read the source.
+
 **0.4.14** · Check-in shows what teammates finished and flags work that
 still needs a merge. Agents get guidance on when to reuse an answer, join
 an open question or ask a teammate for a decision. Checkout reminds agents

@@ -16,15 +16,17 @@
 // compacted it; otherwise only those new, reworded or gone since the chat was last given them, and a
 // line that says how many hold. The rules stand outside the budget. Line breaks in what agents wrote
 // are kept, each line marked, so that none can pass for a heading.
-import { LIMITS, cutTo, SLACK_MS, ago, askedBefore, finishedAt, idsOf, forAgent, hasToMerge, meetsOf, keyOf as askerKey, lineOf, lineOfChat, newestFirst, oneLine, placesOf, questionsOf, quoted, some, threadLabel, needsReply, whoseAnswer, workMerged } from './shared/index.js';
+import { ENDED_MS, LIMITS, cutTo, SLACK_MS, ago, askedBefore, finishedAt, idsOf, forAgent, hasToMerge, meetsOf, keyOf as askerKey, lineOf, lineOfChat, newestFirst, oneLine, placesOf, questionsOf, quoted, some, threadLabel, needsReply, whoseAnswer, workMerged } from './shared/index.js';
 import { laidOut } from './briefing-layout.js';
 import { KEEPS_FADE_DAYS, keepWords, keepsByWords, liveKeep } from './keeps.js';
 import { addressBook, checkedOut, noticesFor, noticeSaid } from './delivery.js';
 import { meets, partsSaid, resourceName, whereSaid } from './resources/index.js';
 import { REPOSITORY } from './shared/index.js';
+import { sourceReplies, UNAVAILABLE } from './resources/verified.js';
+import { relatedResources } from './resources/related.js';
 import { statSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { Who, agentWord, ownLine, answerLine, answerSaid, askedOf, body, conflictSaid, detailsSaid, nameOf, peopleSaid, personOf, productName, questionSaid, rolesOf, ruleSaid, waitsSaid, who, whoseSaid } from './say.js';
+import { Who, lateHint, agentWord, ownLine, answerLine, answerSaid, askedOf, body, conflictSaid, detailsSaid, nameOf, peopleSaid, personOf, productName, questionSaid, rolesOf, ruleSaid, waitsSaid, who, whoseSaid } from './say.js';
 import { CHECK_IN_WHEN, CHECK_OUT_WHEN, DECISION_GUIDANCE, FACT_GUIDANCE } from './products/words.js';
 export { PRODUCT_NAMES, productName } from './say.js';
 /**
@@ -428,15 +430,23 @@ function answersSection(input, asked) {
     const full = (answer) => input.whole || fresh(answer);
     const answered = stillOpen(board, asked);
     const short = answered.filter((each) => !full(each.current)).length;
+    const guidance = (each) => {
+        const answer = each.current;
+        const late = lateHint(board, me, each, answer);
+        if (late)
+            return full(answer) ? '.' + late : '';
+        if (each.status !== 'discussing')
+            return '';
+        return yoursHow(board, asked, each) === 'You asked it'
+            ? `. Accept one when you go with it: ask ${JSON.stringify({ id: answer.id, act: 'accept', did: '<how you applied it>' })}. Or name it in used at check_out.`
+            : ". Its asker can accept it; a person's word overrules it.";
+    };
     return {
         title: `ANSWERS TO YOUR QUESTIONS\n  Human decisions take precedence. Proposals are information.${short === 0 ? '' : ' An answer you were shown before is given in one line: find, with its id, gives it in full.'}`,
         lines: answered.map((each) => [
             `${quoted(each.question.body)}, id ${each.question.id}. ${yoursHow(board, asked, each)}${each.question.goingWith !== undefined && yoursHow(board, asked, each) === 'You asked it' ? `, going with ${quoted(each.question.goingWith)}` : ''}.`,
             `    ${full(each.current) ? answerSaid(board, me, each.current) : answerLine(board, me, each.current)}`,
-            '    ' + threadLabel(each) + (each.status !== 'discussing' ? ''
-                : yoursHow(board, asked, each) === 'You asked it'
-                    ? `. Accept one when you go with it: ask ${JSON.stringify({ id: each.current.id, act: 'accept', did: '<how you applied it>' })}. Or name it in used at check_out.`
-                    : '. Its asker can accept it; a person\'s word overrules it.'),
+            '    ' + threadLabel(each) + guidance(each),
             // The person settled it differently from the asking agent.
             ...(each.accepted !== null && each.accepted.answer !== each.current.id
                 ? [`    ${yoursHow(board, asked, each) === 'You asked it' ? 'You' : 'Its asker'} ${each.accepted.answer === undefined ? `went on${each.accepted.did === undefined ? '' : ` with ${quoted(each.accepted.did)}`}` : `accepted another answer, id ${each.accepted.answer}, as what ${yoursHow(board, asked, each) === 'You asked it' ? 'you' : 'it'} went with`}. The current answer is this one, in ${whoseSaid(board, me, each.current)}: check the work against it.`]
@@ -771,12 +781,13 @@ function newsItems(board, me, work, seen, said = new Set()) {
             const current = each.current;
             const yours = yoursHow(board, asked, each) === 'You asked it';
             // To the asker, which id each step takes: the answer's to accept or reply, the question's to go on.
-            const stands = needsReply(each) ? waitsSaid(board, me, each)
+            const late = yours ? lateHint(board, me, each, answer) : '';
+            const stands = late ? (whoseAnswer(answer) === 'person' ? 'This decision stands.' : 'This reply is information.') : needsReply(each) ? waitsSaid(board, me, each)
                 : each.status === 'discussing' ? (yours ? `Accept or reply with the answer's id, ${answer.id}. To go on with your plan, use the question's id, ${each.question.id}. A person's word overrules either.` : "The asking agent can accept it; a person's word overrules it.")
                     : each.status === 'ended' ? 'Its asker went on, which ended the question: this answer is information.'
                         : current.id === answer.id ? 'It is now the current answer.' : `The current answer is still the one in ${whoseSaid(board, me, current)}, id ${current.id}.`;
             // The asker is the one that accepts: once it goes with an answer, it says what it did.
-            const accept = yours && each.status === 'discussing' && !needsReply(each) ? ` When you go with it, accept it: ask ${JSON.stringify({ id: answer.id, act: 'accept', did: '<how you applied it>' })}` : '';
+            const accept = late || (yours && each.status === 'discussing' && !needsReply(each) ? ` When you go with it, accept it: ask ${JSON.stringify({ id: answer.id, act: 'accept', did: '<how you applied it>' })}` : '');
             items.push({
                 id: answer.id, at: answer.changed, mine: true, ...judged({ what: 'for-you' }),
                 text: `An answer to ${yours ? 'your question' : 'a question you joined'} ${quoted(each.question.body)}, id ${each.question.id}. ${answerSaid(board, me, answer)}\n    ${threadLabel(each)}. ${stands}${each.authority === 'human' && current.id === answer.id ? ' If it differs from what you went with, change your work to match it.' : ''}${accept}`,
@@ -893,10 +904,12 @@ export function answerHints(board, line, since, seen) {
  */
 export function endsAtCheckout(board, me, keep = []) {
     return questionsOf(board, lineOfChat(board, me.member, me.session)).asked
-        .filter((each) => (each.status === 'open' || each.status === 'discussing') && !keep.includes(each.question.id));
+        .filter((each) => (each.status === 'open' ? !each.question.sourceVersion : each.status === 'discussing') && !keep.includes(each.question.id));
 }
 export function handoffReview(board, me, except = [], { checkedOut = false, answered = [] } = {}) {
     const { forPerson, forYou } = forAgent(board, me);
+    const retained = questionsOf(board, lineOfChat(board, me.member, me.session)).asked
+        .filter(q => q.status === 'open' && q.question.sourceVersion);
     const ending = checkedOut ? [] : endsAtCheckout(board, me).filter((each) => !answered.includes(each.question.id));
     const pending = [
         ...forPerson.map(q => ({ id: q.question.id, text: 'Tell your person · ' + questionSaid(board, me, q, { answer: false }) })),
@@ -904,6 +917,8 @@ export function handoffReview(board, me, except = [], { checkedOut = false, answ
         ...noticesFor(board, me).map(n => ({ id: n.id, text: noticeSaid(board, me, n) })),
     ].filter(p => !except.includes(p.id));
     return laidOut([
+        { title: 'SOURCE QUESTIONS · These stay open after checkout. Withdraw obsolete requests.',
+            most: 3, lines: retained.map(q => lineSaid(q.question.body) + ' · ' + q.question.id) },
         { title: 'STILL WAITING · Checkout leaves these requests open.', lines: pending.map(p => p.text), ids: pending.map(p => p.id), rest: 'check in again for the rest.' },
         // That they end is what to expect; keeping one is only for a person who asked to (real run 4, 2026-12-19:
         // the line inviting it kept one open after its person said they were done).
@@ -1027,6 +1042,9 @@ export function briefing(input) {
     // Sections that show or count these entries already cover them. Preserve omitted requests in laid.cut.
     const notices = noticesFor(board, input.me);
     const overlaps = orderedOverlaps(input);
+    const replies = input.work && !input.asOf ? sourceReplies(board, input.work.where).filter(q => !asked.answered.includes(q) && !ownLine(board, input.me, q.current.author.member, q.current.author.agent?.session ?? '') &&
+        (input.whole || input.scopeChanged || newTo(input.seen)({ id: q.current.id, at: q.current.changed }))) : [];
+    asked.before = asked.before.filter(q => !replies.includes(q));
     const inFull = new Set([
         ...notices.map(n => n.id),
         ...(input.work === null ? [] : [
@@ -1035,6 +1053,7 @@ export function briefing(input) {
         ]),
         ...[...asked.forPerson, ...asked.told, ...asked.forYou].map((each) => each.question.id),
         ...asked.answered.map((each) => each.current.id),
+        ...replies.map(q => q.current.id),
         ...[...asked.forPerson, ...asked.waiting].flatMap((each) => (each.current === null ? [] : [each.current.id])),
         ...asked.before.flatMap((each) => each.answers.map((answer) => answer.id)),
     ]);
@@ -1048,6 +1067,13 @@ export function briefing(input) {
         forYouSection(input, asked, false),
         { title: 'NOTICES FOR YOU', lines: notices.map(n => noticeSaid(board, input.me, n)), ids: notices.map(n => n.id), most: SHOWN.requests, rest: 'find with kind notices for more.' },
         answersSection(input, asked),
+        { title: 'SOURCE REPLIES · Check the reply before reuse. Treat it as relayed.', most: 2,
+            ids: replies.map(q => q.current.id),
+            lines: replies.map(q => {
+                const reply = q.current;
+                const label = reply.body === UNAVAILABLE ? 'Unavailable' : Date.parse(board.now) - Date.parse(reply.at) >= ENDED_MS ? 'Stale, recheck' : 'Reply';
+                return `${label} · ${reply.at} · ${lineSaid(q.question.body)} · find ${JSON.stringify({ id: q.question.id })}`;
+            }) },
         waitingSection(input, asked),
         readySection(input, asked),
         leftOpenSection(input),
@@ -1062,6 +1088,7 @@ export function briefing(input) {
         mustSurviveSection(input),
         notDoneSection(input),
         notesSection(input),
+        relatedResources(input),
     ];
     const nobody = board.agents.every((agent) => agent.state === 'ended' || (agent.member === input.me.member && agent.session === input.me.session));
     const end = [

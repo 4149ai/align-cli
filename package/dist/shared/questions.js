@@ -90,7 +90,7 @@ function sameAddressee(a, b) {
 export function askedAlready(board, line, request) {
     return questionsOf(board, line).asked.filter(({ question }) => sameWords(question.body, request.body) && sameAddressee(question.asked, request.asked) &&
         (question.needs ?? 'fact') === (request.needs ?? 'fact') && question.details === request.details &&
-        question.retryScope === request.retryScope &&
+        question.retryScope === request.retryScope && question.reader === request.reader &&
         sameReferences(question.references, request.references) &&
         ['first', 'second'].every(side => question.conflict?.[side].source === request.conflict?.[side].source &&
             question.conflict?.[side].claim === request.conflict?.[side].claim));

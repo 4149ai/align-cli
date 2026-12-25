@@ -8,7 +8,8 @@
 // shared's (`addressed`, `askedAlready`, `mayJoin`, `mayChange`, `mayWithdraw`, `mayAccept`); this
 // file makes the entry and says the reply. Every refusal gives the call to make instead, in full.
 import { createHash } from 'node:crypto';
-import { LIMITS, REPLIES_MOST, sameRecipients, addressed, askedAlready, askedBefore, boardOf, cutTo, idsOf, isId, lineOfChat, mayAccept, mayChange, mayJoin, mayWithdraw, meetsOf, partsMeet, named, newId, oneLine, outcomeOf, quoted, rolesCarried, routed, some, whoseAnswer, threadLabel, needsReply, sameReferences, wokenNow } from './shared/index.js';
+import { LIMITS, REPLIES_MOST, originalCheckout, sameRecipients, addressed, askedAlready, askedBefore, boardOf, cutTo, idsOf, isId, lineOfChat, mayAccept, mayChange, mayJoin, mayWithdraw, meetsOf, partsMeet, named, newId, oneLine, outcomeOf, quoted, rolesCarried, routed, some, whoseAnswer, threadLabel, needsReply, sameReferences, wokenNow } from './shared/index.js';
+import { routeReaders } from './resources/verified.js';
 import { uncoveredSaid } from './uncovered.js';
 import { letsIn } from './resources/addresses.js';
 import { failed, isReply, meOf, openCall, readBoard, readGiven, openWorkOf, whereOfWork, withNews } from './call.js';
@@ -27,7 +28,15 @@ const instead = (call) => `Call instead: ask ${JSON.stringify(call)}`;
 function targetOf(to) {
     const forms = to.map((each) => each.trim());
     const prefixed = (prefix) => forms.filter((each) => each.toLowerCase().startsWith(prefix)).map((each) => each.slice(prefix.length).trim());
+    const readers = prefixed('reader:');
     const agents = prefixed('agent:'), on = prefixed('on:'), roles = prefixed('role:'), persons = prefixed('person:');
+    if (readers.length || (roles.length && on.length)) {
+        if (readers.length > 1 || roles.length > 1 || on.length > 1 || roles.length + readers.length + on.length !== forms.length ||
+            roles.includes('') || on.includes('') || (readers.length && !/^[A-Za-z0-9_-]{43}$/.test(readers[0]))) {
+            return 'Use one reader address from find or one exact source with one role.';
+        }
+        return { reader: readers[0] ?? '', ...(roles[0] && { role: roles[0] }), ...(on[0] && { source: on[0] }) };
+    }
     const everyone = forms.filter((each) => each.toLowerCase() === 'everyone').length;
     const unknown = forms.length - agents.length - on.length - roles.length - persons.length - everyone;
     if (unknown > 0) {
@@ -62,7 +71,7 @@ const actions = {
     join: { target: 'question', fields: ['going_with'] },
     reword: { target: 'question', fields: ['question', 'details', 'references', 'going_with', 'conflict'], question: 'the new words' },
     withdraw: { target: 'question or answer', fields: [] },
-    accept: { target: 'answer or your own question', fields: ['did', 'headline', 'changed_course', 'references'] },
+    accept: { target: 'answer or your own question', fields: ['did', 'headline', 'changed_course', 'references', 'work'] },
     reply: { target: "agent's answer to your question", fields: ['question', 'details'], question: 'why it does not settle it' },
     read: { target: 'question or notice', fields: [] },
 };
@@ -99,7 +108,7 @@ function operationOf(input) {
     }
     if (input.id !== undefined)
         return `id goes with act: join, reword, withdraw, accept, reply or read. To answer a question, use answer with its id. ${instead({ id: input.id, act: 'join' })}`;
-    const followUp = given(['did', 'headline', 'changed_course']);
+    const followUp = given(['did', 'headline', 'changed_course', 'work']);
     if (followUp.length > 0)
         return `${followUp.join(' and ')} ${followUp.length === 1 ? 'goes' : 'go'} only with act accept. ${instead({ id: '<the answer\'s id>', act: 'accept', did: input.did ?? '<what you did>' })}`;
     if (input.question === undefined)
@@ -107,7 +116,7 @@ function operationOf(input) {
     const to = input.to === undefined ? null : targetOf(input.to);
     if (typeof to === 'string') {
         // The agent's own call handed back: a bare name read as the person it names, anything else in to marked to fill in.
-        const forms = input.to.map((each) => (/^(agent|on|role|person):/i.test(each.trim()) || each.trim().toLowerCase() === 'everyone' ? each : `person:${each.trim()}`));
+        const forms = input.to.map((each) => (/^(agent|on|role|person|reader):/i.test(each.trim()) || each.trim().toLowerCase() === 'everyone' ? each : `person:${each.trim()}`));
         const fixed = targetOf(forms);
         return `${to} ${instead({ ...Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)), to: typeof fixed === 'string' ? ['<on:…, role:…, person:…, everyone or agent:…>'] : forms })}`;
     }
@@ -247,12 +256,23 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         const did = input.did === undefined ? undefined : oneLine(input.did);
         const changedCourse = input.changed_course === true;
         const held = each.accepted;
-        if (held !== null && held.answer === id && held.headline === input.headline && held.changedCourse === changedCourse && (held.did === did || (held.did !== undefined && did !== undefined && sameWords(held.did, did))) && sameReferences(held.references, refs.references)) {
+        if (input.work !== undefined) {
+            const origin = originalCheckout(board, each);
+            if (!origin || origin.id !== input.work || !did?.trim())
+                return [`${NOT_SAVED}\nUse the original checkout id and say in did how the reply affected that work.`, false];
+            if (each.current?.id !== id)
+                return [`${NOT_SAVED}\nOnly the current answer can be linked to checked-out work.`, false];
+            if (origin.used?.includes(id))
+                return ['This answer was already cited at checkout. Nothing was saved again.', true];
+        }
+        if (held !== null && held.answer === id && (input.work === undefined || held.work === input.work) && held.headline === input.headline && held.changedCourse === changedCourse && (held.did === did || (held.did !== undefined && did !== undefined && sameWords(held.did, did))) && sameReferences(held.references, refs.references)) {
             return [`You accepted that answer already, in the same words, so nothing was saved again. id of your accept ${held.id}`, true];
         }
-        const { saved, after } = await write({ t: 'accept', id: newId(), author: await authorFor(call.here, call.chat), parent: each.question.id, answer: id, ...(did === undefined ? {} : { did }), ...(input.headline && { headline: input.headline }), changedCourse, ...refs });
+        const { saved, after } = await write({ t: 'accept', id: newId(), author: await authorFor(call.here, call.chat), parent: each.question.id, answer: id, ...(input.work && { work: input.work }), ...(did === undefined ? {} : { did }), ...(input.headline && { headline: input.headline }), changedCourse, ...refs });
         const now = after.questions.find((question) => question.question.id === each.question.id);
         const lines = [`Accepted answer ${id} to your question ${each.question.id}, saying ${changedCourse ? 'it changed your course' : 'you went on as you were'}. id of your accept ${saved.id}`, ...(did === undefined ? [] : [`What you did: ${quoted(did)}`])];
+        if (input.work && now.accepted?.id === saved.id && now.current?.id === id)
+            lines.push(`Linked your reported effect to work ${input.work}. The original checkout is unchanged.`);
         if (now.accepted?.id !== saved.id) {
             // Read, not assumed: an accept the board does not count says nothing of what this chat went with.
             lines.push('The board does not count this accept, so it says nothing of what you went with. find, with the question\'s id, shows where it stands.');
@@ -268,7 +288,8 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         }
         if (!changedCourse)
             lines.push('If the answer did make you change your work, accept it again with changed_course true: the newest accept is the one that counts.');
-        lines.push(`If the answer helps your work, give its id, ${id}, in used when you check out.`);
+        if (!input.work)
+            lines.push(`If the answer helps your work, give its id, ${id}, in used when you check out.`);
         return [lines.join('\n'), true];
     };
     /**
@@ -309,6 +330,8 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
             return [`${NOT_SAVED}\nThat question was asked by another chat: only the chat that asked it goes on with its interim. To need it answered too, join it. ${instead({ id: each.question.id, act: 'join' })}`, false];
         if (each.status === 'withdrawn')
             return [`${NOT_SAVED}\nThat question was withdrawn, so there is nothing to end.`, false];
+        if (input.work !== undefined)
+            return [`${NOT_SAVED}\nLink work using the answer id, not the question id.`, false];
         if (each.status === 'ended')
             return [`That question has ended already. ${standing(board, me, each)}`, true];
         const did = input.did === undefined ? each.question.goingWith : oneLine(input.did);
@@ -410,7 +433,8 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         // A new question or heads-up: whom it goes to.
         const target = input.to;
         const work = openWorkOf(board, call);
-        const where = work === null ? undefined : whereOfWork(work);
+        let where = work === null ? undefined : whereOfWork(work);
+        let source;
         const mine = board.agents.find((each) => each.member === call.here.member && each.session === call.chat);
         const asker = { member: call.here.member, line, client: mine?.client ?? call.here.product.id };
         const near = where === undefined ? { on: [] } : { where };
@@ -426,6 +450,29 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
             }
             else
                 asked = { to: 'subject' };
+        }
+        else if ('reader' in target) {
+            if (input.mode !== 'ask' || input.needs !== 'fact')
+                return reply(NOT_SAVED + '\nReader routes take only factual questions.', false);
+            const found = routeReaders(board, me, target.reader, target.source);
+            if (!found)
+                return reply(NOT_SAVED + '\nCheck the exact source with find. Leave the fact unverified and continue.', false);
+            source = { reader: found.reader, sourceVersion: found.sourceVersion };
+            where = found.where;
+            asked = { to: 'subject' };
+            audience = found.audience;
+            if (target.role) {
+                const role = addressed(board, members, { role: target.role });
+                if (!role.ok || role.asked.to !== 'role' || role.nobody)
+                    return reply(NOT_SAVED + '\nNo matching role. Leave the fact unverified. ' + rolesSaid(board), false);
+                asked = role.asked;
+                const eligible = routed(board, { needs: 'fact', about: { where: found.where }, asker, role: asked.role }, board.agents.length);
+                // Verified readers first within the discipline. Other matching agents
+                // can check the source themselves. A role is never proof of access.
+                const order = new Map(found.audience.map((r, i) => [lineOfChat(board, r.member, r.session), i]));
+                const rank = (r) => order.get(lineOfChat(board, r.member, r.session)) ?? order.size;
+                audience = eligible.sort((a, b) => rank(a) - rank(b));
+            }
         }
         else if ('agents' in target) {
             const recipients = resolveRecipients(board, line, target.agents);
@@ -472,6 +519,8 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
             }
             asked = found.asked;
             nobody = found.nobody;
+            if (nobody && input.mode === 'ask' && input.needs === 'fact')
+                return reply(NOT_SAVED + '\nNo matching role. Leave the fact unverified. ' + rolesSaid(board), false);
             if (asked.to === 'person' && asked.person.member === call.here.member) {
                 return reply(`${NOT_SAVED}\nThat is your own person. Tell your person here, in this chat, and go on from what your person says.`, false);
             }
@@ -498,7 +547,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
                 : `Sent heads-up ${saved.id} to ${recipients.length === 1 ? 'one agent' : `${recipients.length} agents`}. find, with its id, shows who has read it.`);
         }
         // Whom the board sends it to, best placed first. Agents chosen by id are asked as chosen.
-        if (asked.to === 'subject' || asked.to === 'role' || asked.to === 'person') {
+        if (!source && (asked.to === 'subject' || asked.to === 'role' || asked.to === 'person')) {
             const route = { needs: input.needs, about, asker, ...(asked.to === 'role' ? { role: asked.role } : {}), ...(asked.to === 'person' ? { member: asked.person.member } : {}) };
             audience = routed(board, route, LIMITS.recipients);
         }
@@ -506,12 +555,20 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
             audience = resolveRecipients(board, line, asked);
         }
         const request = {
-            asked, ...refs, body: input.question,
+            asked, ...source, ...refs, body: input.question,
             ...(input.needs === 'fact' ? {} : { needs: input.needs }),
             ...(input.details === undefined ? {} : { details: input.details }), ...(conflict === undefined ? {} : { conflict }),
             ...(input.going_with === undefined ? {} : { goingWith: input.going_with }), ...(where === undefined ? {} : { where }),
-            retryScope: retryScope(work?.where),
+            ...(work && { work: work.id }), retryScope: retryScope(work?.where),
         };
+        if (source) {
+            const pending = board.questions.find(q => q.status === 'open' && q.question.reader === source.reader &&
+                q.question.asked.to === asked.to && (asked.to !== 'role' || (q.question.asked.to === 'role' && q.question.asked.role === asked.role)) &&
+                sameWords(q.question.body.toLowerCase(), request.body.toLowerCase()) && q.question.details === request.details && !q.question.conflict && !input.conflict &&
+                sameReferences(q.question.references, request.references) && lineOfChat(board, q.question.author.member, q.question.author.agent.session) !== line);
+            if (pending)
+                return reply('Already pending. Join instead: ask ' + JSON.stringify({ id: pending.question.id, act: 'join' }));
+        }
         const matches = askedAlready(board, line, request);
         if (matches.length > 1) {
             const ids = matches.map(match => match.question.id).join(', ');
@@ -540,11 +597,13 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
             && after.agents.some((agent) => agent.member === each.member && agent.session === each.session));
         if (first !== null)
             lines.push(`It goes first to ${chatSaid(after, me, first)}${next ? ', and on to the next if that chat stays silent' : ''}.`);
+        else if (source && !audience.length)
+            lines.push('No current recipient. The next matching check-in can pick it up.');
         else if (asked.to === 'subject' && audience.length === 0)
             lines.push('Nobody works there now: whoever checks in there next is given it.');
         if (input.needs === 'decision')
             lines.push("You asked for a person's word: agents may answer meanwhile, and you may accept one; a person's word, whenever it comes, overrules it.");
-        lines.push(meanwhile(input.going_with), 'Its answer comes in the reply to a later call, under ANSWERS TO YOUR QUESTIONS.');
+        lines.push(source ? 'Continue now. The unresolved source request survives checkout. Withdraw it when obsolete.' : meanwhile(input.going_with), 'Its answer comes in the reply to a later call, under ANSWERS TO YOUR QUESTIONS.');
         const before = askedBefore(after, input.question, { near: idsOf(where, after), asked, except: (each) => each.question.id === saved.id || lineOfChat(after, each.question.author.member, each.question.author.agent.session) === line });
         if (before.length > 0) {
             lines.push('', 'ASKED BEFORE, close to yours. Check with find and the id. Only withdraw yours if it duplicates one. Use its settled answer or join the pending question (ask, act join, its id).');

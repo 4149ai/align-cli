@@ -16,6 +16,7 @@
 // The same check-in again, straight after (`lastCall`, a keyed hash of what it was given), brings the
 // whole briefing once more, since the reply may have been lost; after that, while nothing of this
 // chat's changes, it brings a short reply and only what is new.
+import { reportedReads, withReads } from './resources/verified.js';
 import { plainOf } from './say.js';
 import { recordShown } from './delivery.js';
 import { existsSync, readdirSync } from 'node:fs';
@@ -372,6 +373,11 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
     // Where the work is: the repository here first, then the others its paths are in, then what on names.
     const byPaths = [...sorted.byRepo].sort(([a], [b]) => Number(b === repo) - Number(a === repo)).map(([resource, parts]) => ({ resource, parts: [...new Set(parts)] }));
     const where = joined(byPaths, named.where);
+    const reports = reportedReads(board, where, input.verified);
+    if (typeof reports === 'string')
+        return { text: 'NOT SAVED\n' + reports, ok: false };
+    if (reports.length && input.state === 'recent')
+        return { text: 'Past work cannot report a current direct read.', ok: false };
     const me = { member: here.member, session: chat, client: product.id, model: file?.model ?? null, ...plainOf(here) };
     if (me.plain && input.state === 'ready')
         return { text: 'NOT SAVED\nThis chat is in no repository, so there is no pull request to be ready for: check in without state, and check out when you hand the work over.', ok: false };
@@ -547,7 +553,7 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
         }
         gone = before === undefined ? [] : leftBehind(board, before.where, touched, repo);
         const state = workState(input.state === 'ready', touched, dirty.length + notRecorded.length + unsure.length > 0);
-        const entry = { t: 'work', id, author, intent: input.intent, where: touched, ...(met.length === 0 ? {} : { met }), state };
+        const entry = { t: 'work', id, author, intent: input.intent, where: touched, ...withReads(before, reports, repeated), ...(met.length === 0 ? {} : { met }), state };
         const same = before !== undefined && sameEntry(withoutTimes(before), entry);
         if (!same)
             changed = true;
@@ -607,7 +613,7 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
         ...fileNotes(call, after_, root, toldNow), ...(copy === null ? [] : [...copyBoardNote(call, after_, copy, root, toldNow), ...copyNote(copy, facts)])
     ];
     const told = briefing({
-        board: after_, me, work, byGit: seenByGit(here, chat, call.from, work?.id), repo, ...(copy === null ? {} : { root: copy.root }), git: facts, moved: copy === null || repo === null ? [] : movedPlaces(after_, repo, copy.root).filter((each) => toldOnce(call, `moved:${each.place.id}:${JSON.stringify([...each.changes])}`, toldNow)), leftOpen, leftOut, notThere: sorted.notThere,
+        board: after_, me, work, scopeChanged: changed, byGit: seenByGit(here, chat, call.from, work?.id), repo, ...(copy === null ? {} : { root: copy.root }), git: facts, moved: copy === null || repo === null ? [] : movedPlaces(after_, repo, copy.root).filter((each) => toldOnce(call, `moved:${each.place.id}:${JSON.stringify([...each.changes])}`, toldNow)), leftOpen, leftOut, notThere: sorted.notThere,
         team: file === null || file.owed.team, seen, whole: file === null || file.owed.rules, rulesShown: file?.rulesShown ?? [], asOf: null,
     });
     await chats.change(chat, product.id, (was) => ({
@@ -635,6 +641,10 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
         ...(gone.length === 0 ? [] : [`No longer on: ${some(gone.map(quoted), 6)}. To stay on one, check in again with it and the rest.`]),
         ...notes,
     ];
+    if (!repeated && !reports.length && named.where.some(t => board.resources.some(r => r.id === t.resource && r.kind !== 'repository'))) {
+        const read = 'Report successful direct reads promptly with verified.';
+        once.push(told.text.includes('RELATED RESOURCES ·') ? read : read + ' No access? Use find with kind resources and on.');
+    }
     const leftOn = await leftOutSaid({ ...call, file: await call.chats.read(chat) }, uncovered);
     if (leftOn !== null)
         once.push(leftOn);

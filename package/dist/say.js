@@ -2,7 +2,7 @@
 // briefing, the news and every tool's reply say them the same way. Whose words an answer is is said
 // on every answer, so that an agent's words never pass for a person's (AGENTS.md, "Human intent
 // outranks agent output").
-import { agentKey, ago, askedOfPerson, lineOf, lineOfChat, marked, oneLine, partSaid, quoted, some, whoseAnswer, wokenNow, needsReply, threadLabel } from './shared/index.js';
+import { agentKey, ago, mayAccept, originalCheckout, askedOfPerson, lineOf, lineOfChat, marked, oneLine, partSaid, quoted, some, whoseAnswer, wokenNow, needsReply, threadLabel } from './shared/index.js';
 export const PRODUCT_NAMES = { 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', agent: 'an agent' };
 export const productName = (client) => PRODUCT_NAMES[client] ?? oneLine(client);
 /** `plain` for a chat whose call runs in no repository. */
@@ -83,6 +83,8 @@ export function waitsSaid(board, me, each) {
         return rows.length === 1 ? 'Waiting for the selected agent to reply.'
             : answered + ' of ' + rows.length + ' selected agents have answered. Each should reply independently.';
     }
+    if (each.question.sourceVersion && !each.attention.on.length)
+        return 'Waiting for an eligible agent. The fact is unverified.';
     const why = each.attention.why === null ? '' : `: ${oneLine(each.attention.why)}`;
     // The chat whose turn it is (wokenNow) is told so, with the call to make.
     const turn = wokenNow(board, each);
@@ -177,6 +179,16 @@ export function conflictSaid({ conflict }) {
     return ['    Conflicting sources reported by the asker:',
         ...[first, second].map(side => '    ' + quoted(side.source + ' — ' + side.claim))];
 }
+export function lateHint(board, me, thread, answer) {
+    const q = thread.question;
+    if (!q.work || thread.current?.id !== answer.id || thread.accepted?.answer === answer.id ||
+        mayAccept(board, thread, answer, lineOfChat(board, me.member, me.session)) !== 'yes')
+        return '';
+    const work = originalCheckout(board, thread);
+    if (!work || work.used?.includes(answer.id))
+        return '';
+    return ' Only if it affected that finished work: ask ' + JSON.stringify({ act: 'accept', id: answer.id, work: work.id, did: '<what you did differently>' });
+}
 /**
  * A question in full: who asked, of whom, when and its id; its words; what its asker went with;
  * how many more want it; and its current answer, where it has one and `answer` is not false.
@@ -186,12 +198,19 @@ export function questionSaid(board, me, each, { answer = true } = {}) {
     const now = new Date(board.now);
     // To the asking line itself (this chat, or one that carries it on), its own question says "you".
     const asker = question.author.member === me.member && lineOf(board, agentKey(question.author.member, question.author.agent.session)) === lineOfChat(board, me.member, me.session);
+    const late = answer && each.current ? lateHint(board, me, each, each.current) : '';
+    const touch = question.sourceVersion && question.where?.[0];
+    const source = touch && board.resources.find(r => r.id === touch.resource);
     const went = question.goingWith === undefined || each.status === 'settled' ? []
         : [`    ${each.status === 'ended' ? (asker ? 'You went on with' : 'Its asker went on with') : asker ? 'You go with, meanwhile' : 'Its asker goes with, meanwhile'}: ${quoted(question.goingWith)}`];
     return [
         `${asker ? 'You' : Who(board, me, question.author)} asked ${askedOf(board, me, question)}, ${ago(question.at, now)}${each.edited ? ', and changed it after an answer came' : ''}. id ${question.id}`,
         body(question.body, question.references, question.details),
-        '    ' + threadLabel(each) + (each.status === 'discussing' && !needsReply(each)
+        ...(source && touch ? [
+            '    Source ' + quoted(source.title + (touch.parts.length ? ' > ' + partSaid(board, source.id, touch.parts[0]) : '')) +
+                '. Verify with your access. Share only board-safe facts with source and date. If restricted, use unavailable.'
+        ] : []),
+        '    ' + threadLabel(each) + (late ? '.' + late : each.status === 'discussing' && !needsReply(each)
             ? (asker && each.current !== null ? `. Accept or reply with the answer's id, ${each.current.id}. To go on with your plan, use the question's id, ${question.id}. A person can decide.` : '. The asking agent can choose a response. A person can decide.') : ''),
         ...conflictSaid(question),
         ...went,

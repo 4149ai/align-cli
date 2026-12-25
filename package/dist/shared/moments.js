@@ -1,5 +1,6 @@
 // Group current decisions and reported uses for the work detail and canvas.
 // The canvas chooses highlights without narrowing the underlying record.
+import { lateUses } from './late-use.js';
 import { outcomeOf } from './board.js';
 import { agentKey, finishedAt } from './delivery.js';
 import { whoseAnswer } from './words.js';
@@ -125,21 +126,24 @@ export function momentsOf(board) {
     const cited = new Set();
     // Only the first checkout after a decision can inherit that decision's copy.
     // Later uses can have their own outcome, but never replay the same agreement.
-    const ordered = works.filter(work => work.state === 'finished' && work.used?.length && !work.joinedInto)
+    const late = lateUses(board);
+    const ordered = works.filter(work => work.state === 'finished' && (work.used?.length || late.has(work.id)) && !work.joinedInto)
         .sort((a, b) => finishedAt(a).localeCompare(finishedAt(b)) || a.id.localeCompare(b.id));
     for (const work of ordered) {
-        if (work.state !== 'finished' || !work.used)
+        if (work.state !== 'finished')
             continue;
-        const inputs = resolve(work.author, work.used);
-        if (!inputs.length || inputs.some(s => s.at > work.changed))
+        const added = late.get(work.id) ?? [];
+        const effects = new Map(added.map(use => [use.answer, use]));
+        const inputs = resolve(work.author, [...work.used ?? [], ...effects.keys()]);
+        if (!inputs.length || inputs.some(s => s.at > (effects.get(s.entry.id)?.at ?? work.changed)))
             continue;
-        // finishedAt is the writer's clock. A cited reply can be newer than
-        // that clock, but never newer than the relay's write of the checkout.
-        const lastInput = inputs.reduce((end, s) => s.at > end ? s.at : end, finishedAt(work));
+        // A later use has its own relay time. Never move the session's finish or
+        // backdate an additional contribution to the original checkout.
+        const lastInput = [...inputs, ...added].reduce((end, s) => s.at > end ? s.at : end, finishedAt(work));
         const ids = [...new Set(inputs.flatMap(s => s.thread ? [s.thread] : []))];
         const related = ids.flatMap(id => {
             const moment = threads.get(id);
-            return moment && moment.kind !== 'decision' && !cited.has(id) && moment.at <= work.changed && identity(moment.parties[0]) === identity(work.author)
+            return moment && moment.kind !== 'decision' && !cited.has(id) && (moment.at <= work.changed || added.some(use => use.question === id)) && identity(moment.parties[0]) === identity(work.author)
                 ? [moment] : [];
         }).sort(strongest);
         const at = related.reduce((end, m) => m.at > end ? m.at : end, lastInput);
@@ -147,26 +151,27 @@ export function momentsOf(board) {
         // Human decisions retain their own speaker and answer. An agent's
         // description of applying one is a separate claim about its work.
         const humanOnly = inputs.every(s => !s.author.agent);
-        if (humanOnly && !work.headline)
+        if (humanOnly && !work.headline && !added.length)
             continue;
         // One acceptance cannot describe what several other sources did.
         const inherit = !work.headline && inputs.length === 1 && lead && lead.copy.from !== 'question';
         const copy = inherit ? lead.copy
             : work.headline ? { from: 'headline', text: work.headline }
-                : work.summary ? { from: 'summary', text: work.summary } : { from: 'intent', text: work.intent };
+                : inputs.length === 1 && added[0] ? { from: 'action', text: added[0].did }
+                    : work.summary ? { from: 'summary', text: work.summary } : { from: 'intent', text: work.intent };
         const moment = {
             id: work.id, at, locations: [work.where],
             source: inherit ? lead.source : { type: 'work', id: work.id },
-            kind: humanOnly ? 'applied' : related.some(m => m.kind === 'change') ? 'change' : 'reuse',
+            kind: humanOnly ? 'applied' : related.some(m => m.kind === 'change') || added.some(use => use.changedCourse) ? 'change' : 'reuse',
             parties: participants([work.author, ...inputs.map(s => s.author)]), copy, threads: ids, works: [work.id],
             results: [{ receiver: work.author, start: work.at, at, copy, source: { type: 'work', id: work.id },
                     helpers: helpers(work.author, inputs, at) }],
         };
         for (const m of related) {
-            // A group citation leaves the individual account on its original
-            // thread, but a later use must never republish it with a new date.
+            // A late addition must not turn an already grouped acceptance back
+            // into a standalone result, even when the checkout has no headline.
             cited.add(m.id);
-            if (work.headline || inherit)
+            if (work.headline || inherit || added.length)
                 threads.delete(m.id);
         }
         results.set(work.id, { moment, work, inputs });

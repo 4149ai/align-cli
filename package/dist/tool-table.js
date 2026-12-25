@@ -22,6 +22,7 @@ export const unknownSaid = (tool, name, { shell = false } = {}) => {
 const ON = LIMITS.touches;
 const text = (name, help, most) => ({ name, kind: 'text', help, ...(most === undefined ? {} : { most }) });
 const texts = (name, help, most, each) => ({ name, kind: 'texts', help, ...(most === undefined ? {} : { most }), ...(each === undefined ? {} : { each }) });
+const verified = texts('verified', 'Only sources in on you read directly with permission. Exclude relayed answers.', ON, L.resourceTitle + 3 + L.path);
 const references = texts('references', 'Links, or pr:42, commit:abc1234, file:src/app.ts:12-18.', L.references, L.referenceChars);
 const yes = (name, help) => ({ name, kind: 'yes', help });
 /**
@@ -51,11 +52,12 @@ const field = (name, help, most, needed) => ({ name, kind: 'text', help, ...(mos
 const definitions = [
     {
         name: 'check_in',
-        help: `Call ${CHECK_IN_WHEN}. Replies with the briefing. Call again when where you work changes, and with state "ready" before a pull request. Repeat every path and resource you are still on: one you leave out is dropped.`,
+        help: `Call ${CHECK_IN_WHEN} for a briefing. Repeat all paths and resources when scope changes or marking ready. Omitted items drop.`,
         params: [
             text('intent', 'What you are about to do, in one line.', L.intent),
             texts('paths', 'Files or folders you expect to read or change. Absolute or relative to repo root in MCP, current folder in shell. "*.md" is the root\'s, "**/*.md" any depth.', L.workPaths, L.path),
-            texts('on', 'Resources it touches besides these paths, by title, address or id, a part after ">": "Roadmap > Billing". on alone is a whole check-in.', ON, L.resourceTitle + 3 + L.path),
+            texts('on', 'Resource title, URL or id. One part per item, e.g. "Roadmap > APP-17". Works without paths.', ON, L.resourceTitle + 3 + L.path),
+            verified,
             { name: 'state', kind: 'one-of', values: ['working', 'ready', 'recent'], help: '"ready" once your commits are in this copy\'s head, before a pull request; "recent" only for past work, at setup. Else leave it out.' },
         ],
         required: ['intent'],
@@ -73,9 +75,10 @@ const definitions = [
             texts('keep', 'What a person chose on purpose that a later change must not undo.', L.keeps, L.keep),
             texts('notes', 'What the next agent there should know.', L.notes, L.note),
             texts('not_done', 'What your person asked for that you did not do, or did differently.', L.notDone, L.line),
+            verified,
             texts('used', "Only IDs you relied on (answer, notice, note, rule, work). Citing one agent answer per open question can accept it.", L.used),
             texts('pr_url', 'The pull request, if you opened one: one for each repository.', L.touches, L.url),
-            texts('still_asking', 'Only where your person asked to keep one open: its id. Your other questions end, as gone on with your going_with.', L.used, ID_CHARS),
+            texts('still_asking', 'Only where your person asked to keep one open: its id. Unanswered source requests stay open automatically. Other questions end.', L.used, ID_CHARS),
         ],
         required: [],
         needsBoard: true,
@@ -83,23 +86,24 @@ const definitions = [
     },
     {
         name: 'ask',
-        help: 'Ask what is unsettled, say what you plan to do, and carry on. Align routes the question and brings the answer. For example ' + JSON.stringify(ASK_EXAMPLE) + '. ' + LINE_AND_DETAILS + ` Put up to ${L.questionDetails} more characters in details.`,
+        help: 'Ask what is unsettled and continue with your plan. Example ' + JSON.stringify(ASK_EXAMPLE) + '. ' + LINE_AND_DETAILS + ` Put up to ${L.questionDetails} more characters in details.`,
         params: [
             lineOf('question', 'What you need; for reply, why the answer falls short; for heads-up, the news.'),
             details(L.questionDetails),
             references,
             { name: 'needs', kind: 'one-of', values: NEEDS_SAID, help: "fact (default); review: another person's agent; decision: a person's word, agents answer meanwhile; heads-up: news, no answer wanted." },
-            texts('to', 'Default: who works where you do. Else on:<place>, role:<role>, person:<name> (their agents; with decision, them), everyone or agent:<id>. Where your person names a role, address the role, not a person in it.', L.recipients, 60),
+            texts('to', 'Use role:<role> for the relevant human discipline. For facts combine with reader:<key> from find or on:<source>. Else default to nearby work, on:<place>, person:<name>, everyone or agent:<id>.', L.recipients, 60),
             text('going_with', 'What you do meanwhile.', L.goingWith),
             {
                 name: 'conflict', kind: 'objects', least: 2, most: 2, help: 'Two sources that disagree.',
                 fields: [field('source', 'A rule, path or document.', L.source, true), field('claim', 'What it says.', L.claim, true)],
             },
-            text('id', "With act: the question's id; for reply, and accept of an answer, the answer's; for withdraw, your question's or answer's.", ID_CHARS),
-            { name: 'act', kind: 'one-of', values: ASK_ACTIONS, help: "join one you need; reword yours; withdraw yours; accept the answer you go with, or your question to go on with going_with; reply to an agent's answer, twice at most; read a question or notice put to you." },
+            text('id', "Question id, or answer id for reply, accepting an answer or withdrawing yours.", ID_CHARS),
+            { name: 'act', kind: 'one-of', values: ASK_ACTIONS, help: "Join a question, reword or withdraw yours, accept an answer or your interim plan, reply to an agent twice at most, or mark a request read." },
             text('did', 'With accept, how you applied the answer.', L.did),
             lineOf('headline', 'With accept, the result of applying the answer. Skip plans.'),
             yes('changed_course', 'With accept, your plan changed.'),
+            text('work', 'Original work id for late accept with did.', ID_CHARS),
         ],
         required: [],
         needsBoard: true,
@@ -115,6 +119,7 @@ const definitions = [
             yes('from_person', 'Only your person\'s words to you, for this question. Not with details.'),
             references,
             texts('cites', 'Ids of the rules it rests on.', L.cites),
+            yes('unavailable', 'With id alone, decline if unavailable or unsafe to share board-wide.'),
         ],
         required: [],
         needsBoard: true,
@@ -126,7 +131,7 @@ const definitions = [
         params: [
             text('words', 'Every word must be in what is found.'),
             { name: 'kind', kind: 'one-of', values: ['questions', 'notices', 'rules', 'resources', 'notes', 'work', 'agents'], help: 'resources come with their places; agents lists addressable chats and takes only after.' },
-            text('on', 'A resource or place, by title, address or id.'),
+            text('on', 'Resource, Place or issue. With kind resources, find a prior reader.'),
             texts('paths', 'Files or folders. Absolute or relative to repo root in MCP, current folder in shell.', L.workPaths, L.path),
             text('id', 'One thing, by its id.'),
             text('after', 'Next page, using the id returned by the same search.'),

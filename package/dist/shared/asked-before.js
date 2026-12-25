@@ -13,7 +13,7 @@ import { newestFirst } from './board.js';
 import { wordsOf } from './search.js';
 /** A word without a plural ending, so that "invoices" and "invoice" are one word. */
 const stem = (word) => (word.length > 4 && word.endsWith('ies') ? `${word.slice(0, -3)}y` : word.length > 3 && word.endsWith('es') && /(s|x|z|ch|sh)es$/.test(word) ? word.slice(0, -2) : word.length > 3 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word);
-const termsOf = (text) => new Set(wordsOf(text).map(stem));
+export const termsOf = (text) => new Set(wordsOf(text).map(stem));
 /** What a question is about: the resources and places it was asked of, and those its asker worked in. */
 export const subjectOf = (each) => [
     ...(each.question.asked.to === 'subject' ? each.question.asked.on ?? [] : []),

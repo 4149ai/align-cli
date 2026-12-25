@@ -4,15 +4,16 @@
 // The search is shared's (`search`), over the board as this process holds it, in memory: nothing it
 // opens is written in plaintext. Showing an addressed post records delivery.
 import { setBy } from './map.js';
-import { LIMITS, cutTo, workLinks, lineOfChat, ago, isId, oneLine, quoted, search, some, needsReply, threadLabel, workMerged, hasToMerge } from './shared/index.js';
+import { LIMITS, cutTo, lateUses, workLinks, lineOfChat, ago, isId, oneLine, quoted, search, some, needsReply, threadLabel, workMerged, hasToMerge } from './shared/index.js';
 import { isReply, meOf, openCall, readBoard, readGiven, withNews } from './call.js';
 import { KEEPS_FADE_DAYS, keepState, liveKeep } from './keeps.js';
 import { narrowness } from './briefing.js';
 import { addressBook, checkedOut, deliverySaid, noticeSaid } from './delivery.js';
 import { setUpWords } from './check-in.js';
 import { PATH_LEFT_OUT, refusedSaid, sortPaths } from './paths.js';
+import { sourceLead } from './resources/verified.js';
 import { joined, onTouches, partsSaid, resourceName, whereSaid } from './resources/index.js';
-import { answerSaid, body, detailsSaid, noAnswerSaid, referencesSaid, questionSaid, ruleSaid, waitsSaid, who } from './say.js';
+import { answerSaid, lateHint, body, detailsSaid, noAnswerSaid, referencesSaid, questionSaid, ruleSaid, waitsSaid, who } from './say.js';
 import { toolNamed } from './tool-table.js';
 const TOOL = toolNamed('find');
 /** How many things a reply gives whole; after them, the next in one line each, FOUND_LISTED in all; the rest are counted. */
@@ -125,7 +126,10 @@ function byId(board, entries, me, id, here) {
         // Use the same live chat lines as ask, including continuations after compaction.
         const recipient = addressBook(board, lineOfChat(board, me.member, me.session)).find(a => a.line === hit.agent.line);
         const to = recipient ? `\nAsk this agent with to: ["agent:${recipient.entry.id}"].` : '';
-        return said(board, me, hit, here) + to;
+        const effects = lateUses(board).get(id) ?? [];
+        const linked = effects.slice(0, FOUND_MOST).map(use => `\n    Agent-reported after checkout at ${use.at} · answer ${use.answer} · ${quoted(use.did)}`).join('');
+        const more = effects.length > FOUND_MOST ? `\n    ${effects.length - FOUND_MOST} more on the board.` : '';
+        return said(board, me, hit, here) + linked + more + to;
     }
     if (hit !== undefined)
         return [said(board, me, hit, here), deliverySaid(board, id)].filter(Boolean).join('\n');
@@ -139,7 +143,7 @@ function byId(board, entries, me, id, here) {
                 : each.status === 'settled'
                     ? threadLabel(each) + (each.answerId === answer.id ? '. This is the decision.' : '. The decision used response ' + each.answerId + '.')
                     : threadLabel(each) + '. This response has not settled the thread.' + (needsReply(each) ? ' ' + waitsSaid(board, me, each) : '');
-            return `Answer: ${answerSaid(board, me, answer)}\n    ${current} It answers question ${each.question.id}:\n${body(each.question.body, each.question.references, each.question.details)}`;
+            return `Answer: ${answerSaid(board, me, answer)}\n    ${current}${lateHint(board, me, each, answer)} It answers question ${each.question.id}:\n${body(each.question.body, each.question.references, each.question.details)}`;
         }
     }
     if (entries.some((entry) => entry.id === id && entry.t === 'answer'))
@@ -236,6 +240,8 @@ export async function find(given, { product, handed, cwd, from, ready }) {
     const lines = [
         `${stale}FOUND ${hits.length === 0 ? 'nothing' : hits.length === 1 ? 'one thing' : `${hits.length} things`}, ${asked}${listed.length ? `; ${first}: ${FOUND_MOST} whole, then ${listed.length} in one line each, which find with its id gives whole` : ''}.`,
         ...leftOut,
+        ...(on && !files && !input.words && !input.after && (kind === 'resources' || !kind)
+            ? sourceLead(board, me, on, got.asOf !== null) : []),
         ...page.slice(0, FOUND_MOST).map((hit) => `  - ${said(board, me, hit, call.here.repo).replace(/\n/g, '\n  ')}`),
         ...listed.map((hit) => `  - ${lineOf(board, me, hit, call.here.repo)}`),
         ...next,

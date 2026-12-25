@@ -3,6 +3,7 @@
 // computer); every other kind is plain and observes nothing. Here too: how a `where` reads in a reply,
 // and what an agent's `on` names.
 import { LIMITS, named, oneLine, partSaid, plainPlaceOf, quoted, rulesFor, some, withoutSecrets } from '../shared/index.js';
+import { issueTarget, trackerParts } from './issues.js';
 import { PLAIN_ADAPTER } from './plain.js';
 import { REPOSITORY_ADAPTER, meetingPaths } from './repository.js';
 export const adapterFor = (kind) => (kind === 'repository' ? REPOSITORY_ADAPTER : PLAIN_ADAPTER);
@@ -101,7 +102,7 @@ export function onTouches(board, on, { work = true } = {}) {
         const name = (split === null ? raw : raw.slice(0, split.index)).trim();
         const part = split === null ? null : raw.slice(split.index + split[0].length).trim();
         const nameSaid = name.replace(/https?:\/\/\S+/g, (address) => withoutSecrets(address).address);
-        const found = named(board, name);
+        const found = named(board, name) ?? (part === null ? issueTarget(board, name) : null);
         if (found === null) {
             problems.push(`${quoted(given)}: the board has no resource or place called ${quoted(nameSaid)}.`);
             unknown.push(nameSaid);
@@ -117,7 +118,22 @@ export function onTouches(board, on, { work = true } = {}) {
         // A plain kind's place is stored as its id, a repository's as its paths.
         const plain = kind !== 'repository';
         let parts = found.place === undefined ? [] : plain ? [found.place] : [...board.places.find((place) => place.id === found.place).parts];
-        if (part !== null && part !== '') {
+        if (kind === 'tracker' && ('issue' in found || part)) {
+            const resolved = trackerParts(board, found.resource, part ?? name);
+            if (typeof resolved === 'string') {
+                problems.push(resolved);
+                refused.push(raw);
+                continue;
+            }
+            const invalid = resolved.map(value => rulesFor(kind).partProblem(value, false)).find(problem => problem !== null);
+            if (invalid) {
+                problems.push(`${quoted(given)}: the issue or part ${invalid}.`);
+                refused.push(raw);
+                continue;
+            }
+            parts = resolved;
+        }
+        else if (part !== null && part !== '') {
             const read = adapterFor(kind).partOf(part);
             if ('problem' in read) {
                 problems.push(`${quoted(given)}: the part ${quoted(part)} ${read.problem}.`);

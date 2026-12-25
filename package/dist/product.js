@@ -126,7 +126,7 @@ export function adapterState(config) {
     if (kept === BROKEN || (kept !== MISSING && (typeof kept !== 'object' || kept === null))) {
         throw new Problem(`${path} cannot be read, so Align changed nothing. It says what your person turned off; fix it or remove it.`);
     }
-    const { off, made, empty, codexEnd, wakeOff, tookBack } = (kept === MISSING ? {} : kept);
+    const { off, made, empty, codexEnd, wakeOff, tookBack, antigravityGrants } = (kept === MISSING ? {} : kept);
     const taken = Array.isArray(tookBack) ? tookBack.filter((each) => typeof each === 'string') : [];
     const emptyList = Array.isArray(empty) ? empty.filter((each) => typeof each === 'string') : [];
     return {
@@ -135,6 +135,7 @@ export function adapterState(config) {
         made: Array.isArray(made) ? made.filter((each) => typeof each === 'string') : [],
         ...(emptyList.length > 0 ? { empty: emptyList } : {}),
         ...(codexEnd === 'missing' || codexEnd === 'empty' || codexEnd === 'newline' || codexEnd === 'no-newline' ? { codexEnd } : {}),
+        ...(Array.isArray(antigravityGrants) ? { antigravityGrants: antigravityGrants.filter((v) => typeof v === 'string') } : {}),
         ...(taken.length > 0 ? { tookBack: taken } : {}),
     };
 }

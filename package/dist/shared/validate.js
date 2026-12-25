@@ -6,7 +6,7 @@
 // A field nobody knows, from a newer client, is dropped at every depth, as today; a field of another
 // arm of the same union is refused.
 import { checkReferences } from './references.js';
-import { bool, checkObject, count, isoTime, list, matching, oneOf, optional, required, text } from './check.js';
+import { bool, checkObject, count, isoTime, list, matching, nullOr, oneOf, optional, required, text } from './check.js';
 import { isId } from './ids.js';
 import { BOARD_COLOUR_IDS } from './colours.js';
 import { uid } from './accounts.js';
@@ -179,6 +179,8 @@ const whereOf = (most, touch) => ({
 });
 const where = whereOf(LIMITS.wherePaths, touch);
 const workWhere = whereOf(LIMITS.workPaths, workTouch);
+const sourceRead = nested({ resource: required(ref), part: required(nullOr(part)), version: required(isoTime), at: required(isoTime) });
+const verified = { check: list(sourceRead.check, LIMITS.workPaths), clean: value => value.map(sourceRead.clean) };
 const meeting = nested({ work: required(ref), at: required(isoTime) });
 const met = { check: list(meeting.check, LIMITS.met), clean: (value) => value.map(meeting.clean) };
 /** A kind of resource: a short word in lower case, as a product is. */
@@ -300,7 +302,7 @@ const addressee = arms('to', {
 /** The fields that hold an object, cleaned of fields nobody knows once the entry has passed. */
 const claim = nested({ source: required(line(LIMITS.source)), claim: required(markdown(LIMITS.claim)) });
 const conflict = nested({ first: required(claim.check), second: required(claim.check) }, { first: claim, second: claim });
-const NESTED = { conflict, author, where, from, asked: addressee, recipients, audience: recipients, met };
+const NESTED = { conflict, author, where, from, asked: addressee, recipients, audience: recipients, met, verified };
 export const checkHeadline = value => line(LIMITS.line)(value) ?? (value.trim() ? null : 'must say something');
 const OPEN_WORK_FOREIGN = ['finishedAt', 'checkedOut', 'joinedInto', 'movedOn', 'summary', 'details', 'used', 'headline'];
 const INTRO_FIELDS = ['text', 'resource', 'unknown', 'script', 'ask', 'repositories'];
@@ -334,6 +336,11 @@ const OWN = {
         agentOnly: true,
         spec: {
             asked: required(addressee.check),
+            work: optional(ref),
+            reader: optional(matching(v => typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v) &&
+                (value.asked?.to === 'subject' || value.asked?.to === 'role') && (value.needs === undefined || value.needs === 'fact'), 'expected a reader route for a factual question')),
+            sourceVersion: optional(v => typeof value.reader === 'string' && Array.isArray(value.where) && value.where.length === 1
+                ? isoTime(v) : 'expected one source for a reader route'),
             audience: optional((v) => value.asked?.to === 'selected' ? 'selected already names its recipients' : recipients.check(v)),
             references: optional(checkReferences),
             ...saying(LIMITS.question),
@@ -372,10 +379,12 @@ const OWN = {
     accept: (value) => {
         if (value.answer === undefined && value.did === undefined)
             return 'an accept that names no answer must say, in did, what its asker went on with';
+        if (value.work !== undefined && (!value.answer || !value.did))
+            return 'a late use needs an answer and its effect';
         if (value.answer === undefined && value.headline !== undefined)
             return 'a headline needs an accepted answer';
         return { agentOnly: true, spec: {
-                parent: required(ref), answer: optional(ref), references: optional(checkReferences),
+                parent: required(ref), answer: optional(ref), work: optional(ref), references: optional(checkReferences),
                 did: optional((value) => line(LIMITS.did)(value) ?? (value.trim() === '' ? 'must say something' : null)),
                 headline: optional(checkHeadline), changedCourse: required(bool),
             } };
@@ -390,6 +399,7 @@ const OWN = {
             intent: required(line(LIMITS.intent)),
             where: required(workWhere.check),
             met: optional(met.check),
+            verified: optional(verified.check),
             state: required(oneOf('working', 'ready', 'finished')),
         };
         if (open)

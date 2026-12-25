@@ -135,6 +135,9 @@ export function wokenNow(board, thread) {
         const agent = board.agents.find((one) => one.member === each.member && one.session === each.session);
         if (agent === undefined || !members.has(agent.member))
             continue;
+        const target = question.asked;
+        if (target.to === 'role' && !board.people.some(p => p.uid === agent.member && p.roles.some(role => same(role, target.role))))
+            continue;
         // When it ended: as its product said, or a day after it was last heard from.
         const entry = agent.entry;
         const ended = entry === null ? Date.parse(agent.last) + ENDED_MS : entry.ended === true ? Date.parse(entry.changed) : Date.parse(entry.changed) + ENDED_MS;

@@ -2,10 +2,12 @@
 // `resources/` holds the half that looks at git and the disk). The board, the briefing and the site all
 // call these, so they agree on where work is and when two pieces of it meet, and none of them names a
 // repository. docs/design/general-shape/SHAPE.md, "Adapters".
+import { TRACKER } from './tracker.js';
+export { ticket, ticketKeys, ticketPlaces, linearIssue, listedTickets, trackerArea } from './tracker.js';
 import { PLAIN } from './plain.js';
 import { REPOSITORY } from './repository.js';
 /** The repository kind's rules for a repository, and the plain kind's for every other kind, one this client does not know included. */
-export const rulesFor = (kind) => (kind === 'repository' ? REPOSITORY : PLAIN);
+export const rulesFor = (kind) => (kind === 'repository' ? REPOSITORY : kind === 'tracker' ? TRACKER : PLAIN);
 const kindIn = (map, resource) => map.resources.find((each) => each.id === resource)?.kind ?? null;
 /**
  * The places a `where` touches, by resource, in the order of its touches: each touch's places in the

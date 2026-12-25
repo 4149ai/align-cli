@@ -19,7 +19,7 @@
 // reads in it.
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { LIMITS, RESOURCE_KINDS, introductionOf, isBoardName, isId, named, newId, oneLine, providerOf, quoted, rulesFor, some, withoutSecrets } from './shared/index.js';
+import { LIMITS, RESOURCE_KINDS, introductionOf, isBoardName, isId, named, newId, oneLine, providerOf, quoted, rulesFor, some, ticket, withoutSecrets } from './shared/index.js';
 import { failed, isReply, openCall, readBoard, readGiven, withNews } from './call.js';
 import { repositoryOf, rootOf } from './check-in.js';
 import { authorFor } from './on-board.js';
@@ -84,7 +84,7 @@ export function mapSaid(board) {
         if (places.length === 0)
             lines.push(`  No places yet.${repository ? ' Break it into places with map, places.' : ''}`);
         for (const place of places) {
-            lines.push(`  ${quoted(place.name)}: ${place.about} ${setBy(place, board)}. id ${place.id}`, ...(repository ? [`    paths: ${place.parts.join(', ')}`] : []));
+            lines.push(`  ${quoted(place.name)}: ${place.about} ${setBy(place, board)}. id ${place.id}`, ...(repository ? [`    paths: ${place.parts.join(', ')}`] : resource.kind === 'tracker' && place.parts.length > 1 ? [`    issues: ${place.parts.slice(1).join(', ')}`] : []));
             if (place.was.length > 0)
                 lines.push(`    ${repository ? 'paths' : 'names'} it used to have, whose earlier work still reads here: ${place.was.join(', ')}`);
         }
@@ -302,12 +302,20 @@ function planOf(call, got, input, author, { cwd, from, checkout }) {
         const paths = repository && place.parts !== undefined ? pathsOf(place.parts, call, cwd, from, into, plan, label) : undefined;
         if (paths === null)
             continue;
+        // Keep the existing single-name shorthand. Tracker entries may additionally list issue keys and titles.
+        const tracker = into.kind === 'tracker';
+        const issues = tracker && place.parts !== undefined
+            ? place.parts.filter(value => key(value) !== key(place.name ?? there?.name ?? '')).map(value => value.trim()) : undefined;
+        if (issues && (place.name || there) && issues.some(value => !ticket(value) || value.includes('://') || rulesFor(into.kind).partProblem(value, true) !== null)) {
+            plan.problems.push(`${label}: use issue keys such as APP-17 or "APP-17: Fix totals".`);
+            continue;
+        }
         // A place is changed only by its id. Given without one it is added, and a name its resource holds
         // already is refused, with that place and how to change it; one given again just as it is, as a
         // call given again after it stopped partway gives it, is said to be there.
         const taken = there !== undefined || place.name === undefined ? undefined : board.places.find((each) => each.resource === into.id && key(each.name) === key(place.name));
         if (taken !== undefined) {
-            const asGiven = (place.about === undefined || place.about === taken.about) && (paths === undefined || paths.join('\n') === taken.parts.join('\n'));
+            const asGiven = (!issues || issues.join('\n') === taken.parts.slice(1).join('\n')) && (place.about === undefined || place.about === taken.about) && (paths === undefined || paths.join('\n') === taken.parts.join('\n'));
             if (asGiven)
                 plan.said.push(`The place ${quoted(taken.name)} is like that already, ${setBy(taken, board)}. id ${taken.id}`);
             else
@@ -325,7 +333,7 @@ function planOf(call, got, input, author, { cwd, from, checkout }) {
         }
         // Outside a repository a place is one part, its name: one part given is that name (2026-12-19, a real run).
         const single = !repository && place.parts?.length === 1 && typeof place.parts[0] === 'string' ? place.parts[0].trim() : undefined;
-        const name = place.name ?? (single === '' ? undefined : single) ?? match?.name;
+        const name = place.name ?? (tracker && match ? match.name : undefined) ?? (single === '' ? undefined : single) ?? match?.name;
         if (name === undefined) {
             plan.problems.push(`places, the ${i + 1}: give its name.`);
             continue;
@@ -335,13 +343,15 @@ function planOf(call, got, input, author, { cwd, from, checkout }) {
             plan.problems.push(`${label}: another place in this resource has that name, id ${clash.id}.`);
             continue;
         }
-        if (!repository && place.parts !== undefined && (single === undefined || key(single) !== key(name))) {
+        if (!repository && !tracker && place.parts !== undefined && (single === undefined || key(single) !== key(name))) {
             plan.problems.push(`${label}: in a ${into.kind}, a place is one part, its name. Give that one name, as name or as the one part.`);
             continue;
         }
         if (!repository && nameAsPart(name, plan, label) === null)
             continue;
-        const parts = repository ? paths : [name];
+        const bindings = tracker ? (place.name || match ? issues ?? match?.parts.slice(1) ?? [] : []) : [];
+        const parts = repository ? paths : [name, ...bindings];
+        const mapped = bindings.length ? { parts: bindings } : {};
         if (parts !== undefined && parts.length === 0) {
             plan.problems.push(`${label} needs at least one file or folder.`);
             continue;
@@ -358,15 +368,15 @@ function planOf(call, got, input, author, { cwd, from, checkout }) {
             const id = newId();
             planned.push({ id, name, resource: into.id, parts, at: `\uffff${String(i).padStart(3, '0')}` }); // written after every place there, in the order given
             touched.add(id);
-            plan.write.push({ t: 'place', id, author, name, about: place.about, resource: into.id, ...(repository ? { parts } : {}) });
+            plan.write.push({ t: 'place', id, author, name, about: place.about, resource: into.id, ...(repository ? { parts } : mapped) });
             plan.done.push(`Added the place ${quoted(name)}, id ${id}${repository ? `: ${parts.join(', ')}` : ''}.`);
             continue;
         }
         touched.add(match.id);
         const newName = name;
-        const now = repository ? parts ?? match.parts : [newName];
+        const now = parts ?? match.parts;
         // The parts it leaves are kept as parts it used to have, the last twenty, so earlier work stays in it.
-        const was = unique([...match.was, ...match.parts.filter((each) => !now.includes(each))]).filter((each) => !now.includes(each)).slice(-LIMITS.placeWas);
+        const was = unique([...match.was, ...(repository ? match.parts : [match.name]).filter((each) => !now.includes(each))]).filter((each) => !now.includes(each)).slice(-LIMITS.placeWas);
         const about = place.about ?? match.about;
         const same = newName === match.name && about === match.about && now.join('\n') === match.parts.join('\n') && was.join('\n') === match.was.join('\n');
         if (same) {
@@ -374,8 +384,8 @@ function planOf(call, got, input, author, { cwd, from, checkout }) {
             continue;
         }
         Object.assign(planned.find((each) => each.id === match.id), { name: newName, parts: now });
-        plan.write.push(editOf(entries, author, match.id, { what: 'place', name: newName, about, ...(repository ? { parts: now } : {}), was }));
-        const left = match.parts.filter((each) => !now.includes(each));
+        plan.write.push(editOf(entries, author, match.id, { what: 'place', name: newName, about, ...(repository ? { parts: now } : mapped), was }));
+        const left = (repository ? match.parts : [match.name]).filter((each) => !now.includes(each));
         const word = repository ? 'paths' : 'names';
         const before = board.places.find((each) => each.id === match.id);
         plan.done.push(`Changed the place ${quoted(match.name)}${newName === match.name ? '' : `, now ${quoted(newName)}`}, id ${match.id}${!repository || place.parts === undefined ? '' : `: its paths are ${now.join(', ')}`}${left.length === 0 ? '' : `; ${left.join(', ')} ${left.length === 1 ? 'is' : 'are'} kept as ${word} it used to have, so earlier work there still reads in it`}.${whoseItWas(before, board, author.member)}`);

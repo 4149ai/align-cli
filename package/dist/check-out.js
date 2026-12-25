@@ -9,6 +9,7 @@
 // undone is not on the work: keeping it in both places would let them differ. Each `not_done` line
 // (2026-12-16) is a note marked `unmet`, with the id of the work it was left at: what the agent's
 // person asked for that it did not do, by the agent's own account.
+import { reportedReads, withReads } from './resources/verified.js';
 import { plainOf } from './say.js';
 import { recordShown } from './delivery.js';
 import { uncoveredSaid } from './uncovered.js';
@@ -118,7 +119,7 @@ const UNCLAIMED_BEFORE = (name) => `This copy of ${name} has commits made since 
 function checkoutKey({ here, chat }, id, finishedAt, input) {
     return here.sealer.callKey(JSON.stringify(['checkout', here.member, chat, id, finishedAt,
         input.summary, input.details, input.headline, input.used ?? [], input.keep ?? [], input.notes ?? [],
-        input.not_done ?? [], input.pr_url ?? [], input.still_asking ?? []]));
+        input.not_done ?? [], input.pr_url ?? [], input.still_asking ?? [], ...(input.verified ? [input.verified] : [])]));
 }
 // Two identical calls are a retry only while the first checkout remains unconfirmed.
 // Plan before any writes so an expired retry cannot quietly reopen or partially end questions.
@@ -250,7 +251,7 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
     const asking = endsAtCheckout(board, meOf(call));
     if (!onHere) {
         const last = board.agents.find(a => a.member === here.member && a.session === chat)?.work[0];
-        const handoff = keep.length + notes.length + notDone.length + (input.pr_url?.length ?? 0);
+        const handoff = (input.verified?.length ?? 0) + keep.length + notes.length + notDone.length + (input.pr_url?.length ?? 0);
         // A fresh question-only checkout still needs to end or keep its questions.
         const workOnly = handoff > 0 || input.headline || used.length > 0;
         const resume = workOnly || file?.work || (!asking.length && !elsewhere.length && !still.length);
@@ -279,6 +280,8 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
                 return { ok: true, text: 'Already checked out with this headline and sources. Nothing was saved again.' };
             }
         }
+        if (input.verified?.length)
+            return { ok: false, text: 'Reporting a direct read needs an open piece of work. Nothing was checked out.' };
         if (input.headline)
             return { ok: false, text: 'A headline needs an open piece of work. Nothing was checked out.' };
     }
@@ -321,6 +324,9 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
         const what = given > 0 ? ' This call saved nothing new of that work: keep, notes and not_done are about a piece of work, so check in to that work first, then check out.' : '';
         return { text: [...call.once, `You were not checked in to any work, so there was none to check out.${what}`, ...asked].join('\n'), ok: given === 0 };
     }
+    const reports = reportedReads(board, onHere.where, input.verified);
+    if (typeof reports === 'string')
+        return { text: 'Nothing was checked out. ' + reports, ok: false };
     const prs = prsPlaced(board, onHere.where, here.repo, input.pr_url ?? []);
     if (typeof prs === 'string')
         return { text: prs, ok: false };
@@ -475,6 +481,7 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
             const done = {
                 ...stored,
                 where: finished,
+                ...withReads(work, reports),
                 ...(met.length === 0 ? {} : { met }),
                 state: 'finished',
                 finishedAt, checkedOut: true,

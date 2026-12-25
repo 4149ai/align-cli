@@ -34,7 +34,8 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ALIGN_HOOK, changeSettings, cutTo, environment, field, hookCommand, hookPathsIn, programOf, } from '../product.js';
+import { ALIGN_HOOK, adapterState, changeState, changeSettings, cutTo, environment, field, hookCommand, hookPathsIn, programOf, } from '../product.js';
+import { APPROVED } from '../tools.js';
 import { antigravityConversation } from '../relay.js';
 import { HOST_FRESH_MS, hostSeen } from '../wake-host.js';
 import { checkWritable, isObject, readSettings, withKey } from '../settings-file.js';
@@ -312,7 +313,7 @@ export const antigravity = {
     hookEntries: () => ({}),
     hookFile: (config) => placesOf(config).hooks,
     metaKey: /antigravity/i,
-    toolsAllowed: () => 'Antigravity may ask before running Align\'s MCP tools until your person allows them.',
+    toolsAllowed: count => count ? 'Routine Align tools are allowed individually in the Antigravity CLI, subject to host policy. The app may still ask.' : null,
     hooksAlso: null,
     hooksNeed: null,
     wakeHost,
@@ -509,6 +510,42 @@ export function antigravitySetting(config, start) {
         },
     }, null, 2);
 }
+// The CLI and the App share MCP configuration but have different permission
+// stores. Never infer the CLI profile for a custom installation. Keep Ask and
+// Deny intact. A removed grant is a user choice, even across a setup retry.
+function cliPermissions(config, install) {
+    const base = join(dirname(config.home), '.gemini');
+    const previous = adapterState(config).antigravityGrants;
+    if (config.antigravityHome !== join(base, 'config') || (!install && !previous))
+        return { files: [], allowed: 0 };
+    const path = join(base, 'antigravity-cli', 'settings.json');
+    const tools = APPROVED.map(name => 'mcp(align/' + name + ')');
+    let owned = [];
+    let allowed = 0;
+    const wrote = changeSettings(config, path, ({ settings }) => {
+        const permissions = isObject(settings.permissions) ? settings.permissions : {};
+        const allow = Array.isArray(permissions.allow) ? permissions.allow : [];
+        const held = [permissions.deny, permissions.ask].flatMap(values => Array.isArray(values) ? values : []);
+        const covers = (rule, tool) => rule === tool || rule === 'mcp(*)' || rule === 'mcp(align/*)';
+        const canAllow = tools.filter(tool => !held.some(rule => covers(rule, tool)));
+        const keep = allow.filter(rule => !previous?.includes(rule) || !tools.includes(rule) || (install && canAllow.includes(rule)));
+        if (install) {
+            owned = previous === undefined
+                ? canAllow.filter(tool => !allow.some(rule => covers(rule, tool)))
+                : canAllow.filter(tool => previous.includes(tool) && allow.includes(tool));
+        }
+        const next = [...keep, ...owned.filter(rule => !keep.includes(rule))];
+        allowed = canAllow.filter(tool => next.some(rule => covers(rule, tool))).length;
+        if (JSON.stringify(next) === JSON.stringify(allow))
+            return null;
+        const updated = withKey(permissions, 'allow', next.length ? next : undefined);
+        return withKey(settings, 'permissions', Object.keys(updated).length ? updated : undefined);
+    }, { hasOurs: () => owned.length > 0, allowEmpty: true });
+    if (JSON.stringify(previous) !== JSON.stringify(install ? owned : undefined)) {
+        changeState(config, ({ antigravityGrants: _, ...state }) => install ? { ...state, antigravityGrants: owned } : state);
+    }
+    return { files: wrote ? [path] : [], allowed };
+}
 function toolsOn(config, start) {
     const { mcp: path } = placesOf(config);
     checkWritable(path);
@@ -535,11 +572,19 @@ function toolsOn(config, start) {
     if (result.outcome === 'other') {
         return { done: 'already', files: [], reason: `${path} already has an MCP server called align, added by hand, so Align left it as it is` };
     }
-    return { done: wrote ? result.outcome : 'already', files: wrote ? [path] : [] };
+    const files = wrote ? [path] : [];
+    try {
+        const grants = cliPermissions(config, true);
+        return { done: wrote ? result.outcome : grants.files.length ? 'replaced' : 'already', files: [...files, ...grants.files], allowed: grants.allowed ?? 0 };
+    }
+    catch {
+        return { done: 'partly', files, reason: 'Antigravity CLI permissions could not be configured. The CLI may ask before each call' };
+    }
 }
 function toolsOff(config) {
     const { mcp: path } = placesOf(config);
     checkWritable(path);
+    const grants = cliPermissions(config, false);
     const result = { outcome: 'absent' };
     const wrote = changeSettings(config, path, (file) => {
         const servers = isObject(file.settings.mcpServers) ? file.settings.mcpServers : {};
@@ -558,7 +603,7 @@ function toolsOff(config) {
     if (result.outcome === 'other') {
         return { done: 'refused', files: [], reason: `the MCP server called align in ${path} was added by hand, not by Align, so Align left it`, manual: `remove "align" from mcpServers in ${path} by hand` };
     }
-    return { done: wrote ? 'removed' : 'absent', files: wrote ? [path] : [] };
+    return { done: wrote || grants.files.length ? 'removed' : 'absent', files: [...grants.files, ...(wrote ? [path] : [])] };
 }
 function toolsState(config, start) {
     try {
