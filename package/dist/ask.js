@@ -162,6 +162,7 @@ function standing(board, me, each) {
         return `${waitsSaid(board, me, each)}\n    ${answerSaid(board, me, each.current)}`;
     return `${noAnswerSaid(each)} ${waitsSaid(board, me, each)}`;
 }
+const FOLLOW_UP = 'Replies appear under ANSWERS TO YOUR QUESTIONS on later calls. If blocked, check this id before the dependent edit. Do not poll find or check_in.';
 const meanwhile = (goingWith) => goingWith === undefined
     ? 'Go on with your work meanwhile, without waiting. Next time, say in going_with what you go with: whoever answers sees it, and the question ends with it when your work does.'
     : `Go on without waiting, with what you go with meanwhile: ${quoted(goingWith)}. If no answer comes, the question ends with that when you check out.`;
@@ -404,7 +405,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
                 else if (now.status !== 'open')
                     lines.push(standing(after, me, now));
                 else
-                    lines.push(waitsSaid(after, me, now), meanwhile(input.going_with), 'Its answer comes in the reply to a later call, under ANSWERS TO YOUR QUESTIONS.');
+                    lines.push(waitsSaid(after, me, now), meanwhile(input.going_with), FOLLOW_UP);
                 return reply(lines.join('\n'));
             }
             if (input.mode === 'reword') {
@@ -476,8 +477,9 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
         }
         else if ('agents' in target) {
             const recipients = resolveRecipients(board, line, target.agents);
-            if (!recipients.length || recipients.length !== target.agents.length)
-                return reply(`${NOT_SAVED}\nagent: takes the ids of agents on the board, other than your own, as find with kind agents gives them. ${instead({ question: input.question, to: ['agent:<id>'] })}`, false);
+            if (!recipients.length || recipients.length !== target.agents.length) {
+                return reply(`${NOT_SAVED}\nA target is unavailable. For an ended chat, check its finished work first. For a live peer use its current agent id from find {"kind":"agents"}. ${instead({ question: input.question, to: ['agent:<id>'] })}`, false);
+            }
             asked = { to: 'selected', recipients };
             audience = recipients;
         }
@@ -603,7 +605,7 @@ export async function ask(given, { product, handed, cwd, from, ready }) {
             lines.push('Nobody works there now: whoever checks in there next is given it.');
         if (input.needs === 'decision')
             lines.push("You asked for a person's word: agents may answer meanwhile, and you may accept one; a person's word, whenever it comes, overrules it.");
-        lines.push(source ? 'Continue now. The unresolved source request survives checkout. Withdraw it when obsolete.' : meanwhile(input.going_with), 'Its answer comes in the reply to a later call, under ANSWERS TO YOUR QUESTIONS.');
+        lines.push(source ? 'Continue now. The unresolved source request survives checkout. Withdraw it when obsolete.' : meanwhile(input.going_with), FOLLOW_UP);
         const before = askedBefore(after, input.question, { near: idsOf(where, after), asked, except: (each) => each.question.id === saved.id || lineOfChat(after, each.question.author.member, each.question.author.agent.session) === line });
         if (before.length > 0) {
             lines.push('', 'ASKED BEFORE, close to yours. Check with find and the id. Only withdraw yours if it duplicates one. Use its settled answer or join the pending question (ask, act join, its id).');

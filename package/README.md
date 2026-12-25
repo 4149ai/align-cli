@@ -41,6 +41,13 @@ Other Git reads have network transports disabled, including in partial clones.
 
 ## Changelog
 
+**0.6.0** · Check-in flags relevant work on branches that have diverged.
+Weekly recaps show when agents used a teammate’s input and count each
+shared result once. A linked client can save an encrypted recap during
+normal sync. On boards with Friday delivery enabled, a separate summary
+powers the email with counts, charts and teammate names. Manage emails
+for each board under Details → Recaps.
+
 **0.5.0** · Check-in suggests relevant issues and documents. Your agent
 can ask someone in the right role to verify a fact, even if they're
 offline. Unanswered requests tied to a source stay open after checkout.

@@ -53,8 +53,8 @@ export const withoutReady = ({ readySha: _sha, readyBase: _base, readyChange: _c
  * are), else the head's branch where the head holds it, else none. A work with no branch recorded is
  * never judged gone (check-out.ts).
  */
-export function branchOf(root, commit) {
-    const head = gitFacts(root).branch;
+export function branchOf(root, commit, facts = gitFacts(root)) {
+    const head = facts.branch;
     const tips = (git(root, 'for-each-ref', '--points-at', commit, '--format=%(refname:lstrip=2)', 'refs/heads') ?? '').split('\n').filter(Boolean);
     if (head !== undefined && tips.includes(head))
         return head;
@@ -69,10 +69,9 @@ export function branchOf(root, commit) {
  * was recorded before, with the branch recorded then; and the pull request the work already named.
  * Never `mergedIn`: only a merge check writes that.
  */
-export function factsAt(root, before, own) {
-    const facts = gitFacts(root);
+export function factsAt(root, before, own, facts = gitFacts(root)) {
     const kept = own === null && before?.readySha !== undefined;
-    const branch = own !== null ? branchOf(root, own.tip) : kept ? before.branch : facts.branch;
+    const branch = own !== null ? branchOf(root, own.tip, facts) : kept ? before.branch : facts.branch;
     return {
         ...(before?.pr === undefined ? {} : { pr: before.pr }),
         ...(before?.startSha === undefined ? {} : { startSha: before.startSha }),

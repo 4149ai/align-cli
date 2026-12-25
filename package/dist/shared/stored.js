@@ -45,6 +45,8 @@ export function validateBoardDoc(value) {
         accessTokenHash: required(matching(isBytes32, '32 bytes as base64url')),
         retentionDays: required(oneOf(...RETENTION_DAYS)),
         window: required(count),
+        recapThrough: optional(count),
+        recapMailAt: optional(count),
         restamping: required(oneOf(true, false)),
         createdAt: required(time),
         lastActivityAt: required(time),

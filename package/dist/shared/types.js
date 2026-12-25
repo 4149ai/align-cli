@@ -27,6 +27,8 @@ export const RESOURCE_KINDS = ['repository', 'tracker', 'document', 'design', 's
  * of previously stored rules so readers can still attribute their words.
  */
 export const RULE_FILES = ['AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'CONTRIBUTING'];
+// The receiver reports one main effect, never an amount of time or money.
+export const IMPACTS = ['skipped-investigation', 'reused-work', 'changed-plan', 'prevented-conflict', 'avoided-question'];
 /** The default order in which setup fills the welcome sentence. */
 export const INTRO_STEPS = ['agent', 'roles', 'places', 'now', 'board', 'rules'];
 export const KIND_OF = {

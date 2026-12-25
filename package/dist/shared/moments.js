@@ -79,7 +79,25 @@ function reciprocal(a, b, identity) {
     });
     return a.work.at <= b.moment.at && b.work.at <= a.moment.at && cites(a, b) && cites(b, a);
 }
-export function momentsOf(board) {
+// Two reports about the same input and same delivered change can describe
+// one conflict even if neither agent cited the other's checkout. A shared
+// branch or a common answer on its own is not enough.
+function sameConflict(a, b) {
+    const x = a.work, y = b.work;
+    if (x.state !== 'finished' || y.state !== 'finished' || !x.checkedOut || !y.checkedOut ||
+        x.impact !== 'prevented-conflict' || y.impact !== x.impact ||
+        x.at > finishedAt(y) || y.at > finishedAt(x))
+        return false;
+    const [left] = x.where, [right] = y.where;
+    if (x.where.length !== 1 || y.where.length !== 1 || !left?.repository || !right?.repository ||
+        left.resource !== right.resource)
+        return false;
+    const first = left.repository, second = right.repository;
+    const sameTarget = first.pr && second.pr ? first.pr === second.pr :
+        !!first.readySha && first.readySha === second.readySha;
+    return sameTarget && a.inputs.some(s => b.inputs.some(t => s.entry.id === t.entry.id));
+}
+export function momentsOf(board, purpose = 'display') {
     const { works, resolve, participants, identity } = evidence(board);
     // Credit the first eligible contribution from each distinct chat. A person
     // speaking through an agent is still a person in the resolved evidence.
@@ -151,7 +169,7 @@ export function momentsOf(board) {
         // Human decisions retain their own speaker and answer. An agent's
         // description of applying one is a separate claim about its work.
         const humanOnly = inputs.every(s => !s.author.agent);
-        if (humanOnly && !work.headline && !added.length)
+        if (humanOnly && !work.headline && !work.impact && !added.length)
             continue;
         // One acceptance cannot describe what several other sources did.
         const inherit = !work.headline && inputs.length === 1 && lead && lead.copy.from !== 'question';
@@ -171,7 +189,10 @@ export function momentsOf(board) {
             // A late addition must not turn an already grouped acceptance back
             // into a standalone result, even when the checkout has no headline.
             cited.add(m.id);
-            if (work.headline || inherit || added.length)
+            // The board can show an acceptance's own words alongside a multi-source
+            // result. In a recap, count that in-task acceptance with its checkout.
+            const during = work.at <= m.at && m.at <= finishedAt(work);
+            if (work.headline || inherit || added.length || (purpose === 'recap' && during))
                 threads.delete(m.id);
         }
         results.set(work.id, { moment, work, inputs });
@@ -201,7 +222,9 @@ export function momentsOf(board) {
         const candidates = [...(peers.get(a.work.id) ?? [])].map(id => results.get(id))
             .sort((x, y) => strongest(x.moment, y.moment));
         for (const b of candidates) {
-            if (merged.has(b.work.id) || !reciprocal(a, b, identity))
+            if (merged.has(b.work.id))
+                continue;
+            if (!reciprocal(a, b, identity) && !(purpose === 'recap' && sameConflict(a, b)))
                 continue;
             const first = a.moment;
             const other = b.moment;

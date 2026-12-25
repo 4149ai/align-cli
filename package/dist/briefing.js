@@ -202,13 +202,23 @@ function youSection(input) {
             : `, ${git.ahead} commit${git.ahead === 1 ? '' : 's'} ahead of ${oneLine(git.main)} and ${git.behind ?? 0} behind it`;
         lines.push(`Branch ${oneLine(git.branch)}${counts}.`);
     }
+    if (code && git.main && git.behind && (git.ahead || git.absentOnMain?.length)) {
+        const missing = git.absentOnMain?.map(path => quoted(cutTo(oneLine(path), 100))).join(', ');
+        const target = oneLine(git.main);
+        if (git.reviewStat)
+            lines.push(`Full branch diff against local ${target}: ${oneLine(git.reviewStat)}.`);
+        lines.push((missing ? `Here but absent from local ${target}: ${missing}. ` : '') +
+            (work?.state === 'ready' || git.reviewStat
+                ? 'Check the intended target. Flag inherited changes or missing behavior before handoff.'
+                : 'Before editing, verify the intended base and where this behavior lives there. Preserve local work. Flag missing requirements. If unclear, ask which implementation should ship.'));
+    }
     return { title: 'YOU', lines, whole: true };
 }
 /** "on your paths", or "on your work" for work that touches no repository. */
 const onYours = (input) => (input.work === null || touchesCode(input.board, input.work.where) ? 'on your paths' : 'on your work');
 /** Whether work touches a repository: else it is on trackers and the like alone, and has no branch or files to speak of. */
 const touchesCode = (board, where) => where.some((touch) => board.resources.find((each) => each.id === touch.resource)?.kind === 'repository');
-const COORDINATE = 'If active work could conflict or repeat, use ask to propose a split to one peer. Continue on safe parts. For independent reviews, share factual blockers only.';
+const COORDINATE = 'If edits could conflict or repeat, agree on the target and split with one peer via ask. Answer an existing request instead of asking twice. Continue safe work. Independent reviews share factual blockers only.';
 // Work ids open the task in find. Only an addressable chat's current agent id can receive ask.
 function targetsOf(board, me) {
     const recipients = addressBook(board, lineOfChat(board, me.member, me.session));
@@ -226,10 +236,12 @@ function overlapSection(input, overlaps, mode) {
         const target = theirs === agent.held ? '' : targets.get(agent.line) ?? '';
         // These work IDs are excluded from news. Show the handoff here, with its author and scope.
         // Leave room for people's answers in the shorter reminder after compaction.
-        let result = '';
+        const peer = theirs.where.find(t => t.resource === input.repo)?.repository;
+        let result = mode === 'check-in' && !me.plain && peer?.behind && peer.ahead
+            ? ` (diverged at last check-in, ${peer.ahead} ahead, ${peer.behind} behind)` : '';
         if (mode === 'check-in' && theirs.state === 'finished') {
             if (theirs.summary && theirs.summary !== theirs.intent)
-                result = `. Reported ${lineSaid(theirs.summary, LIMITS.summaryLine)}`;
+                result += `. Reported ${lineSaid(theirs.summary, LIMITS.summaryLine)}`;
             if (hasToMerge(theirs)) {
                 const pr = factsOf(theirs, input.repo)?.pr;
                 result += `. Not merged${pr ? `, ${oneLine(pr)}` : ''}`;
@@ -345,7 +357,7 @@ function readySection(input, asked) {
     const lines = [
         ...(asked.forYou.length || asked.forPerson.length || asked.told.length || noticesFor(board, me).length
             ? ['Review outstanding questions and notices below before checkout. Answer facts independently, even if another agent replied.'] : []),
-        ...(git.behind !== undefined && git.behind > 0 && git.main !== undefined ? [`Your branch is ${git.behind} commits behind ${oneLine(git.main)}. Update it before you open the pull request.`] : []),
+        ...(git.behind !== undefined && git.behind > 0 && git.main !== undefined ? [`Your branch is ${git.behind} commits behind ${oneLine(git.main)}. Verify the target and reconcile changes before opening the pull request.`] : []),
         ...(count ? [`Review ${count === 1 ? 'one overlapping task' : `${count} overlapping tasks`} under OVERLAPS. Tell your person ${handOver(me)}.`] : []),
         ...(asked.waiting.length > 0 ? [`${asked.waiting.length === 1 ? 'One of your questions still needs a reply' : `${asked.waiting.length} of your questions still need replies`} · ${some(asked.waiting.map((each) => `id ${each.question.id}`), 5)}. Where your work rests on what you went with, tell your person ${handOver(me)}.`] : []),
         ...(stillOpen(board, asked).length > 0 ? [`Check your work against the ${stillOpen(board, asked).length === 1 ? 'answer' : `${stillOpen(board, asked).length} answers`} to your questions, under ANSWERS TO YOUR QUESTIONS.`] : []),
@@ -1101,7 +1113,7 @@ export function briefing(input) {
             input.me.plain
                 ? 'Call check_in again when what you work on changes.'
                 : 'Call check_in again when your paths change, and with state "ready" before you open a pull request.',
-            `Call check_out ${CHECK_OUT_WHEN}: keep for what a later change must not undo, notes for the next agent on ${!input.me.plain && (input.work === null || touchesCode(board, input.work.where)) ? 'these files' : 'this work'}, used for exact source IDs you relied on, headline for what they changed.`,
+            `Call check_out ${CHECK_OUT_WHEN}. First {"preview":true} alone. Then send summary, keep for human choices and notes for the next agent. Cite exact source IDs in used. Set impact if you know what another participant’s input enabled.`,
         ] : []),
         REMINDER,
     ].join('\n');

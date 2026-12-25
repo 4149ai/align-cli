@@ -7,7 +7,7 @@
 // Encryption, validation and `read` are shared's (`sealEntry`, `openBlob`), the same the
 // site uses. A blob is opened once in a process: the same copy (its id and `updatedAt`) asked for
 // again is answered from memory. Nothing opened is ever written to disk.
-import { ENTRY_VERSION, agentBlobId, deriveAccessToken, deriveContentKey, deriveIdKey, isBytes32, isId, kindOf, newId, newSecret, openBlob, readCode, sealEntry, showCode } from './shared/index.js';
+import { sealRecap, ENTRY_VERSION, agentBlobId, deriveAccessToken, deriveContentKey, deriveIdKey, isBytes32, isId, kindOf, newId, newSecret, openBlob, readCode, sealEntry, showCode } from './shared/index.js';
 /** Where an account goes in the keyed id that names a chat's file. */
 const CHAT_FILE = 'align/v1/chat-file';
 /** Where an account goes in the keyed hash of a chat's last call. */
@@ -84,6 +84,7 @@ export async function sealerFor(relay, joinLink) {
     return {
         boardId,
         accessToken,
+        sealReport: (report) => sealRecap(content, boardId, report),
         seal: async (entry) => ({ kind: kindOf(entry), v: ENTRY_VERSION, ciphertext: await sealEntry(content, boardId, entry) }),
         open: async (blob) => {
             const known = opened.get(blob.id);

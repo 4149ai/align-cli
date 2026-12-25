@@ -4,9 +4,10 @@ import { bool, checkObject, count, list, matching, nullOr, oneOf, optional, requ
 import { isBytes32, isId } from './ids.js';
 import { LIMITS } from './limits.js';
 import { LEVELS } from './types.js';
-/** null means never erase. It is never the default. */
-export const RETENTION_DAYS = [7, 30, 90, null];
+/** Choices on create or change. null means never erase. */
+export const RETENTION_DAYS = [30, 60, 90, null];
 export const DEFAULT_RETENTION_DAYS = 90;
+export const isRetentionChoice = (value) => RETENTION_DAYS.some(days => days === value);
 const time = (value) => {
     const toMillis = value?.toMillis;
     if (typeof toMillis !== 'function')
@@ -22,6 +23,7 @@ export function validateUserDoc(value) {
     return checkObject({
         createdAt: required(time),
         lastSeenAt: required(time),
+        recapZone: optional(text(64)),
         feedbackOff: optional(bool),
         feedbackDay: optional(day),
         feedbackCount: optional(count),
@@ -58,7 +60,8 @@ export function validateDeviceDoc(value) {
 export const agentName = (value) => visible(LIMITS.deviceClient)(value);
 const millis = (value) => (Number.isSafeInteger(value) && value >= 0 ? null : 'must be a time in milliseconds');
 export function validateMemberDoc(value) {
-    return checkObject({ uid: required(uid), level: required(oneOf(...LEVELS)), joinedAt: required(time) }, value, 'refuse');
+    return checkObject({ uid: required(uid), level: required(oneOf(...LEVELS)), joinedAt: required(time), recapEmails: optional(bool),
+        recapSentThrough: optional(count), recapClaimUntil: optional(count) }, value, 'refuse');
 }
 export function validateRemovedDoc(value) {
     return checkObject({ uid: required(uid), removedAt: required(time) }, value, 'refuse');

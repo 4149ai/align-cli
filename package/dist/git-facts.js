@@ -7,13 +7,14 @@
 // for each call (`copyFor`): full paths given in one copy; the copy the open piece of work was
 // checked in from; the folder a shell command runs in; where the chat was last placed, by those or by
 // its hooks (`placeCopy`, `noteCopy`); else the starting folder.
+import { coversPath } from './shared/index.js';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { readJson, where, writeJson } from './home.js';
 import { defaultBranch, git, pathIs, repoAt, whichBoard } from './paths.js';
 import { isMerged } from './git-evidence.js';
-export function gitFacts(root) {
+export function gitFacts(root, parts, ready = false) {
     const head = git(root, 'rev-parse', '--verify', '--quiet', 'HEAD');
     const branch = git(root, 'symbolic-ref', '--quiet', 'HEAD')?.replace(/^refs\/heads\//, '') ?? null;
     const known = defaultBranch(root);
@@ -25,7 +26,38 @@ export function gitFacts(root) {
     const counts = git(root, 'rev-list', '--left-right', '--count', `${known.ref}...HEAD`)?.split(/\s+/).map(Number);
     if (!counts || counts.length !== 2 || counts.some((n) => !Number.isSafeInteger(n)))
         return facts;
-    return { ...facts, behind: counts[0], ahead: counts[1] };
+    facts.behind = counts[0];
+    facts.ahead = counts[1];
+    // Only a scoped check-in on a behind copy needs a tree comparison. Never fetch,
+    // run diff drivers, inspect dirty files or treat a missing path as a confirmed move.
+    if (facts.behind && parts?.length) {
+        const prefixes = parts.map(part => {
+            const segments = part.split('/');
+            const wildcard = segments.findIndex(segment => /[*?[\]{}]/.test(segment));
+            return wildcard < 0 ? part : segments.slice(0, wildcard).join('/');
+        });
+        const paths = prefixes.every(Boolean) ? [...new Set(prefixes)].map(p => ':(top,literal)' + p) : [];
+        const missing = git(root, 'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '--no-renames', '--diff-filter=D', '--name-only', '-z', head, known.ref, '--', ...paths);
+        if (missing) {
+            const matches = [];
+            for (const file of missing.split('\0')) {
+                if (file && parts.some(p => file === p || file.startsWith(p + '/') || coversPath(p, file)))
+                    matches.push(file);
+                if (matches.length === 4)
+                    break;
+            }
+            if (matches.length)
+                facts.absentOnMain = matches;
+        }
+    }
+    // A small scoped edit can still deliver a large inherited diff. Compare
+    // from the merge base, not tip to tip, and only at a divergent handoff.
+    if (ready && facts.ahead && facts.behind) {
+        const stat = git(root, 'diff', '--no-ext-diff', '--no-textconv', '--shortstat', `${known.ref}...${head}`, '--');
+        if (stat)
+            facts.reviewStat = stat;
+    }
+    return facts;
 }
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;

@@ -223,6 +223,10 @@ export async function memberList(conn, options) {
         throw misshapen(conn, 'the member list');
     return list;
 }
+export async function publishRecap(conn, day, window, sealed, options, mail) {
+    await call(conn, { method: 'PUT', path: boardPath(conn, '/recaps/' + encodeURIComponent(day)),
+        body: { window, blobId: sealed.blobId, ciphertext: sealed.ciphertext, ...(mail && { mail }) }, once: true }, options);
+}
 /** Writes one blob with its optional board name metadata. The relay answers with the blob as stored. */
 export const putBlob = (conn, id, blob, options) => call(conn, { method: 'PUT', path: boardPath(conn, `/blobs/${encodeURIComponent(id)}`), body: { kind: blob.kind, v: blob.v, ciphertext: blob.ciphertext, ...(blob.boardName && { boardName: blob.boardName }) } }, options);
 /** Deletes one blob; the relay leaves a marker. */

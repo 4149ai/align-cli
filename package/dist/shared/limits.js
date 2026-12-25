@@ -47,6 +47,7 @@ export const LIMITS = {
     cites: 5,
     used: 10,
     intent: 200,
+    recapWeeks: 14, // later check-in weeks on one work, covering the longest fixed retention window
     workPaths: 20, // parts across all touches of a piece of work
     summary: 500,
     keeps: 3,

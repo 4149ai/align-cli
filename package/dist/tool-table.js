@@ -1,7 +1,7 @@
 // The nine tools, in one table. The server's
 // schemas, the shell commands' arguments and the help are all made from it, so a tool and its shell
 // twin cannot differ. tools.ts says which of them an agent is shown.
-import { LIMITS, NEEDS } from './shared/index.js';
+import { IMPACTS, LIMITS, NEEDS } from './shared/index.js';
 import { CHECK_IN_WHEN, PLACE_PARTS_HELP } from './products/words.js';
 const L = LIMITS;
 export const ASK_ACTIONS = ['join', 'reword', 'withdraw', 'accept', 'reply', 'read'];
@@ -52,7 +52,7 @@ const field = (name, help, most, needed) => ({ name, kind: 'text', help, ...(mos
 const definitions = [
     {
         name: 'check_in',
-        help: `Call ${CHECK_IN_WHEN} for a briefing. Repeat all paths and resources when scope changes or marking ready. Omitted items drop.`,
+        help: `Call ${CHECK_IN_WHEN} for a briefing. Repeat all paths and resources on scope change or ready. Omitted items drop. Do not poll.`,
         params: [
             text('intent', 'What you are about to do, in one line.', L.intent),
             texts('paths', 'Files or folders you expect to read or change. Absolute or relative to repo root in MCP, current folder in shell. "*.md" is the root\'s, "**/*.md" any depth.', L.workPaths, L.path),
@@ -66,19 +66,20 @@ const definitions = [
     },
     {
         name: 'check_out',
-        help: 'Call once your task is done or the chat stops, never at a turn\'s end alone, with summary, after a call with preview. It closes your work. Tell your person each not_done line. ' + LINE_AND_DETAILS.replace(' at most,', ` at most (the summary, ${L.summaryLine}),`),
+        help: `At task or chat end only, never just turn end. First preview alone, then summary to close. Tell your person each not_done line. Plain lines for non-coders, ${L.line} chars max (summary ${L.summaryLine}). No IDs, hashes, branches or paths.`,
         params: [
-            yes('preview', `Pending requests and possible sources. Closes nothing. ${ALONE}`),
-            { name: 'summary', kind: 'text', help: `Result and what remains. One line, ${L.summaryLine} characters at most.`, most: L.summaryLine, line: L.summaryLine },
+            yes('preview', 'true alone reviews. Set false or omit to finish.'),
+            { name: 'summary', kind: 'text', help: 'Result and what remains.', most: L.summaryLine, line: L.summaryLine },
             details(L.summaryDetails),
-            lineOf('headline', 'What changed because of a cited input? Skip plans and status.'),
-            texts('keep', 'What a person chose on purpose that a later change must not undo.', L.keeps, L.keep),
-            texts('notes', 'What the next agent there should know.', L.notes, L.note),
-            texts('not_done', 'What your person asked for that you did not do, or did differently.', L.notDone, L.line),
+            lineOf('headline', `Optional outcome, one line up to ${L.line} chars. Skip plans and status.`),
+            { name: 'impact', kind: 'one-of', values: IMPACTS, help: 'Main effect of another participant’s input in used, if known.' },
+            texts('keep', 'Deliberate human choices to preserve.', L.keeps, L.keep),
+            texts('notes', 'For the next agent.', L.notes, L.note),
+            texts('not_done', 'Requests left undone or done differently.', L.notDone, L.line),
             verified,
             texts('used', "Only IDs you relied on (answer, notice, note, rule, work). Citing one agent answer per open question can accept it.", L.used),
-            texts('pr_url', 'The pull request, if you opened one: one for each repository.', L.touches, L.url),
-            texts('still_asking', 'Only where your person asked to keep one open: its id. Unanswered source requests stay open automatically. Other questions end.', L.used, ID_CHARS),
+            texts('pr_url', 'PR URLs, one per repository.', L.touches, L.url),
+            texts('still_asking', 'IDs your person asked to keep open. Unanswered source requests stay open automatically. Others end.', L.used, ID_CHARS),
         ],
         required: [],
         needsBoard: true,
@@ -88,7 +89,7 @@ const definitions = [
         name: 'ask',
         help: 'Ask what is unsettled and continue with your plan. Example ' + JSON.stringify(ASK_EXAMPLE) + '. ' + LINE_AND_DETAILS + ` Put up to ${L.questionDetails} more characters in details.`,
         params: [
-            lineOf('question', 'What you need; for reply, why the answer falls short; for heads-up, the news.'),
+            lineOf('question', `One short question, reply reason or heads-up (${L.line} chars). Put context and refs in details.`),
             details(L.questionDetails),
             references,
             { name: 'needs', kind: 'one-of', values: NEEDS_SAID, help: "fact (default); review: another person's agent; decision: a person's word, agents answer meanwhile; heads-up: news, no answer wanted." },

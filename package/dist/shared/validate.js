@@ -12,7 +12,7 @@ import { BOARD_COLOUR_IDS } from './colours.js';
 import { uid } from './accounts.js';
 import { LIMITS } from './limits.js';
 import { QUESTION_ID, checkScript } from './app-config.js';
-import { AVATAR_STYLES, ENTRY_TYPES, INTRO_STEPS, RULE_FILES, KIND_OF } from './types.js';
+import { IMPACTS, AVATAR_STYLES, ENTRY_TYPES, INTRO_STEPS, RULE_FILES, KIND_OF } from './types.js';
 // ---- Text
 /**
  * Text holds no control character and no half of a surrogate pair; Markdown may hold line breaks and
@@ -24,6 +24,7 @@ const markdown = (max) => (value) => text(max)(value) ?? (/[\p{Cs}]|(?![\n\r\t])
 /** What a rule, a question, an answer or a note says: Markdown with something in it, not only white space. */
 const said = (most) => (value) => markdown(most)(value) ?? (value.trim() === '' ? 'must say something' : null);
 const ref = matching(isId, 'an id');
+const recapWeek = matching(n => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < 15_000_000, 'a recap week');
 const yes = oneOf(true);
 /** An agent's product: a short word in lower case, and never `site`, which is what no agent means. */
 const product = (value) => typeof value !== 'string' || value.length > LIMITS.product || !/^[a-z][a-z0-9-]*$/.test(value) ? 'must be a short word in lower case'
@@ -304,7 +305,7 @@ const claim = nested({ source: required(line(LIMITS.source)), claim: required(ma
 const conflict = nested({ first: required(claim.check), second: required(claim.check) }, { first: claim, second: claim });
 const NESTED = { conflict, author, where, from, asked: addressee, recipients, audience: recipients, met, verified };
 export const checkHeadline = value => line(LIMITS.line)(value) ?? (value.trim() ? null : 'must say something');
-const OPEN_WORK_FOREIGN = ['finishedAt', 'checkedOut', 'joinedInto', 'movedOn', 'summary', 'details', 'used', 'headline'];
+const OPEN_WORK_FOREIGN = ['finishedAt', 'checkedOut', 'joinedInto', 'movedOn', 'summary', 'details', 'used', 'headline', 'impact'];
 const INTRO_FIELDS = ['text', 'resource', 'unknown', 'script', 'ask', 'repositories'];
 const questionId = matching((value) => typeof value === 'string' && QUESTION_ID.test(value), 'the id of a plain question');
 const OWN = {
@@ -399,13 +400,14 @@ const OWN = {
             intent: required(line(LIMITS.intent)),
             where: required(workWhere.check),
             met: optional(met.check),
+            recapWeeks: optional(list(recapWeek, LIMITS.recapWeeks)),
             verified: optional(verified.check),
             state: required(oneOf('working', 'ready', 'finished')),
         };
         if (open)
             return { agentOnly: true, spec, foreign: OPEN_WORK_FOREIGN };
-        if (value.headline !== undefined && (value.checkedOut !== true || !Array.isArray(value.used) || !value.used.length))
-            return 'a headline needs a checkout with sources in used';
+        if ((value.headline !== undefined || value.impact !== undefined) && (value.checkedOut !== true || !Array.isArray(value.used) || !value.used.length))
+            return 'a headline or impact needs a checkout with sources in used';
         return {
             agentOnly: true,
             spec: {
@@ -416,7 +418,7 @@ const OWN = {
                 movedOn: optional(yes),
                 summary: optional(markdown(LIMITS.summary)),
                 ...(value.details === undefined ? {} : { ...detailed(value, LIMITS.summaryDetails, 'summary', LIMITS.summaryLine) }),
-                headline: optional(checkHeadline), used: optional(list(ref, LIMITS.used)),
+                headline: optional(checkHeadline), impact: optional(oneOf(...IMPACTS)), used: optional(list(ref, LIMITS.used)),
             },
         };
     },

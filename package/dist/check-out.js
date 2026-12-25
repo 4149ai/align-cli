@@ -13,7 +13,7 @@ import { reportedReads, withReads } from './resources/verified.js';
 import { plainOf } from './say.js';
 import { recordShown } from './delivery.js';
 import { uncoveredSaid } from './uncovered.js';
-import { LIMITS, boardOf, canReport, checkoutChoices, cutTo, isId, lineOfChat, newId, notMergedYet, oneLine, questionsOf, quoted, sameAddress, some, workMerged } from './shared/index.js';
+import { IMPACTS, LIMITS, boardOf, canReport, checkoutChoices, cutTo, isId, lineOfChat, newId, notMergedYet, oneLine, questionsOf, quoted, sameAddress, some, workMerged } from './shared/index.js';
 import { keepWords, keepsByWords, keepsFirstLeft, keptSaid } from './keeps.js';
 import { currentWork } from './work-state.js';
 import { answerHints, endsAtCheckout, handoffReview, NOTHING_SEEN, news, openOf, seenAfter, withOwed } from './briefing.js';
@@ -119,7 +119,7 @@ const UNCLAIMED_BEFORE = (name) => `This copy of ${name} has commits made since 
 function checkoutKey({ here, chat }, id, finishedAt, input) {
     return here.sealer.callKey(JSON.stringify(['checkout', here.member, chat, id, finishedAt,
         input.summary, input.details, input.headline, input.used ?? [], input.keep ?? [], input.notes ?? [],
-        input.not_done ?? [], input.pr_url ?? [], input.still_asking ?? [], ...(input.verified ? [input.verified] : [])]));
+        input.not_done ?? [], input.pr_url ?? [], input.still_asking ?? [], ...(input.verified ? [input.verified] : []), ...(input.impact ? [input.impact] : [])]));
 }
 // Two identical calls are a retry only while the first checkout remains unconfirmed.
 // Plan before any writes so an expired retry cannot quietly reopen or partially end questions.
@@ -165,16 +165,25 @@ async function finishLocal(call, id, finished, seen) {
     noteHeldWork(here.home, here.product, chat, here.conn.boardId, id);
 }
 export async function checkOut(given, { product, handed, cwd, from, ready }) {
+    // A preview must never commit. Catch a mixed call before field validation
+    // suggests a retry that still contains preview:true or echoes the work text.
+    if (given.preview === true && Object.keys(given).some(k => k !== 'preview' && given[k] != null)) {
+        return { ok: false, text: 'Nothing saved. To finish, change preview to false. Keep summary, used IDs and any known impact. To review only, send {"preview":true} alone.' };
+    }
     const read = readGiven(TOOL, given);
-    if (!read.ok)
-        return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
+    if (!read.ok) {
+        const hint = given.used && given.preview !== true
+            ? 'Keep the source IDs in used and set impact when known. Omit preview to finish.'
+            : TOOL.help;
+        return { text: `${read.error}\n\n${hint}`, ok: false };
+    }
     const input = read.value;
     if (input.still_asking)
         input.still_asking = [...new Set(input.still_asking)].sort();
     const preview = read.value.preview === true;
-    if (preview && Object.keys(read.value).length > 1)
-        return { ok: false, text: 'Give preview alone. Nothing was checked out.' };
     const used = input.used ?? [];
+    if (input.impact && !used.length)
+        return { text: 'Cite the input in used or omit impact. Nothing was checked out.', ok: false };
     if (input.headline && !used.length)
         return { text: 'Cite the input that shaped the outcome in used, or omit headline. Nothing was checked out.', ok: false };
     if (used.some((id) => !isId(id)))
@@ -241,9 +250,12 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
             return unclaimed(board, mine, touch.resource, root, file?.since[mine.id], was.branch).is === 'commits' ? [UNCLAIMED_BEFORE(name)] : [];
         });
         const hints = mine ? answerHints(board, lineOfChat(board, here.member, chat), mine.at, told.seen) : [];
-        const opening = elsewhere.length === 0 ? `Before checkout${mine === undefined ? '' : ' · Your work stays open.'}`
+        const opening = elsewhere.length === 0 ? 'Before checkout'
             : `Before checkout · Nothing is closed yet: check_out finishes this chat's work ${mine === undefined ? '' : 'here and '}on ${boardsThere}, where it checked in before.`;
-        return { text: [...call.once, told.text, [opening, ...claims, review.text || 'No outstanding requests.', ...hints].join('\n')].filter(Boolean).join('\n\n'), ok: true };
+        const next = mine ? [call.from === 'shell'
+                ? 'Finish without --preview. Cite sources in --used and add --impact if known.'
+                : `Finish with preview=false and summary. If citing others, include used IDs and, when known, impact (${IMPACTS.join('|')}).`] : [];
+        return { text: [...call.once, told.text, [opening, ...claims, review.text || 'No outstanding requests.', ...hints, ...next].join('\n')].filter(Boolean).join('\n\n'), ok: true };
     }
     const keep = input.keep ?? [];
     const notes = input.notes ?? [];
@@ -274,7 +286,7 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
                 return { ok: false, text: 'This work was already checked out with different arguments. Nothing was saved. Retry with the original arguments.' };
             }
             // Older clients left no local receipt. Only confirm a headline whose fields are all on the work.
-            if (!file?.checkoutKey && input.headline && !handoff && !still.length && last.headline === input.headline &&
+            if (!file?.checkoutKey && input.headline && !handoff && !still.length && last.headline === input.headline && last.impact === input.impact &&
                 last.summary === input.summary && last.details === input.details &&
                 last.used?.length === used.length && last.used.every((id, i) => id === used[i])) {
                 return { ok: true, text: 'Already checked out with this headline and sources. Nothing was saved again.' };
@@ -282,10 +294,14 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
         }
         if (input.verified?.length)
             return { ok: false, text: 'Reporting a direct read needs an open piece of work. Nothing was checked out.' };
+        if (input.impact)
+            return { ok: false, text: 'An impact needs open work. Nothing was checked out.' };
         if (input.headline)
             return { ok: false, text: 'A headline needs an open piece of work. Nothing was checked out.' };
     }
-    if (input.headline && onHere && !canReport(board, onHere.author, used)) {
+    if ((input.headline || input.impact) && onHere && !canReport(board, onHere.author, used)) {
+        if (input.impact)
+            return { ok: false, text: 'Nothing was checked out. Cite current input from another participant in used or omit impact and headline.' };
         return { ok: false, text: 'Nothing was checked out. A headline needs current sources in used, including another participant’s answer, notice, note or work. Check the ids or omit headline.' };
     }
     const choices = checkoutChoices(board, lineOfChat(board, here.member, chat), used);
@@ -489,6 +505,7 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
                 ...(input.details === undefined ? {} : { details: input.details }),
                 ...(used.length === 0 ? {} : { used }),
                 ...(input.headline && { headline: input.headline }),
+                ...(input.impact && { impact: input.impact }),
             };
             // Persist before the final write so a dropped response can be reconciled against the board.
             const key = await checkoutKey(call, work.id, finishedAt, input);

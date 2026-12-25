@@ -16,8 +16,8 @@
 //   and told that one is owed, so the next call with time makes it.
 // - A home that cannot be written keeps what was read in this process's memory, and that is the reply.
 // - Cleaning up is not here.
-import { BLOBS_ON_BOARD, BLOB_CHARS, LIMITS, RELAY_KINDS, merge, present } from './shared/index.js';
-import { Refused, Unreachable, listPage, memberList } from './relay.js';
+import { formEdition, BLOBS_ON_BOARD, BLOB_CHARS, LIMITS, RELAY_KINDS, merge, present } from './shared/index.js';
+import { Refused, Unreachable, listPage, memberList, publishRecap } from './relay.js';
 import { noteLatest } from './notices.js';
 import { keepSettings } from './client-settings.js';
 import { admit, relayNow, storeOf } from './store.js';
@@ -113,6 +113,7 @@ export function boardOf({ home, conn, sealer }) {
         const extra = [...unwritten.values()].filter((blob) => blob.kind === kind);
         return at === null ? kept : merge(kept, extra, at);
     }
+    let publishing = false;
     return {
         boardId: conn.boardId,
         store,
@@ -180,6 +181,25 @@ export function boardOf({ home, conn, sealer }) {
                 memory.clear();
                 unwritten.clear();
                 seen = store.cursor();
+            }
+            // Hooks stay on their short path. On ordinary sync, use the existing
+            // cache once when due. Never delay the tool reply for publication.
+            const end = last.recapDue;
+            if (end && !publishing && !options.noWhole && !options.deadline && wrote && after && !after.notAdmitted && !leftOut) {
+                publishing = true;
+                const publish = async () => {
+                    const deadline = Date.now() + 5000;
+                    const snapshot = await this.entries(RELAY_KINDS, { deadline });
+                    if (!snapshot || snapshot.leftOut)
+                        return;
+                    const list = await memberList(conn, { deadline });
+                    if (list.window !== last.window || Date.now() >= deadline)
+                        return;
+                    const report = formEdition(conn.boardId, snapshot.entries, list.members, at, last.retentionDays, end);
+                    if (report)
+                        await publishRecap(conn, report.day, last.window, await sealer.sealReport(report), { deadline }, list.recapMail && list.recapDue === end ? report.email.summary : undefined);
+                };
+                void publish().catch(() => { }).finally(() => { publishing = false; });
             }
             return { asked: true, whole, pages, arrived: blobs, leftOut, wrote, wholeOwed: false, now: at };
         },

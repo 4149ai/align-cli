@@ -24,7 +24,7 @@ import { claimAt, copyShared, followRecord } from './claims.js';
 import { withActiveWork } from './work-lock.js';
 import { dirname, join } from 'node:path';
 import { leftOutSaid, uncoveredOn, uncoveredSaid } from './uncovered.js';
-import { ENDED_MS, LIMITS, boardOf, coversPath, newId, nowFrom, ownEdit, quoted, sameAddress, some } from './shared/index.js';
+import { ENDED_MS, LIMITS, boardOf, coversPath, laterCheckIns, newId, nowFrom, ownEdit, quoted, sameAddress, some } from './shared/index.js';
 import { NOTHING_SEEN, briefing, news, openOf, overlapsOf, seenAfter, seenWhole, withOwed } from './briefing.js';
 import { failed, isReply, openCall, readBoard, readGiven } from './call.js';
 import { copiesOf, copyFor, copyKey, copyOfWork, gitFacts, placeCopy, stillOn, seenByGit } from './git-facts.js';
@@ -409,7 +409,8 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
     const repeated = file?.lastCall === callKey || file?.lastCall === `${callKey} again`;
     // Git's facts from the copy the agent works in, and none where this computer does not know the repository.
     // The branch the chat is on: of the copy its paths are in, else of the repository it runs in.
-    const facts = copy !== null ? gitFacts(copy.root) : root !== null ? gitFacts(root) : {};
+    const selectedRoot = copy?.root ?? root;
+    let facts;
     const now = board.now;
     const written = [];
     const leftOpen = [];
@@ -443,6 +444,17 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
         }
         const first = file === null || (!file.checkedIn && file.work === null);
         const mine = board.agents.filter((agent) => agent.member === here.member);
+        // Merged is found from git, without a fetch, for all at once: this person's work finished in the last
+        // 30 days with its own last commit recorded on a repository's touch, whose commit or change is in that main branch.
+        const finished = mine.flatMap((agent) => agent.work).filter((work) => work.state === 'finished' && recent(work));
+        for (const merged of mergedWhere(finished, (id) => (id === repo ? root : rootOf(call, id)), here.home, { fetch: false })) {
+            const { at: _at, changed: _changed, ...stored } = merged.work;
+            written.push(await put(here, { ...stored, where: merged.where }));
+            changed = true;
+        }
+        // Read the selected copy once after the board writes. Reuse this snapshot
+        // for the briefing and the touch, never across calls or different copies.
+        facts = selectedRoot === null ? {} : gitFacts(selectedRoot, where.find(t => t.resource === repo)?.parts, input.state === 'ready');
         // A branch match is worth mentioning. Only an explicit handoff joins chats.
         if (first && facts.branch !== undefined && repo !== null) {
             for (const agent of mine) {
@@ -459,14 +471,6 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
                     leftOpen.push(work);
                 }
             }
-        }
-        // Merged is found from git, without a fetch, for all at once: this person's work finished in the last
-        // 30 days with its own last commit recorded on a repository's touch, whose commit or change is in that main branch.
-        const finished = mine.flatMap((agent) => agent.work).filter((work) => work.state === 'finished' && recent(work));
-        for (const merged of mergedWhere(finished, (id) => (id === repo ? root : rootOf(call, id)), here.home, { fetch: false })) {
-            const { at: _at, changed: _changed, ...stored } = merged.work;
-            written.push(await put(here, { ...stored, where: merged.where }));
-            changed = true;
         }
         // This chat's work: one entry, wherever it touches. Git's facts on each repository touch, from the
         // folder its paths were in, else the copy noted for the work's touch, else the one this computer knows
@@ -495,6 +499,7 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
                     unsure.push({ name: quoted(resourceName(board, touch.resource)), step: null });
                 return { ...touch, repository: held ?? {} };
             }
+            const snapshot = at === selectedRoot ? facts : gitFacts(at);
             // Where the work began in this copy: its head when the work first checked in naming this repository.
             const start = carried?.starts[touch.resource];
             const carriedStart = start !== undefined && !mainHoldsSince(at, start, carried.since) ? start : undefined;
@@ -504,13 +509,13 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
             // Working, said outright, takes off what ready recorded: the work's commit is claimed again at its
             // next ready. A check-in that leaves state out keeps it, and it follows the branch (`followRecord`).
             if (input.state === 'working')
-                return { ...touch, repository: withoutReady(factsAt(at, was && withoutReady(was), null)) };
+                return { ...touch, repository: withoutReady(factsAt(at, was && withoutReady(was), null, snapshot)) };
             const shared = copyShared(here, board, chat, at, { id, resource: touch.resource });
             if (input.state !== 'ready') {
                 const follow = was === undefined ? { is: 'kept' } : followRecord(board, at, { id, resource: touch.resource }, was, since, shared);
                 if (follow.is === 'moved')
                     readySaid.push(`Recorded as yours in ${name}: ${commitSaid(at, follow.own.tip)}.`);
-                return { ...touch, repository: factsAt(at, was, follow.is === 'moved' ? follow.own : null) };
+                return { ...touch, repository: factsAt(at, was, follow.is === 'moved' ? follow.own : null, snapshot) };
             }
             // Ready is the chat's word, so it needs no log: it claims the newest commit on the head's branch that
             // is not in the main branch as this copy knows it and is recorded on no other work (`claimAt`), and
@@ -518,7 +523,7 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
             // copy still holds it. "Still recorded" only where the claimable commit is the one recorded.
             const still = was?.readySha !== undefined && holds(at, was.readySha) ? was.readySha : null;
             const kept = still === null ? null : `Still recorded as yours in ${name}: ${commitSaid(at, still)}.`;
-            const keep = still === null ? factsAt(at, was && withoutReady(was), null) : factsAt(at, was, null);
+            const keep = still === null ? factsAt(at, was && withoutReady(was), null, snapshot) : factsAt(at, was, null, snapshot);
             if (uncommittedUnder(at, touch.parts)) {
                 dirty.push(name);
                 readySaid.push(`The selected copy of ${name} has uncommitted changes in this work’s paths.${kept === null ? '' : ` ${kept}`}`);
@@ -540,7 +545,7 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
             }
             readySaid.push(`${own.tip === was?.readySha ? 'Still recorded' : 'Recorded'} as yours in ${name}: ${commitSaid(at, own.tip)}.${shared
                 ? ' Another chat works in this copy: if that commit is not yours, check in with state working.' : ''}`);
-            return { ...touch, repository: factsAt(at, was, own) };
+            return { ...touch, repository: factsAt(at, was, own, snapshot) };
         });
         // Other open work meeting this, the first time: what a hook showed since, then what the briefing
         // shows now. Kept, never taken away, ten at most.
@@ -554,10 +559,13 @@ async function checkInHeld(call, { calledAt, input, paths, cwd, product, from, o
         gone = before === undefined ? [] : leftBehind(board, before.where, touched, repo);
         const state = workState(input.state === 'ready', touched, dirty.length + notRecorded.length + unsure.length > 0);
         const entry = { t: 'work', id, author, intent: input.intent, where: touched, ...withReads(before, reports, repeated), ...(met.length === 0 ? {} : { met }), state };
-        const same = before !== undefined && sameEntry(withoutTimes(before), entry);
+        // A weekly marker can share the work write. It must not force a full briefing.
+        const previous = before?.recapWeeks;
+        const same = before !== undefined && sameEntry(withoutTimes(before), previous ? { ...entry, recapWeeks: previous } : entry);
         if (!same)
             changed = true;
-        written.push(same ? before : await put(here, entry));
+        const weeks = before && laterCheckIns(before, now);
+        written.push(same && weeks === previous ? before : await put(here, weeks ? { ...entry, recapWeeks: weeks } : entry));
         workId = id;
         const agentEntry = await keepOnBoard(here, chat, { model: file?.model ?? null, after: file?.after ?? null });
         if (agentEntry !== null)
