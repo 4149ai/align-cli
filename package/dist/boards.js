@@ -8,6 +8,7 @@
 // An invite link given here passes through the agent as one given to the shell does: it is in the
 // chat's own record on this computer, and goes to the agent's provider with the chat
 // (docs/THREAT-MODEL.md). Nothing new sees a key.
+import { registry } from './accounts.js';
 import { browserHere } from './browser.js';
 import { ago, boardOf as boardNow, isBoardName, isId, quoted } from './shared/index.js';
 import { failed, readGiven } from './call.js';
@@ -66,7 +67,11 @@ export async function boards(given, { product, cwd, from, handed }) {
             if (!isId(input.request) || proposing || input.join !== undefined || input.repo !== undefined) {
                 return { ok: false, text: 'Give request only a board ID. Nothing was sent.' };
             }
-            const account = accountFor(homeOf(), product);
+            const r = registry(homeOf());
+            if (r && r.uids.length > 1 && !input.account && !r.boards[input.request]) {
+                return { ok: false, text: 'Confirm which account should request access. Use align accounts, then repeat with its account number. Nothing was sent.' };
+            }
+            const account = accountFor(homeOf(), product, input.request, input.account);
             if (!account)
                 return { ok: false, text: `This computer is not linked. To request access, sign in at ${DEFAULT_RELAY}/boards?request=${input.request} and confirm. The board admin will see your account name and email. Nothing was sent.` };
             const person = await me(account);
@@ -78,7 +83,7 @@ export async function boards(given, { product, cwd, from, handed }) {
             return await requested(account, input.request);
         }
         if (!input.cancel && input.confirm === undefined && !proposing && input.join === undefined)
-            return await list(product, cwd, from, handed);
+            return await list(product, cwd, from, handed, input.account);
         // Do not create or join a board and only then discover that we cannot
         // attribute the introduction to the invoking chat.
         if (from === 'server' && product.sharedProcess && !isChatId(product.chatFromMeta(handed?.meta, handed?.envelope))) {
@@ -108,7 +113,7 @@ async function use(board, product, cwd, handed) {
     const chat = pickingChat(home, product, handed ?? {});
     if (chat === null)
         return { ok: false, text: `${product.name} did not say which chat this is, so a board cannot be chosen for this chat alone. Tell your person; work from a folder of one of the board's repositories meanwhile. Nothing was changed.` };
-    const account = accountFor(home, product);
+    const account = accountFor(home, product, board);
     const said = account === null ? null : await me(account);
     if (account === null || said === null || !said.linked)
         return { ok: false, text: 'This computer is not linked to an Align account. Tell your person; boards with join and an invite link links it. Nothing was changed.' };
@@ -163,7 +168,7 @@ async function setUp(input, product, cwd, from, handed) {
     const args = input.confirm !== undefined ? '--confirm ' + input.confirm : input.create !== undefined ? `--create ${shellWord(input.create)}` : input.join !== undefined ? `--join ${input.join}` : '';
     const folders = (input.include ?? []).map(folder => ' --include ' + shellWord(folder)).join('');
     const again = from === 'server' ? { call: 'boards' } : { run: `align boards ${args}${folders}${input.space ? ` --space ${input.space}` : ''}${input.repo === undefined ? '' : ` --repo ${input.repo}`}` };
-    const run = { from, again, byBoards: true, ...(input.space === undefined ? {} : { space: input.space }), ...(input.repo === undefined ? {} : { choice: input.repo }), ...(input.create === undefined ? {} : { name: input.create }), ...(handed === undefined ? {} : { handed }), ...(from === 'server' ? { product } : {}) };
+    const run = { from, again, ...(input.account !== undefined && { account: input.account }), byBoards: true, ...(input.space === undefined ? {} : { space: input.space }), ...(input.repo === undefined ? {} : { choice: input.repo }), ...(input.create === undefined ? {} : { name: input.create }), ...(handed === undefined ? {} : { handed }), ...(from === 'server' ? { product } : {}) };
     // Whole, or waiting on its person: either way the call did what it should (setup.ts `Ended`).
     if (input.confirm !== undefined)
         await confirmCreation(config, say, cwd, input.confirm, run);
@@ -176,9 +181,12 @@ async function setUp(input, product, cwd, from, handed) {
     return { text: lines.join('\n').trim(), ok: true };
 }
 /** The boards the account is in, with readable names and a local fallback for older boards, and which one this repository is on. */
-async function list(product, cwd, from, handed) {
+async function list(product, cwd, from, handed, number) {
     const home = homeOf();
-    const account = accountFor(home, product);
+    const found = whichBoard(home, cwd, id => !!joinLinkOf(home, id));
+    const choice = boardChoice(home, product, pickingChat(home, product, handed ?? {}));
+    const current = found.on ? found.board : found.why === 'no-repository' ? choice?.board : undefined;
+    const account = accountFor(home, product, number ? undefined : current, number);
     const said = account === null ? null : await me(account).catch((error) => {
         if (error instanceof Refused && error.status === 401)
             return null;
@@ -186,14 +194,15 @@ async function list(product, cwd, from, handed) {
     });
     const how = from === 'server' ? { join: 'boards with join and its id', create: 'boards with create and its name' } : { join: 'align boards --join <its id>', create: 'align boards --create "<its name>"' };
     if (account === null || said === null || !said.linked) {
+        if (registry(home))
+            return { ok: false, text: 'This account is disconnected. Run align accounts to see linked accounts or align accounts add to reconnect it.' };
         return {
             text: ['NOT LINKED', 'This computer is not linked to an Align account, so it has no boards to list.', `To start a board for this repository: ${how.create}. To join a teammate's: ${from === 'server' ? 'boards with join and the invite link they sent' : 'run the join line they sent'}. Either links this computer first.`, DELETE].join('\n'),
             ok: true,
         };
     }
-    const held = new Set(boardsHeld(home));
-    const found = whichBoard(home, cwd, (board) => held.has(board));
-    const choice = boardChoice(home, product, pickingChat(home, product, handed ?? {}));
+    const r = registry(home);
+    const held = new Set(boardsHeld(home).filter(id => !r || r.boards[id] === r.uids.indexOf(said.uid) + 1));
     const chosen = choice?.board ?? null;
     const thisOne = found.on ? found.board : null;
     const now = new Date();
@@ -210,14 +219,16 @@ async function list(product, cwd, from, handed) {
     });
     const notIn = [...held].filter((board) => !said.boards.some((each) => each.boardId === board));
     const repo = found.on || found.why !== 'no-repository' ? labelsOf(found.on ? found.at.root : cwd).title : null;
-    const where = !found.on && found.pending ? pendingMove(found.pending)
-        : !found.on && found.why === 'board-not-held' && found.board && !said.boards.some(b => b.boardId === found.board)
-            ? `This repository references board ${found.board}. It may be stale. To create a new board, propose replacing the reference with ${how.create}. Only if your person wants to join that board, request access with ${from === 'shell' ? 'align boards --request ' : 'boards with request '}${found.board}. Its admin receives their name and email in Align and by email.`
-            : repo === null ? (chosen === null ? `To work on one of these boards from this folder: ${from === 'server' ? 'boards with use and its id' : 'align boards --use <its id>'}. ${PLAIN_FOLDER}` : choiceSaid(choice, rows.find(({ each }) => each.boardId === chosen)?.name ?? null))
-                : thisOne !== null ? '' : [`This repository (${quoted(repo)}) is on none of them. To put it on one: ${how.join}. To start a board of its own: ${how.create}.`,
-                    ...(!found.on && found.near !== undefined ? [nearSaid(found.near)] : [])].join(' ');
+    const where = number && current && r && r.boards[current] !== Number(number) ? ''
+        : !found.on && found.pending ? pendingMove(found.pending)
+            : !found.on && found.why === 'board-not-held' && found.board && !said.boards.some(b => b.boardId === found.board)
+                ? `This repository references board ${found.board}. It may be stale. To create a new board, propose replacing the reference with ${how.create}. Only if your person wants to join that board, request access with ${from === 'shell' ? 'align boards --request ' : 'boards with request '}${found.board}. Its admin receives their name and email in Align and by email.`
+                : repo === null ? (chosen === null ? `To work on one of these boards from this folder: ${from === 'server' ? 'boards with use and its id' : 'align boards --use <its id>'}. ${PLAIN_FOLDER}` : choiceSaid(choice, rows.find(({ each }) => each.boardId === chosen)?.name ?? null))
+                    : thisOne !== null ? '' : [`This repository (${quoted(repo)}) is on none of them. To put it on one: ${how.join}. To start a board of its own: ${how.create}.`,
+                        ...(!found.on && found.near !== undefined ? [nearSaid(found.near)] : [])].join(' ');
     return {
         text: [
+            ...(r && r.uids.length > 1 ? ['Linked account ' + (r.uids.indexOf(said.uid) + 1) + ' · ' + quoted(said.email ?? said.name ?? said.uid) + '. Use align accounts to see the others.'] : []),
             said.boards.length === 0 ? 'YOUR PERSON\'S BOARDS\nNone yet.' : `YOUR PERSON'S BOARDS (${said.boards.length})`,
             ...lines,
             ...(notIn.length === 0 ? [] : [`This computer also holds the key of ${notIn.length === 1 ? 'a board' : `${notIn.length} boards`} your person's account is not in: ${notIn.join(', ')}.`]),

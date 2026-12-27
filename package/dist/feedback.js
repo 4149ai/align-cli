@@ -8,6 +8,7 @@
 // `align feedback off` turns it off for the account; it is turned back on only on the site.
 // `align feedback` with nothing says where the file of what was sent is, and its last lines.
 import { failed, readGiven } from './call.js';
+import { whichBoard } from './paths.js';
 import { accountFor, homeOf } from './context.js';
 import { FeedbackOff, lastSent, sendFeedback, turnFeedbackOff } from './feedback-call.js';
 import { Refused, Unreachable, WontSend } from './relay.js';
@@ -16,13 +17,14 @@ import { toolNamed } from './tool-table.js';
 import { ownVersion } from './version.js';
 const TOOL = toolNamed('feedback');
 const LOG = '~/.align/feedback.log';
-export async function feedback(given, { product }) {
+export async function feedback(given, { product, cwd }) {
     const read = readGiven(TOOL, given);
     if (!read.ok)
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
     const home = homeOf();
-    const account = accountFor(home, product);
+    const found = whichBoard(home, cwd, () => true);
+    const account = accountFor(home, product, found.on ? found.board : undefined);
     if (account === null)
         return notHereReply('feedback', { why: 'not-linked' });
     const voice = input.from_person === true ? 'person' : 'agent';
@@ -72,7 +74,8 @@ export async function feedbackCommand(args, product) {
     if (args[0] !== 'off')
         return null;
     try {
-        const told = await turnFeedbackOff(home, accountFor(home, product));
+        const found = whichBoard(home, process.cwd(), () => true);
+        const told = await turnFeedbackOff(home, accountFor(home, product, found.on ? found.board : undefined));
         return told === 'told'
             ? { text: "Feedback is off for this account: Align refuses it from any of the account's agents, on every computer. It is turned back on only on the site, under Account.", ok: true }
             : { text: 'Feedback is off on this computer. This computer is not linked, so Align was not told: once it is, run align feedback off again.', ok: true };

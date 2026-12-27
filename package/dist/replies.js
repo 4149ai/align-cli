@@ -28,6 +28,11 @@ export function notHereReply(tool, why) {
         case 'windows':
             return { text: `Align does not run on Windows yet, so ${didNothing}. Use it from macOS or Linux, or from WSL. Carry on with your work.`, ok: false, person: true };
         case 'not-linked':
+            if (why.number)
+                return {
+                    text: 'Account ' + why.number + ' for this board is disconnected, so ' + didNothing + '. Reconnect the same Google account with align accounts add. Other boards keep their accounts.',
+                    ok: false, person: true,
+                };
             return {
                 text: ['NOT LINKED', `This computer is not linked to an Align account, so ${didNothing}.`,
                     'Tell your person: they link it by running "align login" in a terminal, or by having you start or join a board with boards, on their say. Carry on with your work meanwhile.'].join('\n'),

@@ -27,13 +27,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DISPLAY, completionMessage, copyOf, linkingMessage } from './onboarding.js';
 import { AVATAR_STYLES, DEFAULT_RETENTION_DAYS, boardOf as boardNow, hashAccessToken, hashDeviceToken, isId, newDeviceToken, newId, ownEdit, quoted, sameAddress, readCode, showCode } from './shared/index.js';
+import { adding, bind, describeAccounts, prefer, profile, register, registry, rememberFirst, removeDevice, select } from './accounts.js';
 import { adaptersAtSetup } from './adapters.js';
 import { agentNote } from './agent-settings.js';
 import { DEFAULT_RELAY, Problem } from './config.js';
 import { hereFor, homeOf, isHere } from './context.js';
 import { chatOf } from './chat.js';
 import { productNamed, productOf } from './products/index.js';
-import { MISSING, boardsHeld, deviceOf, forgetBoard, joinLinkOf, linksWaiting, readJson, saveAccount, saveDevice, saveJoinLink, where, writeJson, writeWhole } from './home.js';
+import { MISSING, accountOf, takeLock, boardsHeld, deviceOf, forgetBoard, joinLinkOf, linksWaiting, readJson, saveAccount, saveDevice, saveJoinLink, where, writeJson, writeWhole } from './home.js';
 import { BOARD_FILE, SETUP_FILES, copiedHere, existingFolder, findRepository, labelsOf, git, linkedOut, pendingMove, readBoardFile, readRecords, recordRepo, remoteOf, repoAt, ruleSaid, whichBoard } from './paths.js';
 import { repositoriesOf } from './resources/index.js';
 import { Refused, createBoard, joinBoard, me, startLinking, unlink } from './relay.js';
@@ -56,12 +57,14 @@ const KEY_IN_IT = 'Keep this link private. It contains your board’s key.';
  * with no agent, to see the board; without one (`align login`), the plain page that links a
  * computer, which holds no key. `replaced`: the person was sent another page before, for another setup.
  */
-const codeWords = (link, code, renewed, welcome, { agent, replaced }) => [
+const codeWords = (link, code, renewed, welcome, { agent, replaced, addingAccount = false }) => [
     `Your ${renewed ? 'new ' : ''}code is ${code}.`,
     ...(replaced ? ['This replaces the Align link you were sent before, which was for another setup: use the one below.'] : []),
     welcome ?? link,
     '',
-    'Use the Align tab if it opened, or open this link. Sign in, enter or check the code and choose "Link it".',
+    addingAccount
+        ? 'Open this link in the browser profile for the Google account you want to add. Check the email, enter the code and choose "Link it". Other accounts stay connected.'
+        : 'Use the Align tab if it opened, or open this link. Sign in, enter or check the code and choose "Link it".',
     ...(welcome ? [KEY_IN_IT, agent ? 'Keep that tab open and check this chat for any request to connect to Align.' : 'Keep the page open until setup finishes.'] : []),
 ];
 // Launchers can exit successfully without showing a tab. The visible handoff is always the same.
@@ -160,12 +163,13 @@ async function currentLink(home) {
             throw error;
         });
         if (said?.linked) {
-            saveAccount(home, said.uid);
+            if (accountOf(home) !== said.uid)
+                saveAccount(home, said.uid);
             const welcomed = linkingOf(home)?.welcome ?? null;
             if (welcomed !== null)
                 keepWelcomed(home, welcomed);
             forgetLinking(home);
-            return { state: 'linked', account, uid: said.uid, name: said.name ?? said.email ?? 'your account', welcomed: welcomed ?? waitingOf(home)?.welcomed ?? null };
+            return { state: 'linked', account, email: said.email, boards: said.boards.map(b => b.boardId), uid: said.uid, name: said.name ?? said.email ?? 'your account', welcomed: welcomed ?? waitingOf(home)?.welcomed ?? null };
         }
         const linking = linkingOf(home);
         if (said !== null && linking !== null && Date.parse(linking.expiresAt) > Date.now())
@@ -441,6 +445,9 @@ async function ensureLinked(config, home, say, again, checked, welcomeOn) {
     const now = checked ?? await checkLinked(config, home);
     if (now.state === 'linked')
         return now;
+    // The default browser is often signed in as the first team. Only open
+    // it automatically for ordinary first-time setup.
+    const addingAccount = 'run' in again && again.run === 'align accounts add';
     const agent = !config.interactive;
     const shown = linkingOf(home)?.welcome ?? null;
     const joinLink = welcomeOn === undefined ? null : orNull(() => welcomeOn(now.relay));
@@ -455,7 +462,7 @@ async function ensureLinked(config, home, say, again, checked, welcomeOn) {
     const copy = welcome && agent && tellNow ? copyOf(await askAppConfig(home, now.relay)) : undefined;
     const lines = setIn(welcome && agent
         ? linkingMessage({ state: now.renewed ? 'retry' : 'waiting', flow, code: now.code, url: welcome, replaced, done: product(config.runningUnder)?.linkEndsTurn === true }, copy?.lines)
-        : codeWords(now.link, now.code, now.renewed, welcome, { agent, replaced }));
+        : codeWords(now.link, now.code, now.renewed, welcome, { agent, replaced, addingAccount }));
     const key = welcome !== null;
     const seconds = Math.round(config.waitMs / 1000);
     if (agent && tellNow) {
@@ -466,15 +473,17 @@ async function ensureLinked(config, home, say, again, checked, welcomeOn) {
             ...(welcome && 'run' in again && again.run === CARRY_ON ? ['If your message missed the URL, `align intro --link` prints the lines again.'] : []),
             ...(welcome ? [`If connecting needs approval, show only this while blocked:\n${setIn(linkingMessage({ state: 'blocked', host }, copy?.lines))}`] : []),
         ];
-        await openForPerson(config, home, toOpen);
+        if (!addingAccount)
+            await openForPerson(config, home, toOpen);
         say(linkStep({ runningUnder: config.runningUnder, lines, key, then: againAgain(again), notes }));
         return null;
     }
     if (agent)
         say(`Waiting up to ${Math.max(0, Math.round(Math.min(config.waitMs, Date.parse(now.expiresAt) - Date.now()) / 1000))} seconds for your person to approve code ${now.code}.`);
     else {
-        await openForPerson(config, home, toOpen);
-        say(`This computer is not linked to an Align account yet.\n\n${lines}\n\nThe code works once and lasts ten minutes. This command is waiting for approval.`);
+        if (!addingAccount)
+            await openForPerson(config, home, toOpen);
+        say((addingAccount ? 'Link another Google account.' : 'This computer is not linked to an Align account yet.') + `\n\n${lines}\n\nThe code works once and lasts ten minutes. This command is waiting for approval.`);
     }
     const linked = await waitForApproval(config, home, now.expiresAt);
     if (linked !== null && linked !== 'ran out') {
@@ -497,33 +506,141 @@ When they say so, ${againWords(again)}: it gives a new code to pass on.`);
     }
     return null;
 }
-export async function login(config, say) {
-    const home = homeOf();
-    const before = await checkLinked(config, home);
-    if (before.state === 'linked') {
-        say(`This computer is already linked as ${before.name}.`);
-        return 0;
+/** Resolve the account before any membership change. A proposal carries its
+ * original UID all the way through confirmation, even if the default changes. */
+async function setupIdentity(config, home, say, run, target, welcomeOn) {
+    rememberFirst(home);
+    const picked = select(home, { ...target, ...(run.account !== undefined && { account: run.account }) });
+    const { n, local, expected, managed, pinned } = picked;
+    if (managed && target.board && !pinned && joinLinkOf(home, target.board)) {
+        throw new Problem('This board has a saved key but its account assignment is missing. Restore ~/.align/accounts.json before joining.');
     }
-    await ensureLinked(config, home, say, { run: 'align login' }, before);
-    return 0;
+    if (managed && deviceOf(local)?.relay !== picked.relay) {
+        throw new Problem('Account ' + n + ' is unavailable. Reconnect it with align accounts add.');
+    }
+    const existing = await currentLink(local);
+    if (managed && (existing?.state !== 'linked' || existing.uid !== expected)) {
+        throw new Problem('Account ' + n + ' is disconnected. Reconnect the same Google account with align accounts add. Nothing was changed.');
+    }
+    const linked = existing?.state === 'linked' ? existing : await ensureLinked(config, home, say, run.again, existing ?? undefined, welcomeOn);
+    if (!linked)
+        return null;
+    if (target.board && !pinned && !run.account && linked.welcomed !== target.board &&
+        ((registry(home)?.uids.length ?? 1) > 1 || (!linked.boards.includes(target.board) && boardsHeld(home).length > 0))) {
+        const again = run.from === 'server' ? 'repeat boards with the same join link and account "' + n + '"'
+            : 'run align intro --account ' + n;
+        say('Before joining, ask your person: Join as ' + quoted(linked.email ?? linked.name) + ' or use another Google account?\n' +
+            'Only after confirmation, ' + again + '. For another account, run align accounts or align accounts add, then use its number instead. No membership changed.');
+        return null;
+    }
+    return linked;
 }
-export async function logout(_config, say) {
-    const home = homeOf();
-    const device = deviceOf(home);
+async function disconnect(home, n, say) {
+    const local = profile(home, n);
+    const device = deviceOf(local);
     if (device !== null) {
         try {
             await unlink({ relay: device.relay, deviceToken: device.token, deviceRelay: device.relay }, await hashDeviceToken(device.token));
         }
         catch (error) {
-            // Already unlinked is what we want. On anything else keep the token, so that this can be tried again.
             if (!(error instanceof Refused && (error.status === 401 || error.status === 404)))
                 throw error;
         }
     }
-    for (const file of [where(home).device, where(home).deviceRelay, where(home).account, where(home).linking, where(home).waiting, joinPath(home.root, LINK_PAGE)])
-        rmSync(file, { force: true });
-    say(device ? 'This computer is no longer linked. Its board keys are still in ~/.align.' : 'This computer was not linked.');
+    removeDevice(local, (registry(home)?.uids.length ?? 1) > 1);
+    say('Account ' + n + ' is disconnected. Its boards remain assigned to it. Reconnect with align accounts add.');
+}
+/** Account management is local to this computer. Additional approvals are
+ * staged separately so they cannot disturb a working device or an open setup. */
+export async function accounts(config, say, args) {
+    const home = homeOf();
+    const [action, number] = args;
+    if (!args.length) {
+        say(await describeAccounts(home));
+    }
+    else if (action === 'add' && args.length === 1) {
+        const unlock = await takeLock(joinPath(home.root, 'account-link'));
+        try {
+            rememberFirst(home);
+            if (!registry(home)) {
+                const first = await currentLink(home);
+                if (first?.state !== 'linked')
+                    throw new Problem('Use align login to link your first account.');
+                prefer(home, '1');
+            }
+            const pending = adding(home);
+            const r = registry(home);
+            if (deviceOf(pending) && deviceOf(pending)?.relay !== r.relay)
+                throw new Problem('The pending account belongs to another relay.');
+            const linked = await ensureLinked({ ...config, relay: r.relay }, pending, say, { run: 'align accounts add' });
+            if (linked) {
+                const known = r.uids.indexOf(linked.uid) + 1;
+                if (known) {
+                    const existing = await currentLink(profile(home, known));
+                    if (existing?.state === 'linked') {
+                        if (existing.uid !== linked.uid)
+                            throw new Problem('Check the existing device with align accounts.');
+                        if (existing.account.deviceToken !== linked.account.deviceToken) {
+                            await unlink(linked.account, await hashDeviceToken(linked.account.deviceToken));
+                        }
+                        removeDevice(pending);
+                        say('Already linked as account ' + known + '. Use --account ' + known + ' or run align accounts add with another Google account.');
+                        return 0;
+                    }
+                }
+                const n = register(home, linked.uid, linked.account);
+                removeDevice(pending);
+                say('Account ' + n + ' linked as ' + quoted(linked.email ?? linked.name) + '. Use --account ' + n + ' for this setup. The default has not changed.');
+            }
+        }
+        finally {
+            unlock();
+        }
+    }
+    else if (action === 'default' && args.length === 2 && number) {
+        prefer(home, number);
+        say('Account ' + number + ' is the default for new boards. Existing boards keep their accounts.');
+    }
+    else if (action === 'disconnect' && args.length === 2 && number) {
+        // A concurrent reconnect must not have its replacement token deleted
+        // while the relay revokes the old device.
+        const unlock = await takeLock(joinPath(home.root, 'account-link'));
+        try {
+            const n = select(home, { account: number }).n;
+            rememberFirst(home);
+            await disconnect(home, n, say);
+        }
+        finally {
+            unlock();
+        }
+    }
+    else
+        throw new Problem('Use align accounts, align accounts add, align accounts default <number> or align accounts disconnect <number>.');
     return 0;
+}
+export async function login(config, say) {
+    const home = homeOf();
+    rememberFirst(home);
+    const { managed, local } = select(home);
+    if (managed) {
+        const before = await currentLink(local);
+        if (before?.state !== 'linked')
+            return accounts(config, say, ['add']);
+        say('This computer is already linked as ' + before.name + '. Use align accounts add to link another account.');
+        return 0;
+    }
+    const before = await checkLinked(config, home);
+    if (before.state === 'linked') {
+        say('This computer is already linked as ' + before.name + '.');
+        return 0;
+    }
+    await ensureLinked(config, home, say, { run: 'align login' }, before);
+    return 0;
+}
+export async function logout(config, say) {
+    if ((registry(homeOf())?.uids.length ?? 1) > 1)
+        throw new Problem('Choose one account with align accounts, then run align accounts disconnect <number>.');
+    return accounts(config, say, ['disconnect', '1']);
 }
 /**
  * Where a board's key lives, said wherever this computer gets or shows one. The owner decided on
@@ -901,7 +1018,8 @@ export async function init(config, say, cwd, { board, own = false, run = { from:
         if (run.space === undefined)
             throw new Problem(`This repository references board ${named.board}. This computer has no key, so it cannot verify that the board still exists. No request was sent and no new board was made. To join, ask a teammate for the private join line. To review replacing an old reference, run align init --new.`);
     }
-    const linked = await ensureLinked(config, home, say, run.again, undefined, (relay) => madeFor(home, cwd, own, relay, run.byBoards === true, say));
+    const priorUid = prior?.proposal?.repositories[0]?.root === at.root ? prior.proposal.uid : undefined;
+    const linked = await setupIdentity(config, home, say, run, { ...(priorUid && { uid: priorUid }) }, relay => madeFor(home, cwd, own, relay, run.byBoards === true, say));
     if (!linked)
         return 'waiting';
     // Serialize proposal replacement and confirmation, including two processes
@@ -985,13 +1103,17 @@ async function create(config, say, cwd, at, linked, own, run, version) {
             checkpoint(home, { ...state, plan: proposal.plan, at: Date.now() });
         }
         else {
+            // A different account must never inherit a key shown to the first browser.
+            if (saved && saved.uid !== linked.uid && saved.repositories[0]?.root === at.root)
+                forgetWaiting(home);
             const made = madeFor(home, cwd, own, linked.account.relay, run.byBoards === true, say);
             const waiting = waitingOf(home);
             if (!made || waiting?.made !== made)
                 throw new Problem('Cannot save the proposal locally. Retry setup with write access to the Align home.');
             keepWaiting(home, { ...waiting, proposal: proposal.plan });
         }
-        say(proposalText(proposal, source, !!attempted));
+        const returning = boardsHeld(home).length > 0 || (registry(home)?.uids.length ?? 1) > 1;
+        say(proposalText(proposal, source, !!attempted, returning ? linked.email ?? linked.name : undefined));
         return 'waiting';
     }
     if (!draft || !pending?.made || !isDeepStrictEqual(draft, proposal.plan) || (state && Date.now() - state.at >= DAY)) {
@@ -1033,6 +1155,7 @@ async function create(config, say, cwd, at, linked, own, run, version) {
     const spaceId = draft.space;
     const asked = askAppConfig(home, linked.account.relay);
     const there = linked.welcomed === boardId;
+    bind(home, boardId, linked.uid);
     saveJoinLink(home, boardId, joinLink);
     checkpoint(home, progress);
     try {
@@ -1141,7 +1264,7 @@ export async function join(config, say, cwd, text, run = { from: 'shell', again:
     fromBeforeTheLeave(home, at);
     let sealer;
     try {
-        sealer = await sealerFor(deviceOf(home)?.relay ?? config.relay, text);
+        sealer = await sealerFor(registry(home)?.relay ?? deviceOf(home)?.relay ?? config.relay, text);
     }
     catch (error) {
         if (error instanceof NotAJoinLink)
@@ -1165,13 +1288,24 @@ export async function join(config, say, cwd, text, run = { from: 'shell', again:
     // A board this computer was in already: another repository of it, or setup again. Its key is in
     // the browsers that opened it, so its welcome page is handed over without one.
     const heldBefore = joinLinkOf(home, sealer.boardId) !== null;
-    const linked = await ensureLinked(config, home, say, run.again, undefined, heldBefore ? undefined : () => text.trim());
+    const linked = await setupIdentity(config, home, say, run, { board: sealer.boardId }, heldBefore ? undefined : () => text.trim());
     if (!linked)
         return 'waiting';
     const asked = askAppConfig(home, linked.account.relay);
     const conn = { ...linked.account, boardId: sealer.boardId, accessToken: sealer.accessToken };
-    await joinBoard(conn);
-    saveJoinLink(home, sealer.boardId, text.trim());
+    // Two simultaneous setups must never enroll this board under different accounts.
+    const unlock = await takeLock(joinPath(home.root, 'join-' + sealer.boardId));
+    try {
+        const pinned = select(home, { board: sealer.boardId });
+        if (pinned.pinned && pinned.expected !== linked.uid)
+            throw new Problem('Another setup selected a different account for this board.');
+        await joinBoard(conn);
+        bind(home, sealer.boardId, linked.uid);
+        saveJoinLink(home, sealer.boardId, text.trim());
+    }
+    finally {
+        unlock();
+    }
     say(`In the board, as ${linked.name}.`);
     const welcome = linked.welcomed === sealer.boardId ? { kind: 'there' }
         : heldBefore ? orNull(() => ({ kind: 'keyless', link: welcomePage(linked.account.relay, sealer.boardId) }))
@@ -1194,6 +1328,10 @@ export async function open(config, say, cwd, given) {
     if (boardId === null)
         throw new Problem("This folder has no Align board on this computer. Run align open inside a repository where align init or align join was run, or give the board's id: align open <id>.");
     const link = joinLinkOf(home, boardId);
+    const { managed, pinned, local, expected } = select(home, { board: boardId });
+    if (link && managed && (!pinned || !deviceOf(local) || accountOf(local) !== expected)) {
+        throw new Problem('The account for this board is disconnected. Reconnect it with align accounts add.');
+    }
     if (link === null)
         throw new Problem(`This computer has no key for board ${boardId}. Ask a teammate for the join line and run it, or run align open on a computer that has it.`);
     let fault = null;

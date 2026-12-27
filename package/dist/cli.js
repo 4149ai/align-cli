@@ -24,7 +24,7 @@ import { newsNow, waitFor } from './news-wait.js';
 import { ROLES_HELP, roles } from './roles.js';
 import { INTRO_HELP, intro, introductionTarget, notTheWork } from './intro.js';
 import { feedbackCommand } from './feedback.js';
-import { cancelCreation, confirmCreation, forgetWhatRanOut, keyWarning, login, logout, open, pendingLink, waitingHere } from './setup.js';
+import { accounts, cancelCreation, confirmCreation, forgetWhatRanOut, keyWarning, login, logout, open, pendingLink, waitingHere } from './setup.js';
 import { runSetup } from './setup-shell.js';
 import { homeOf } from './context.js';
 import { hostWake, keepListeningFromShell } from './wake.js';
@@ -37,7 +37,14 @@ import { setMode } from './automatic.js';
 import { update } from './update.js';
 import { ownVersion } from './version.js';
 const HELP = `align login          link this computer to your account
-align logout         unlink it
+align logout         disconnect the only linked account
+align accounts       list linked accounts and their boards on this computer
+align accounts add   link another Google account or reconnect it
+align accounts default <number>     choose for new setups only
+align accounts disconnect <number>  disconnect one account, keeping its board assignments
+align init --account <number>  propose with another account
+align join --account <number>  join using the selected account
+align intro --account <number>  confirm the account for a pending invitation
 align init           link if needed, then propose a board for review
 align init --board <id>
                      add this repository to a board you are in: one board serves several
@@ -119,7 +126,7 @@ align wait           when an agent has finished and its chat stays open: waits u
                      prints it, and ends. Also: --minutes <1 to 720>. It stops when what started it ends
 align mcp            the MCP server, started by an agent
 align --version      which version of align this is`;
-const SHELL_ONLY = ['login', 'logout', 'init', 'join', 'open', 'roles', 'intro', 'config', 'status', 'mcp', 'hook', 'tools', 'wake', 'wait', 'news', 'update'];
+const SHELL_ONLY = ['accounts', 'login', 'logout', 'init', 'join', 'open', 'roles', 'intro', 'config', 'status', 'mcp', 'hook', 'tools', 'wake', 'wait', 'news', 'update'];
 const COMMANDS = [...SHELL_ONLY, ...EXPOSED.map(shellName)];
 /** The lines of the help that are about one command. */
 function usageOf(command) {
@@ -303,13 +310,13 @@ function checkedOptions(command, parse) {
 }
 function setupOptions(command, args) {
     const options = {
-        repo: { type: 'string' }, cancel: { type: 'boolean' }, confirm: { type: 'string' }, name: { type: 'string' },
+        account: { type: 'string' }, repo: { type: 'string' }, cancel: { type: 'boolean' }, confirm: { type: 'string' }, name: { type: 'string' },
         include: { type: 'string', multiple: true }, space: { type: 'string' },
         board: { type: 'string' }, new: { type: 'boolean' }, in: { type: 'string' },
     };
     const parsed = checkedOptions(command, () => parseArgs({ args: tied(args, options), options, strict: true, allowPositionals: command === 'join' }));
-    if (command === 'join' && Object.keys(parsed.values).some(name => name !== 'repo')) {
-        throw new Problem('Join accepts only --repo and --no-tools. Run align join --help for usage.');
+    if (command === 'join' && Object.keys(parsed.values).some(name => name !== 'repo' && name !== 'account')) {
+        throw new Problem('Join accepts only --account, --repo and --no-tools. Run align join --help for usage.');
     }
     if (parsed.positionals.length > 1)
         throw new Problem('Give one link only. Run align join --help for usage.');
@@ -425,6 +432,14 @@ async function main() {
             return help();
         return print(await status(config, productOf(process.env), cwd, given.includes('--why')));
     }
+    if (command === 'accounts')
+        return accounts(config, say, given);
+    if (command === 'intro' && given[0] === '--account') {
+        const pending = waitingHere(homeOf(), cwd);
+        if (given.length !== 2 || !given[1] || !pending?.here || pending.left.command !== 'join')
+            throw new Problem('Use align intro --account <number> in the folder waiting to join.');
+        return runSetup(config, say, { ...pending.left, account: given[1] });
+    }
     if (command === 'login')
         return login(config, say);
     if (command === 'logout')
@@ -470,7 +485,7 @@ async function main() {
         // A line setup prints for the agent to run next goes on in that folder: the same --board and --in.
         const again = values.in === undefined ? undefined : `align init --board ${values.board} --in ${quoteWord(values.in)}`;
         return await runSetup(config, say, {
-            command, cwd: at, ...(values.space === undefined ? {} : { space: values.space }), ...(values.board === undefined ? {} : { board: values.board }), ...(values.new || values.name !== undefined || values.include ? { own: true } : {}),
+            command, cwd: at, ...(values.account !== undefined && { account: values.account }), ...(values.space === undefined ? {} : { space: values.space }), ...(values.board === undefined ? {} : { board: values.board }), ...(values.new || values.name !== undefined || values.include ? { own: true } : {}),
             ...(values.name === undefined ? {} : { name: values.name }), ...(values.include && { include: values.include }),
             ...(repo === undefined ? {} : { repo }), ...(link === undefined ? {} : { link }), ...(withoutTools ? { noTools: true } : {}),
         }, again);

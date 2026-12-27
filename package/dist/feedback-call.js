@@ -1,3 +1,4 @@
+import { adding, profile, registry } from './accounts.js';
 // The one call that sends words Align can read
 // (docs/THREAT-MODEL.md): an agent's feedback to Align's makers. Nothing else in the client sends
 // anything readable, and nothing else imports `feedbackCall` (test/feedback.test.ts holds both).
@@ -62,12 +63,17 @@ export function withoutSecrets(text, home) {
         return TAKEN;
     });
     const known = new Set();
-    const device = deviceOf(home);
-    if (device !== null)
-        known.add(device.token);
-    const account = accountOf(home);
-    if (account !== null)
-        known.add(account);
+    const accounts = registry(home)?.uids ?? [accountOf(home)];
+    for (const [i, uid] of accounts.entries()) {
+        if (uid)
+            known.add(uid);
+        const device = deviceOf(profile(home, i + 1));
+        if (device)
+            known.add(device.token);
+    }
+    const pending = deviceOf(adding(home));
+    if (pending)
+        known.add(pending.token);
     const links = [...boardsHeld(home).map((board) => ({ board, link: joinLinkOf(home, board) })), ...linksWaiting(home).map((link) => ({ board: /\/j\/([^/#]+)/.exec(link)?.[1] ?? '', link }))];
     for (const { board, link } of links) {
         if (board !== '')

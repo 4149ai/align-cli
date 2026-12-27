@@ -190,6 +190,7 @@ const definitions = [
             texts('include', 'Propose or revise additional repository folders named by your person. Use . alone to clear. Never scan siblings.'),
             text('confirm', 'Proposal id alone, only after your person confirms the proposed setup or cancellation in chat.', ID_CHARS),
             yes('cancel', 'Review stopping interrupted local setup. Requires separate confirmation.'),
+            text('account', 'Local number from align accounts for create, join or request. Never switch an existing board.', 10),
             text('space', 'Propose or revise the destination: the Space\'s id, or "home".', ID_CHARS),
             text('request', 'Request access by board ID only. Align emails the board admin your person’s name and email address.', ID_CHARS),
             text('join', 'Put this repository on a board: its id, where this computer holds its key, or an invite link.'),

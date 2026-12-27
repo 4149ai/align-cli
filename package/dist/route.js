@@ -13,7 +13,7 @@ import { existingFolder, repoAt, whichBoard } from './paths.js';
 import { sealerFor } from './seal.js';
 /** Whether this chat has work open on the board, as its own file there says. Read on this computer only. */
 export async function openWorkOn(home, product, chat, board) {
-    const account = accountFor(home, product);
+    const account = accountFor(home, product, board);
     const link = joinLinkOf(home, board);
     if (account === null || link === null)
         return false;

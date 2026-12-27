@@ -53,7 +53,7 @@ export async function runSetup(config, say, request, againLine) {
     }
     if (dropped !== null)
         say(droppedWords(dropped));
-    const run = { from: 'shell', again: { run: againLine ?? CARRY_ON }, ...(left.name !== undefined && { name: left.name }), ...(left.include && { include: left.include }), ...(left.space === undefined ? {} : { space: left.space }), ...(left.repo === undefined ? {} : { choice: left.repo }) };
+    const run = { from: 'shell', ...(left.account !== undefined && { account: left.account }), again: { run: againLine ?? CARRY_ON }, ...(left.name !== undefined && { name: left.name }), ...(left.include && { include: left.include }), ...(left.space === undefined ? {} : { space: left.space }), ...(left.repo === undefined ? {} : { choice: left.repo }) };
     try {
         const ended = left.command === 'init'
             ? await init(settings, say, left.cwd, { ...(left.board === undefined ? {} : { board: left.board }), own: left.own === true, run })

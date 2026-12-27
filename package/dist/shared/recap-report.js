@@ -23,7 +23,7 @@ export function composeRecap(week, members, formedAt, revision) {
     const people = [...week.people].map(([key, p]) => {
         const words = name(key).split(/\s+/);
         const initials = [words[0], ...(words.length > 1 ? [words.at(-1)] : [])].map(w => Array.from(w)[0]).join('').toUpperCase();
-        return { ...p, name: name(key), initials };
+        return { ...p, uid: key, name: name(key), initials };
     }).sort((a, b) => b.assists - a.assists || b.tasksFinished - a.tasksFinished);
     const metric = (key, label, headline) => ({ label, value: t[key], headline, series: s.daily.map(d => d[key]) });
     const all = metric('coordinated', 'Coordinated results', 'Your team coordinated ' + plural(t.coordinated, 'time'));

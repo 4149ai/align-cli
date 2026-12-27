@@ -2,6 +2,7 @@
 // home, whether it is linked and to which account, which board the folder's repository is on and
 // which repository of the board it is, the board's keys, and the connection to the relay that issued
 // the computer's token. One function, so that the server, the hooks and the shell commands agree.
+import { select } from './accounts.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { accountOf, deviceOf, forgetBoard, homeAt, isUnwritable, joinLinkOf, saveAccount, sweepForgotten } from './home.js';
@@ -15,7 +16,7 @@ export const homeOf = () => homeAt(join(homedir(), '.align'));
 export const isHere = (value) => 'member' in value;
 /** The account a linked computer is: from `~/.align/account`, else asked of the relay once and noted. Null while it waits to be approved. */
 export async function memberOf(home, account, options = {}) {
-    const noted = accountOf(home);
+    const noted = account.linkedUid ?? accountOf(home);
     if (noted !== null)
         return noted;
     const said = await me(account, options);
@@ -30,10 +31,19 @@ export async function memberOf(home, account, options = {}) {
     }
     return said.uid;
 }
+function disconnected(home, board) {
+    const { pinned } = select(home, { board });
+    return { why: 'not-linked', ...(pinned && { number: pinned }) };
+}
 /** The account's calls, for a linked computer, or null. */
-export function accountFor(home, product) {
-    const device = deviceOf(home);
-    return device === null ? null : { relay: device.relay, deviceToken: device.token, deviceRelay: device.relay, agent: product?.id ?? null };
+export function accountFor(home, product, board, account) {
+    const { local, expected, managed, pinned, relay } = select(home, { ...(board && { board }), ...(account && { account }) });
+    if (managed && board && !pinned && joinLinkOf(home, board))
+        return null;
+    const device = deviceOf(local);
+    if (expected && (accountOf(local) !== expected || device?.relay !== relay))
+        return null;
+    return device === null ? null : { ...(expected && { linkedUid: expected }), relay: device.relay, deviceToken: device.token, deviceRelay: device.relay, agent: product?.id ?? null };
 }
 /**
  * Where a call in `folder` stands. Reaches the relay only to learn the account's id, once a computer.
@@ -49,9 +59,6 @@ export async function hereFor({ home, folder, product, deadline, board, chat, ch
         return { why: 'windows' };
     // Before anything can stop the call: a board forgotten seven days ago goes for good, linked or not.
     sweepForgotten(home);
-    const account = accountFor(home, product);
-    if (account === null)
-        return { why: 'not-linked' };
     const held = (each) => joinLinkOf(home, each) !== null;
     const setupAt = board === undefined ? null : repoAt(folder);
     const inRepo = board === undefined ? whichBoard(home, folder, held, discoverNearby)
@@ -63,6 +70,8 @@ export async function hereFor({ home, folder, product, deadline, board, chat, ch
     if (given === undefined && picked !== null && chat !== undefined && chat !== null)
         chooseBoard(home, product, chat, picked, choice?.how ?? 'use');
     if (!inRepo.on && picked === null) {
+        if (!accountFor(home, product))
+            return { why: 'not-linked' };
         const by = inRepo.by === undefined ? {} : { by: inRepo.by };
         if (inRepo.why === 'board-not-held')
             return { why: 'board-not-held', board: inRepo.board ?? null, ...(inRepo.pending && { pending: inRepo.pending }), ...by };
@@ -76,7 +85,8 @@ export async function hereFor({ home, folder, product, deadline, board, chat, ch
         return { why: 'board-not-held', board: picked };
     const found = inRepo.on ? inRepo
         : { board: picked, repo: null, at: null, note: null, by: { rule: 'pick', until: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10), how: choice?.how ?? 'use', open: choice?.open ?? false } };
-    return connected(home, product, account, found, folder, deadline);
+    const account = accountFor(home, product, found.board);
+    return account ? connected(home, product, account, found, folder, deadline) : disconnected(home, found.board);
 }
 /**
  * A call on a board this computer holds, from no repository: for a chat's work open on a board other
@@ -85,9 +95,9 @@ export async function hereFor({ home, folder, product, deadline, board, chat, ch
 export async function hereOnBoard({ home, product, board, deadline }) {
     if (unsupported() !== null)
         return { why: 'windows' };
-    const account = accountFor(home, product);
+    const account = accountFor(home, product, board);
     if (account === null)
-        return { why: 'not-linked' };
+        return disconnected(home, board);
     if (joinLinkOf(home, board) === null)
         return { why: 'board-not-held', board };
     return connected(home, product, account, { board, repo: null, at: null, note: null, by: { rule: 'record' } }, home.root, deadline);
@@ -130,6 +140,6 @@ export function afterRefusal(home, boardId, error) {
         return { why: 'gone', board: boardId };
     }
     if (error.code === 'not-signed-in')
-        return { why: 'not-linked' };
+        return disconnected(home, boardId);
     return null;
 }

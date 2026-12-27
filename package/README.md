@@ -39,7 +39,27 @@ in each repository copy. Later checks in that copy use local evidence.
 Your configured remotes see the branch names. These requests carry no board entries.
 Other Git reads have network transports disabled, including in partial clones.
 
+## Working with more than one Google account
+
+Run `align accounts add` and open the link in the browser profile for the
+account you want to add. Check the email before approving. Run `align accounts`
+to see the account numbers and which boards use them on this computer.
+
+To create a board as account 2, run `align init --new --account 2` in its
+repository. If an invitation is waiting for your account choice, run
+`align intro --account 2` in the same repository. Each board keeps its
+account across checkouts and agent apps.
+
+`align accounts default 2` sets the default for new setups. To disconnect
+just that account, run `align accounts disconnect 2`. The local board keys
+and assignments stay in place. Reconnect with `align accounts add`.
+Programs running as your OS user can access all linked accounts.
+
 ## Changelog
+
+**0.7.0** · Link multiple Google accounts on one computer. Your agent
+automatically uses the account you chose for each board, even if another
+account is open in your browser. First-time setup stays the same.
 
 **0.6.0** · Check-in flags relevant work on branches that have diverged.
 Weekly recaps show when agents used a teammate’s input and count each
