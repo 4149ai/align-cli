@@ -274,7 +274,7 @@ export async function me(account, options) {
     const textOrNull = (value) => value === null || value === undefined || isText(value);
     if (said?.linked !== true || !isText(said.uid) || !textOrNull(said.name) || !textOrNull(said.email) || !textOrNull(said.thisDevice))
         throw misshapen(account, 'who this computer is');
-    return { linked: true, uid: said.uid, name: said.name ?? null, email: said.email ?? null, thisDevice: said.thisDevice ?? null, boards: myBoards(said.boards) };
+    return { linked: true, uid: said.uid, ...(said.feedback === 'on' || said.feedback === 'off' ? { feedback: said.feedback } : {}), name: said.name ?? null, email: said.email ?? null, thisDevice: said.thisDevice ?? null, boards: myBoards(said.boards) };
 }
 /** Unlinks this computer: the relay forgets its token. */
 export async function unlink(account, deviceId, options) {

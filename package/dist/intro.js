@@ -36,6 +36,7 @@ import { hereFor, homeOf, isHere } from './context.js';
 import { boardPage } from './seal.js';
 import { DISPLAY, completionMessage } from './onboarding.js';
 import { firstTime } from './notices.js';
+import { offerCheckpoint } from './feedback-checkpoint.js';
 import { withoutSecrets } from './feedback-call.js';
 import { authorFor } from './on-board.js';
 import { readBoardFile, readRecords, whichBoard } from './paths.js';
@@ -258,6 +259,7 @@ async function said(call, chat, completion, board, steps, repo) {
             ] : []),
             ...(setup?.repositories.some(id => !setup.connected.includes(id))
                 ? ['Local setup does not verify a default branch. Never report pending repositories as connected or verified.'] : []),
+            ...(completion ? offerCheckpoint({ home: here.home, board: here.conn.boardId, member: here.member, client: here.product.id }, completion.flow, { toolIssue: completion.state === 'problem' }) : []),
             DISPLAY,
             ...completionMessage(completion, board.name, url, firstTime(here.home, 'slack-offered') ? here.account.relay + '/slack' : undefined, putOn(board, here.member, chat), projectStatus(board, intro)),
         ].join('\n');

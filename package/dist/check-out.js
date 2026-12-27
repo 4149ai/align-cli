@@ -13,13 +13,14 @@ import { reportedReads, withReads } from './resources/verified.js';
 import { plainOf } from './say.js';
 import { recordShown } from './delivery.js';
 import { uncoveredSaid } from './uncovered.js';
-import { IMPACTS, LIMITS, boardOf, canReport, checkoutChoices, cutTo, isId, lineOfChat, newId, notMergedYet, oneLine, questionsOf, quoted, sameAddress, some, workMerged } from './shared/index.js';
+import { IMPACTS, LIMITS, boardOf, canReport, usedAgentInput, checkoutChoices, cutTo, isId, lineOfChat, newId, notMergedYet, oneLine, questionsOf, quoted, sameAddress, some, workMerged } from './shared/index.js';
 import { keepWords, keepsByWords, keepsFirstLeft, keptSaid } from './keeps.js';
 import { currentWork } from './work-state.js';
 import { answerHints, endsAtCheckout, handoffReview, NOTHING_SEEN, news, openOf, seenAfter, withOwed } from './briefing.js';
 import { failed, isReply, openCall, readBoard, readGiven, meOf, stillOpenElsewhere, whereOfWork, withNews } from './call.js';
 import { copyOfTouch } from './check-in.js';
 import { partsSaid, resourceName } from './resources/index.js';
+import { offerCheckpoint } from './feedback-checkpoint.js';
 import { weeklyLine } from './feedback-call.js';
 import { seenByGit } from './git-facts.js';
 import { chatsOf, holdChoice, noteHeldWork, noteOpenWork } from './chat.js';
@@ -579,9 +580,13 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
         await finishThere(chat, each);
     if (elsewhere.length > 0)
         lines.push(`This chat's work on ${boardsThere}, where it checked in before, is finished too.`);
-    // Once a week at most on this computer, the reply ends by asking the agent for feedback.
-    const weekly = weeklyLine(here.home);
-    return { text: withOwed(after, meOf(call), [lines.join('\n'), ...(told.text === '' ? [] : [told.text]), ...(weekly === null ? [] : [weekly])].join('\n\n')), ok: true };
+    // One feedback invitation at most. Avoid resolving citations again once
+    // this board has had its first coordination checkpoint.
+    const [checkpoint] = used.length ? offerCheckpoint({
+        home: here.home, board: here.conn.boardId, member: here.member, client: here.product.id,
+    }, 'coordination', { eligible: () => usedAgentInput(after, onHere.author, used) }) : [];
+    const feedback = checkpoint ?? weeklyLine(here.home, new Date(), here.member);
+    return { text: withOwed(after, meOf(call), [lines.join('\n'), ...(told.text === '' ? [] : [told.text]), ...(feedback === null ? [] : [feedback])].join('\n\n')), ok: true };
 }
 /**
  * Finishes the chat's work left open on another board (`stillOpenElsewhere`): its entry there, the

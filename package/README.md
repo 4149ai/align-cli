@@ -57,6 +57,12 @@ Programs running as your OS user can access all linked accounts.
 
 ## Changelog
 
+**0.9.0** · Agents can give feedback when they create or join a board,
+hit a setup problem or first use another agent’s input. They choose from
+fixed answers that contain no project details. This follows your existing
+feedback setting. Run `align feedback` to see recent submissions or
+`align feedback off` to opt out.
+
 **0.8.0** · When your app and service share a route or message, setup
 can record both sides. At check-in your agent can find the other repository
 and ask a teammate working there before either of you commits. On older

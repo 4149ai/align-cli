@@ -25,6 +25,8 @@ import { realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join as joinPath } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { offerCheckpoint } from './feedback-checkpoint.js';
+import { rememberFeedback } from './feedback-call.js';
 import { DISPLAY, completionMessage, copyOf, linkingMessage } from './onboarding.js';
 import { AVATAR_STYLES, DEFAULT_RETENTION_DAYS, boardOf as boardNow, hashAccessToken, hashDeviceToken, isId, newDeviceToken, newId, ownEdit, quoted, sameAddress, readCode, showCode } from './shared/index.js';
 import { adding, bind, describeAccounts, prefer, profile, register, registry, rememberFirst, removeDevice, select } from './accounts.js';
@@ -165,6 +167,7 @@ async function currentLink(home) {
         if (said?.linked) {
             if (accountOf(home) !== said.uid)
                 saveAccount(home, said.uid);
+            rememberFeedback(home, said.feedback);
             const welcomed = linkingOf(home)?.welcome ?? null;
             if (welcomed !== null)
                 keepWelcomed(home, welcomed);
@@ -1211,12 +1214,15 @@ async function create(config, say, cwd, at, linked, own, run, version) {
     const from = done.moving || repositories.some(r => r.recovery) || resumed.size ? 'shell' : run.from;
     const context = { from, product: run.product ?? productOf(process.env), ...(run.handed === undefined ? {} : { handed: run.handed }) };
     const introduction = await startIntroduction(home, primary, boardId, { ...context, repo: done.repo, repositories: [done.repo, ...extra.map(item => item.repo)], page: pageOf(welcome), asked });
+    const blocked = (message) => new Problem([message, ...offerCheckpoint({
+            home, board: boardId, member: linked.uid, client: context.product.id,
+        }, 'create-blocked')].join('\n'));
     if (!introduction.started && !introduction.board)
-        throw new Problem('Board created. Could not read setup progress. Retry the same confirmation.');
+        throw blocked('Board created. Could not read setup progress. Retry the same confirmation.');
     for (const { target, repo } of extra) {
         const added = await startIntroduction(home, target, boardId, { ...context, repo, alongside: done.repo });
         if (added.started || !added.added)
-            throw new Problem('Board created. Could not continue repository setup. Retry the same confirmation.');
+            throw blocked('Board created. Could not continue repository setup. Retry the same confirmation.');
         introduction.text += '\n' + added.text;
     }
     const team = `FOR YOUR TEAM
@@ -1315,6 +1321,10 @@ export async function join(config, say, cwd, text, run = { from: 'shell', again:
         return 'waiting';
     const from = done.moving ? 'shell' : run.from;
     const introduction = await startIntroduction(home, at, sealer.boardId, { repo: done.repo, product: run.product ?? productOf(process.env), from, page: pageOf(welcome), asked, ...(run.handed === undefined ? {} : { handed: run.handed }) });
+    if (!introduction.started && !introduction.board && !introduction.added) {
+        for (const hint of offerCheckpoint({ home, board: sealer.boardId, member: linked.uid, client: (run.product ?? productOf(process.env)).id }, 'join-blocked'))
+            say(hint);
+    }
     await closing(config, say, cwd, await asked, { changed: done.changed, team: null, from, made: false, introduction, welcome, repoName: done.repoName, moving: done.moving !== undefined });
     return 'done';
 }

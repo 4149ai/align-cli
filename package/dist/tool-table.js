@@ -203,7 +203,7 @@ const definitions = [
     },
     {
         name: 'feedback',
-        help: "Tells Align's makers what got in your way, or what would help: your own, without asking; your person's, only on their yes. General words: no code, file names, names of people, board content or secrets. It is the one thing Align can read. Then tell your person in one line what you sent.",
+        help: "Tells Align's makers what got in your way, or what would help: your own, without asking; your person's, only on their yes. General words: no code, file names, names of people, board content or secrets. It is the one thing Align can read. Tell your person once except for @checkpoint.",
         params: [
             text('text', 'What happened, or what would help.', L.feedback),
             yes('from_person', "Only when the words are your person's and your person said to send them."),

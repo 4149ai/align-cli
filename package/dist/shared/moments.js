@@ -66,6 +66,10 @@ function evidence(board) {
 export function canReport(board, author, used) {
     return evidence(board).resolve(author, used).length > 0;
 }
+/** Citing a rule, a human answer or this chat's own work is not agent coordination. */
+export function usedAgentInput(board, author, used) {
+    return used.length > 0 && evidence(board).resolve(author, used).some(source => !!source.author.agent);
+}
 const priority = { handoff: 5, change: 4, reuse: 3, applied: 3, agreement: 2, decision: 1 };
 const rank = (m) => (m.copy.from === 'headline' ? 6 : m.copy.from === 'intent' ? -6 : 0) + priority[m.kind];
 const strongest = (a, b) => rank(b) - rank(a) || b.at.localeCompare(a.at) || a.id.localeCompare(b.id);

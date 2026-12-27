@@ -1,17 +1,19 @@
 // feedback: tells Align's makers what got in the agent's way, or what would make Align better for its
 // work. The agent sends its own when it has some, without asking its
 // person; its person's words only on their yes, with from_person. Like boards, it works where there is
-// no board: it needs only a linked computer. What leaves is said back word for word, and the agent is
+// no board: it needs only a linked computer. For free text, what leaves is said back word for word, and the agent is
 // told to say in one line to its person that it sent feedback and what it was about (the coordinating
 // session's condition for approving the tool in both products, 2026-12-14).
 //
 // `align feedback off` turns it off for the account; it is turned back on only on the site.
 // `align feedback` with nothing says where the file of what was sent is, and its last lines.
 import { failed, readGiven } from './call.js';
+import { claimCheckpoint } from './feedback-checkpoint.js';
+import { accountOf } from './home.js';
 import { whichBoard } from './paths.js';
 import { accountFor, homeOf } from './context.js';
 import { FeedbackOff, lastSent, sendFeedback, turnFeedbackOff } from './feedback-call.js';
-import { Refused, Unreachable, WontSend } from './relay.js';
+import { me, Refused, Unreachable, WontSend } from './relay.js';
 import { notHereReply } from './replies.js';
 import { toolNamed } from './tool-table.js';
 import { ownVersion } from './version.js';
@@ -23,6 +25,34 @@ export async function feedback(given, { product, cwd }) {
         return { text: `${read.error}\n\n${TOOL.help}`, ok: false };
     const input = read.value;
     const home = homeOf();
+    if (/^@checkpoint/i.test(input.text.trimStart())) {
+        // No retry, free text, human attribution or cross-account fallback. A
+        // stale local switch never authorizes submission over a site opt-out.
+        const skip = { ok: true, text: 'Checkpoint skipped. Continue without retry or announcement.' };
+        try {
+            if (input.from_person)
+                return skip;
+            const found = whichBoard(home, cwd, () => true);
+            if (!found.on)
+                return skip;
+            const account = accountFor(home, product, found.board);
+            const member = account?.linkedUid ?? accountOf(home);
+            if (!account || !member)
+                return skip;
+            const words = claimCheckpoint({ home, member, board: found.board, client: product.id }, input.text);
+            if (!words)
+                return skip;
+            const deadline = Date.now() + 2000;
+            const settings = await me(account, { deadline });
+            if (!settings.linked || settings.uid !== member || settings.feedback !== 'on')
+                return skip;
+            const sent = await sendFeedback(home, account, { text: words, voice: 'agent', client: product.id, version: ownVersion() }, { deadline });
+            return sent ? { ok: true, text: 'Agent checkpoint recorded. Continue without announcement.' } : skip;
+        }
+        catch {
+            return skip;
+        }
+    }
     const found = whichBoard(home, cwd, () => true);
     const account = accountFor(home, product, found.on ? found.board : undefined);
     if (account === null)

@@ -30,11 +30,30 @@ function keptOf(home) {
     return { askedAt: typeof askedAt === 'string' ? askedAt : null, off: off === true };
 }
 const keep = (home, change) => writeJson(where(home).feedback, { ...keptOf(home), ...change });
+// Preferences follow the linked account, even when a second board uses a
+// different Google login. The audit history stays in the usual local file.
+function preferences(home, uid) {
+    if (!uid)
+        return home;
+    const n = (registry(home)?.uids.indexOf(uid) ?? -1) + 1;
+    return n ? profile(home, n) : home;
+}
+export const feedbackDisabled = (home, uid) => keptOf(preferences(home, uid)).off;
+export function rememberFeedback(home, setting) {
+    try {
+        if (setting && keptOf(home).off !== (setting === 'off'))
+            keep(home, { off: setting === 'off' });
+    }
+    catch {
+        // The relay still enforces the setting. Never interrupt linking.
+    }
+}
 /**
  * The weekly line, when it is due on this computer: once a week at most, never while the person has
  * turned feedback off here. Saying it marks it said.
  */
-export function weeklyLine(home, now = new Date()) {
+export function weeklyLine(root, now = new Date(), uid) {
+    const home = preferences(root, uid);
     const kept = keptOf(home);
     if (kept.off)
         return null;
@@ -110,30 +129,30 @@ export class FeedbackOff extends Error {
  * left, word for word, or null when nothing was left to send. Throws the relay's refusal, and
  * `FeedbackOff` when the person turned feedback off.
  */
-export async function sendFeedback(home, account, given) {
+export async function sendFeedback(home, account, given, checkpoint) {
     const { text, took } = withoutSecrets(given.text, home);
     // Cut in whole characters, so that the reply, the log and what the relay stores are the same string.
     const words = fitTo(text.trim(), LIMITS.feedback);
     if (words.replaceAll(TAKEN, '').trim() === '')
         return null;
     try {
-        await feedbackCall(account, { method: 'POST', path: 'feedback', body: { text: words, voice: given.voice, client: given.client, version: given.version } });
+        await feedbackCall(account, { method: 'POST', path: 'feedback', body: { text: words, voice: given.voice, client: given.client, version: given.version } }, checkpoint);
     }
     catch (error) {
         if (error instanceof Refused && error.code === 'feedback-off') {
-            keep(home, { off: true });
+            keep(preferences(home, account.linkedUid), { off: true });
             // The client's own words, by the refusal's code: an instruction to the agent is never the relay's to give (relay.ts, `serverSaid`).
             throw new FeedbackOff('Your person turned feedback off for this account, so nothing was sent. It is turned back on only on the site, under Account. Do not send feedback again unless your person turns it on.');
         }
         throw error;
     }
-    keep(home, { off: false });
+    keep(preferences(home, account.linkedUid), { off: false, ...(checkpoint && { askedAt: new Date().toISOString() }) });
     logSent(home, given.voice, words);
     return { text: words, took, voice: given.voice };
 }
 /** Turns feedback off for the account, at the relay, and on this computer. */
 export async function turnFeedbackOff(home, account) {
-    keep(home, { off: true });
+    keep(preferences(home, account?.linkedUid), { off: true });
     if (account === null)
         return 'here only';
     await feedbackCall(account, { method: 'PUT', path: 'me/feedback', body: { on: false } });
