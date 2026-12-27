@@ -1,15 +1,9 @@
 // Search only this board's decrypted map and completed work. Suggestions never enter
 // work.where, routing, overlap, or citations unless the agent explicitly acts on them.
 import { some, quoted, oneLine, addressIdentity, linearIssue, termsOf, ticket, listedTickets, partSaid, newestFirst } from '../shared/index.js';
+import { concreteFile, relatedCode } from './related-code.js';
 import { issueLink, issueTarget } from './issues.js';
-// Older check-ins can contain prose as a repository part. Only suggest a
-// concrete relative filename. Reading shared startup files gives no topic signal.
-function concreteFile(part) {
-    return !/(^|\/)(?:AGENTS|CLAUDE|README|HANDOFF)\.md$/i.test(part) &&
-        !/^(?:[a-z]:|[\\/])|(?:^|\/)\.{1,2}(?:\/|$)|[,;*?!]/i.test(part) &&
-        /(?:^|\/)(?:[^/]+\.[\w-]+|Dockerfile|Makefile)$/.test(part);
-}
-export function relatedResources({ board, work, whole }) {
+export function relatedResources({ board, work, whole, me }) {
     const title = 'RELATED RESOURCES · If relevant and authorized, read now and check in with on + verified. No access? Use find with kind resources and on.';
     if (!work || work.state !== 'working')
         return { title, lines: [] };
@@ -141,11 +135,15 @@ export function relatedResources({ board, work, whole }) {
             offer(resource, label, strength + Math.min(shared, 4), `used together, find work by id ${prior.id}`);
         }
     }
+    const code = relatedCode(board, work, me, prose);
+    if (code && !matches.has(code.resource))
+        matches.set(code.resource, { score: 9, line: code.line });
     if (whole && !matches.size && kinds.size)
         return {
             title: 'BOARD DIRECTORY',
             lines: [`For context beyond this work, find with kind resources lists links and places. Kinds here: ${some([...kinds], 4)}.`],
         };
     const lines = [...matches.values()].sort((a, b) => b.score - a.score).map(match => match.line);
-    return { title, lines, most: 3, rest: 'find with kind resources lists the board’s resources.' };
+    const heading = code ? 'RELATED RESOURCES · Verify possible connections if authorized. Use paths for code, on + verified for other resources.' : title;
+    return { title: heading, lines, most: 3, rest: 'find with kind resources lists the board’s resources.' };
 }

@@ -57,6 +57,11 @@ Programs running as your OS user can access all linked accounts.
 
 ## Changelog
 
+**0.8.0** · When your app and service share a route or message, setup
+can record both sides. At check-in your agent can find the other repository
+and ask a teammate working there before either of you commits. On older
+maps, matching filenames appear as leads to check.
+
 **0.7.0** · Link multiple Google accounts on one computer. Your agent
 automatically uses the account you chose for each board, even if another
 account is open in your browser. First-time setup stays the same.

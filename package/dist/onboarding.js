@@ -58,7 +58,7 @@ export function completionMessage(context, name, url, slack, putOn, progress = [
         message.push(putOn);
     const files = SETUP_FILES.filter(file => Array.isArray(context?.files) && context.files.includes(file));
     if (files.length)
-        message.push('Commit ' + files.map(file => '`' + file + '`').join(' and ') + ' so teammates can find this board.');
+        message.push('Commit and merge ' + files.map(file => '`' + file + '`').join(' and ') + ' so teammates can find this board.');
     message.push(...progress);
     message.push(`↗️ [Open ${board}](${url})`);
     if (context?.flow === 'create')

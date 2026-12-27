@@ -1,6 +1,6 @@
 // Local hints for the agent creating the map. Only the Places it chooses
 // are shared. A busy directory says nothing about anyone's role.
-import { counted, cutTo, oneLine, quoted, some } from './shared/index.js';
+import { LIMITS, counted, cutTo, oneLine, quoted, some } from './shared/index.js';
 import { git } from './paths.js';
 // Uncommitted projects can already have a real folder structure.
 export function projectFiles(root) {
@@ -55,9 +55,13 @@ function distinctAreas(children) {
         !/^(?:__tests__|tests?|specs?|fixtures|static|assets)$/i.test(c.path.split('/').at(-1)));
     return groups.length >= 3 || groups.filter(c => c.changed).length >= 2 ? groups : [];
 }
+export const mappingLimits = `At most ${LIMITS.placesInResource} Places per repository and ${LIMITS.placePaths} paths per Place.`;
 export function placeHints(root) {
     const tree = treeOf(root);
-    const lines = ['Prefer folders. Include individual files where useful, including root files. Avoid a Place per file.'];
+    const lines = [
+        mappingLimits + ' These are limits, not targets.',
+        'Group by feature. Use a folder when its files belong together. List individual files only where responsibilities differ. Do not try to cover every file.',
+    ];
     if (!tree)
         return [...lines, 'Git could not list the paths. Inspect this checkout before mapping it.'];
     if (!tree.children.size)
