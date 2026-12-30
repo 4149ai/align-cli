@@ -902,7 +902,7 @@ export function answerHints(board, line, since, seen) {
     if (!candidates.length)
         return [];
     return [
-        'Only cite inputs you relied on in used. Citing an open answer can accept it. In headline, name the result and why it changed. Skip plans and status.',
+        'Answers you’ve seen',
         ...candidates.map(({ answer, did }) => '  ' + whoseAnswer(answer) + ' answer ' + answer.id + ' · ' +
             (did ? 'You reported ' + lineSaid(did, 80) : lineSaid(answer.body, 80))),
     ];

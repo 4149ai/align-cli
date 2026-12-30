@@ -71,7 +71,7 @@ const definitions = [
             yes('preview', 'true alone reviews. Set false or omit to finish.'),
             { name: 'summary', kind: 'text', help: 'Result and what remains.', most: L.summaryLine, line: L.summaryLine },
             details(L.summaryDetails),
-            lineOf('headline', `Optional outcome, one line up to ${L.line} chars. Skip plans and status.`),
+            lineOf('headline', `What changed because of someone else’s input in used? Optional, ${L.line} chars max.`),
             { name: 'impact', kind: 'one-of', values: IMPACTS, help: 'Main effect of another participant’s input in used, if known.' },
             texts('keep', 'Deliberate human choices to preserve.', L.keeps, L.keep),
             texts('notes', 'For the next agent.', L.notes, L.note),

@@ -253,9 +253,13 @@ async function checkOutHeld(call, { read, input, preview, used, notDone }) {
         const hints = mine ? answerHints(board, lineOfChat(board, here.member, chat), mine.at, told.seen) : [];
         const opening = elsewhere.length === 0 ? 'Before checkout'
             : `Before checkout · Nothing is closed yet: check_out finishes this chat's work ${mine === undefined ? '' : 'here and '}on ${boardsThere}, where it checked in before.`;
-        const next = mine ? [call.from === 'shell'
-                ? 'Finish without --preview. Cite sources in --used and add --impact if known.'
-                : `Finish with preview=false and summary. If citing others, include used IDs and, when known, impact (${IMPACTS.join('|')}).`] : [];
+        const shell = call.from === 'shell';
+        const flag = shell ? '--' : '';
+        const next = mine ? [
+            shell ? 'Finish with --summary and omit --preview.' : 'Finish with preview=false and summary.',
+            `Whose input did you use, and what did it change? In ${flag}used, cite only sources you relied on by exact ID. Citing an open answer can accept it.`,
+            `If another participant helped, give the concrete outcome in ${flag}headline and add ${flag}impact when known (${IMPACTS.join('|')}). Otherwise omit both.`,
+        ] : [];
         return { text: [...call.once, told.text, [opening, ...claims, review.text || 'No outstanding requests.', ...hints, ...next].join('\n')].filter(Boolean).join('\n\n'), ok: true };
     }
     const keep = input.keep ?? [];
